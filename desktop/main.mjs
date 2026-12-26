@@ -168,7 +168,7 @@ import { createMacPermissionRequest } from './mac-permissions.mjs'
 import { createTrayController } from './tray.mjs'
 import { PttSession } from './ptt.mjs'
 import { selectionReview } from './selection.mjs'
-import { bindInsertion } from './ax-macos.mjs'
+import { bindInsertion, createMacInputVerifier } from './ax-macos.mjs'
 import { dictionary } from './dictation.mjs'
 import { extractWorkflowDraft, parseWorkflowTrigger } from '../src/workflows.mjs'
 import { demonstrate } from './demonstration.mjs'
@@ -1129,7 +1129,8 @@ const walkthroughEngine = new GuidedWalkthrough({
   },
 })
 
-const inputVerifier = process.platform === 'win32' ? createWindowsInputVerifier() : null
+const inputVerifier = process.platform === 'win32' ? createWindowsInputVerifier()
+  : process.platform === 'darwin' ? createMacInputVerifier() : null
 const inputRecoveryScope = () => ({
   shared: Boolean(control && session.config.desktop && focusToken()),
   area: control?.area,
@@ -2032,6 +2033,11 @@ const host = {
         (a.name === 'click' || a.name === 'doubleClick' || (a.name === 'key' && a.key === 'enter'))
       const focusBefore = settle && mayLaunchApp ? focusToken() : null
       const owner = control, task = session.task
+      if (process.platform === 'darwin' && a.name === 'type' && task?.recovering && task.interruptedInput) {
+        const interrupted = task.interruptedInput
+        verifyAx = { ...verifyAx, insertVerified: text =>
+          inputVerifier.insertSuffix(interrupted, text, inputRecoveryScope(), signal) }
+      }
       const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
         if (task?.policyTicket && actionPolicyGuard) {
           actionPolicyGuard.assertBeforeInput(task.policyTicket, {

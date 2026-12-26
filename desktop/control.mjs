@@ -740,7 +740,7 @@ export class Control {
       if (a.name === 'key') {
         const res = this.driver.key(a.key)
         if (res && typeof res.then === 'function') await res
-      } else await this.driver.type(a.text, signal, checkInput, reportInputProgress)
+      } else await this.driver.type(a.text, signal, checkInput, reportInputProgress, verifyAx?.insertVerified)
       return
     }
     if (!this.capabilities.pointerInject) {
