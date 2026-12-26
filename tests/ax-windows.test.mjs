@@ -1695,3 +1695,82 @@ test('captureAxPreview omits hardcoded 65ms budget on win32 and respects options
     await collector.close()
   }
 })
+
+test('offscreen flyout containers keep their onscreen children (Start menu / UWP flyouts)', () => {
+  const nodes = new Map([
+    ['win1', {
+      controlType: WIN_CONTROL_TYPE.WINDOW, hwnd: '1001', pid: 5000, rect: AREA,
+      children: ['flyout', 'visibleBtn'],
+    }],
+    ['visibleBtn', {
+      parent: 'win1', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'AlwaysVisible',
+      rect: { x: 10, y: 10, width: 60, height: 30 },
+    }],
+    // UWP flyout quirk: the container reports IsOffscreen=true while its item
+    // children are genuinely visible on screen.
+    ['flyout', {
+      parent: 'win1', controlType: WIN_CONTROL_TYPE.PANE, name: 'AppsFlyout',
+      offscreen: true, rect: { x: 0, y: 0, width: 0, height: 0 },
+      children: ['paintItem', 'hiddenItem'],
+    }],
+    ['paintItem', {
+      parent: 'flyout', controlType: WIN_CONTROL_TYPE.BUTTON, name: '画图',
+      rect: { x: 120, y: 220, width: 90, height: 40 },
+    }],
+    ['hiddenItem', {
+      parent: 'flyout', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'TrulyHidden',
+      offscreen: true, rect: { x: 120, y: 320, width: 90, height: 40 },
+    }],
+  ])
+  const windows = [{ hwnd: '1001', pid: 5000, rect: AREA }]
+  const api = makeFakeWinApi({ windows, nodes })
+  const reader = createWindowsAxReader(api)
+  const snap = reader.snapshot({ pid: 5000, area: AREA })
+  assert.equal(snap.ok, true)
+  const names = snap.observation.candidates.map((c) => c.name)
+  assert.ok(names.includes('AlwaysVisible'), 'baseline control still discovered')
+  assert.ok(names.includes('画图'), 'onscreen child under an offscreen container is discovered')
+  assert.ok(!names.includes('TrulyHidden'), 'offscreen children themselves stay unreported')
+  assert.ok(!names.includes('AppsFlyout'), 'the offscreen container itself is never reported')
+})
+
+test('UWP CoreWindow hosts get a deeper walk cap; classic windows keep 12', () => {
+  const build = (className) => {
+    const nodes = new Map([
+      ['win1', {
+        controlType: WIN_CONTROL_TYPE.WINDOW, hwnd: '1001', pid: 5000, rect: AREA,
+        className, children: ['p1'],
+      }],
+    ])
+    for (let i = 1; i <= 15; i++) {
+      nodes.set(`p${i}`, {
+        parent: i === 1 ? 'win1' : `p${i - 1}`,
+        controlType: WIN_CONTROL_TYPE.PANE, name: `Pane${i}`,
+        rect: { x: 20, y: 20, width: 600, height: 500 },
+        children: i === 15 ? [] : [`p${i + 1}`],
+      })
+    }
+    nodes.set('deepBtn', {
+      parent: 'p15', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'DeepAppItem',
+      rect: { x: 60, y: 60, width: 80, height: 30 },
+    })
+    nodes.get('p15').children = ['deepBtn']
+    return nodes
+  }
+  const windows = [{ hwnd: '1001', pid: 5000, rect: AREA }]
+
+  const uwpApi = makeFakeWinApi({ windows, nodes: build('Windows.UI.Core.CoreWindow') })
+  const uwp = createWindowsAxReader(uwpApi).snapshot({ pid: 5000, area: AREA })
+  assert.ok(uwp.observation.candidates.some((c) => c.name === 'DeepAppItem'),
+    'depth-16 item under a UWP host is discovered')
+
+  const classicApi = makeFakeWinApi({ windows, nodes: build('Notepad') })
+  const classic = createWindowsAxReader(classicApi).snapshot({ pid: 5000, area: AREA })
+  assert.ok(!classic.observation.candidates.some((c) => c.name === 'DeepAppItem'),
+    'classic windows keep the default depth cap')
+
+  // An explicit request.maxDepth still wins over the UWP widening.
+  const pinned = createWindowsAxReader(makeFakeWinApi({ windows, nodes: build('Windows.UI.Core.CoreWindow') }))
+    .snapshot({ pid: 5000, area: AREA, maxDepth: 8 })
+  assert.ok(!pinned.observation.candidates.some((c) => c.name === 'DeepAppItem'))
+})
