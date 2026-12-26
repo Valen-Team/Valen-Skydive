@@ -331,6 +331,25 @@ test('only completed responses may submit actions, even if the arguments arrived
   }
 })
 
+test('a failed response reports an error and keeps the conversation open', async (t) => {
+  const errors = []
+  let turns = 0
+  const { live, conn } = await connectedRealtime(t, { onError: (reason) => errors.push(reason), onTurnComplete: () => turns++ })
+  for (const [status, reported] of [['completed', 0], ['cancelled', 0], ['failed', 1]]) {
+    const before = turns
+    conn.sendJson({ type: 'response.created', response: { id: status, status: 'in_progress' } })
+    conn.sendJson({
+      type: 'response.done',
+      response: { id: status, status, output: [], status_details: { type: status, error: { type: 'insufficient_quota', code: 'insufficient_quota' } } },
+    })
+    await waitUntil(() => turns > before)
+    assert.equal(errors.length, reported, status)
+  }
+  assert.equal(live.ready, true)
+  assert.equal(live.closed, false)
+  assert.ok(readFileSync(new URL('../ui/language.mjs', import.meta.url), 'utf8').includes(`'${errors[0]}': '`))
+})
+
 test('unknown outcomes block retries until a new voice input is committed and transcribed', async (t) => {
   let scrolls = 0
   const session = new Session({

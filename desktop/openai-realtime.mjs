@@ -1129,6 +1129,7 @@ export class OpenAiRealtimeSession {
     }
     this.responseActive = false
     this.activeResponseId = null
+    if (response.status === 'failed') this.handlers.onError?.('OpenAI Realtime 未能生成回复，请检查额度后重试')
 
     this.turnGenerationComplete = true
     // Generation and WebAudio can finish in either order. The network clock

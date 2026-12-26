@@ -496,6 +496,7 @@ const translations = {
   'OpenAI Realtime 模型名称无效': 'Invalid OpenAI Realtime model name.',
   'OpenAI Realtime 音色名称无效': 'Invalid OpenAI Realtime voice name.',
   '请先开启 OpenAI Realtime 实时语音连接': 'Start OpenAI Realtime voice first.',
+  'OpenAI Realtime 未能生成回复，请检查额度后重试': 'OpenAI Realtime could not reply. Check your API quota and try again.',
   '请先开启实时语音连接': 'Start Live Voice first.',
   '纯本地模式下禁止开启云端画面共享，请切换到视觉模式或开启仅标注模式。':
     'Cloud screen sharing is blocked in local-only mode. Switch to vision mode or enable guide-only mode.',
@@ -1619,6 +1620,7 @@ const spanishTranslations = {
   "Invalid OpenAI Realtime model name.": "Nombre de modelo de OpenAI Realtime no válido.",
   "Invalid OpenAI Realtime voice name.": "Nombre de voz de OpenAI Realtime no válido.",
   "Start OpenAI Realtime voice first.": "Inicia primero la voz de OpenAI Realtime.",
+  "OpenAI Realtime could not reply. Check your API quota and try again.": "OpenAI Realtime no pudo responder. Revisa el saldo de tu API e inténtalo de nuevo.",
   "Start Live Voice first.": "Inicia primero la voz en vivo.",
   "Gemini Live Voice": "Voz de Gemini Live",
   "Gemini Live voice status": "Estado de voz de Gemini Live",
