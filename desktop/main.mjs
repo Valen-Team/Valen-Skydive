@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { createHash, randomUUID } from 'node:crypto'
 import { maintainWindowsPanel, raiseWindowsPanel } from './windows.mjs'
 import { createWindowsInputVerifier } from './windows-input-verifier.mjs'
-import { delay, isAxClick, visibleOnly } from '../src/actions.mjs'
+import { delay, isAxClick, modelText, visibleOnly } from '../src/actions.mjs'
 import { checkReplan, confirmListSelection, createActionAssessor, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -2041,11 +2041,8 @@ const host = {
       }
       // preview: hidden during captures and removed with the other previews on stop.
       // Short, because planning the next step starts capturing the screen again.
-      if (!cfg.dryRun && !cfg.guide) {
-        // Typing happens in the field that was just clicked.
-        const { x, y } = a.name === 'type' ? session.task?.history.at(-1) ?? a : a
-        mark({ name: 'caption', action: a.name, target: actionLabel(a), x, y, ms: 1200, preview: true })
-      }
+      if (!cfg.dryRun && !cfg.guide)
+        mark({ name: 'caption', action: a.name, target: actionLabel(a), ms: 1200, preview: true })
       const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
         if (task?.policyTicket && actionPolicyGuard) {
           actionPolicyGuard.assertBeforeInput(task.policyTicket, {
@@ -2219,22 +2216,21 @@ function liveReplyText({ sessionId, turnId, text, delta }) {
   return liveReply.text
 }
 
-// What the assistant answers, beside its subject or near the top. Stays longer the longer it is.
-function showReply(text, { streaming = false, literal = streaming, x, y } = {}) {
+// What the assistant answers, on screen near the top. Stays longer the longer it is.
+function showReply(text, streaming = false, literal = streaming) {
   if (!control || !text) return
   const ms = Math.min(8000, 2500 + String(text).length * 45)
-  mark({ name: 'caption', action: 'reply', text, ms, streaming, literal, x, y, preview: true })
+  mark({ name: 'caption', action: 'reply', text, ms, streaming, literal, preview: true })
 }
 
-// A spoken answer already shown beside its subject is not repeated at the top.
-let answeredTurn = null
 const liveTurn = ({ sessionId, turnId }) => sessionId + ':' + turnId
-function showSpoken(entry, text = entry.text) {
-  if (answeredTurn !== liveTurn(entry)) showReply(text, { streaming: true })
-}
-function showAnswerLabel({ label, ...entry }) {
-  answeredTurn = liveTurn(entry)
-  showReply(label.label, { literal: true, x: label.x, y: label.y })
+let drawnTurn = null
+// Text and drawings of a live answer. The ones of the previous answer make room for them.
+function showLiveMarks({ marks, ...entry }) {
+  const turn = liveTurn(entry)
+  if (drawnTurn !== turn) mark({ name: 'clearLive' })
+  drawnTurn = turn
+  for (const a of marks) mark({ ...a, live: true, literal: true, beside: a.shape === 'label' })
 }
 
 // Only the caption: a review still open keeps its own marks.
@@ -2317,15 +2313,12 @@ const session = new Session(host, (state) => {
   if (state.checkingTarget || !['thinking', 'running'].includes(state.phase)) stream.stop()
   else if (state.phase === 'thinking' && session.task?.flow && typeof session.task.flow === 'object') startStream(turns.current)
   speakState(state)
-  // An answer already written beside its subject is not repeated at the top.
-  const beside = state.phase === 'done' && task?.history.at(-1)?.shape === 'label'
   // A dry run summary quotes the typed text and keys, so it stays in the panel.
-  if (control && !activeLive() && ['done', 'error'].includes(state.phase) && !beside && !state.previewed?.length) {
+  if (control && !activeLive() && ['done', 'error'].includes(state.phase) && !state.previewed?.length) {
     // The session ends the text with the budget. The panel already shows it.
     const budget = state.phase === 'done' && state.report?.budget ? ' · ' + state.report.budget : ''
     const text = budget && state.text.endsWith(budget) ? state.text.slice(0, -budget.length) : state.text
-    const { x, y } = task?.history.at(-1) ?? {}
-    showReply(text, { literal: state.fromModel === true, x, y })
+    showReply(text, false, state.fromModel === true)
   }
   // Growing the panel before the fresh screenshot would invalidate a valid
   // draft by changing the mask. Only the first planning status stays inline.
@@ -2643,6 +2636,17 @@ let pendingOverlayMarks = []
 
 let heldCaption = null
 
+// The part of the overlay under the panel, in the 0..1000 coordinates of the marks.
+function panelOnOverlay() {
+  if (!control || !win || win.isDestroyed() || !win.isVisible()) return null
+  const { area } = control, panel = win.getBounds()
+  const scale = (value, size) => (value / size) * 1000
+  return {
+    x: scale(panel.x - area.x, area.width), y: scale(panel.y - area.y, area.height),
+    width: scale(panel.width, area.width), height: scale(panel.height, area.height),
+  }
+}
+
 function mark(a) {
   if (!a || typeof a !== 'object') return
   if (a.name === 'clear' || a.name === 'clearPreview') heldCaption = null
@@ -2658,6 +2662,8 @@ function mark(a) {
     }
     if (a.action !== 'state') heldCaption = null
   }
+  if (a.name === 'mark' && a.shape === 'label' && (a.beside || a[modelText]))
+    a = { ...a, literal: true, beside: true, avoid: panelOnOverlay() }
   overlayCaptureGuard.noteMark(a)
   if (!overlay || overlay.isDestroyed()) return
   if (overlayReady) {
@@ -3137,6 +3143,7 @@ function stopLive(reason = 'closed') {
   if (live) {
     live.close(reason)
     mark({ name: 'clearPreview' })
+    mark({ name: 'clearLive' })
   }
   if (session.task?.live) session.stop(undefined, reason)
   if (hadLiveMic) send('endMic')
@@ -3207,12 +3214,12 @@ async function startLive(options = {}) {
         onTranscript(entry) {
           if (openaiRealtime !== live) return
           send('liveTranscript', { provider: 'openai', ...entry })
-          if (entry.role === 'model') showSpoken(entry)
+          if (entry.role === 'model') showReply(entry.text, true)
         },
         onText(entry) {
           if (openaiRealtime !== live) return
           send('liveTranscript', { provider: 'openai', role: 'model', ...entry })
-          showSpoken(entry)
+          showReply(entry.text, true)
         },
         onFreshFrame: () => captureLiveFrame(true),
         onProposeActions(entry) {
@@ -3221,8 +3228,8 @@ async function startLive(options = {}) {
           }
           return submitRealtimeProposal(session, entry)
         },
-        onAnswerLabel(entry) {
-          if (openaiRealtime === live) showAnswerLabel(entry)
+        onAnnotate(entry) {
+          if (openaiRealtime === live) showLiveMarks(entry)
         },
         onError(reason) {
           if (openaiRealtime === live) send('error', reason)
@@ -3231,6 +3238,7 @@ async function startLive(options = {}) {
           if (openaiRealtime !== live) return
           openaiRealtime = null
           dropReply()
+          mark({ name: 'clearLive' })
           stopLiveFrameLoop()
           const hadMic = liveMic
           liveMic = false
@@ -3286,12 +3294,12 @@ async function startLive(options = {}) {
       onTranscript(entry) {
         if (sharedLive !== live) return
         send('liveTranscript', { provider, ...entry })
-        if (entry.role === 'model') showSpoken(entry, liveReplyText(entry))
+        if (entry.role === 'model') showReply(liveReplyText(entry), true)
       },
       onText(entry) {
         if (sharedLive !== live) return
         send('liveTranscript', { provider, role: 'model', ...entry })
-        showSpoken(entry)
+        showReply(entry.text, true)
       },
       onFreshFrame: () => captureLiveFrame(true),
       onSelectionFrame: () => captureLiveFrame(true, true),
@@ -3301,8 +3309,8 @@ async function startLive(options = {}) {
         }
         return submitLiveProposal(session, entry)
       },
-      onAnswerLabel(entry) {
-        if (sharedLive === live) showAnswerLabel(entry)
+      onAnnotate(entry) {
+        if (sharedLive === live) showLiveMarks(entry)
       },
       onError(reason) {
         if (sharedLive === live) send('error', reason)
@@ -3311,6 +3319,7 @@ async function startLive(options = {}) {
         if (sharedLive !== live) return
         sharedLive = null
         dropReply()
+        mark({ name: 'clearLive' })
         stopLiveFrameLoop()
         const hadMic = liveMic
         liveMic = false

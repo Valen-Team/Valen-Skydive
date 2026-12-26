@@ -250,7 +250,7 @@ export function createOverlayCaptureGuard({
   }
 
   function noteMark(action) {
-    if (!action || typeof action !== 'object' || action.name === 'overlayVisibility') return
+    if (!action || typeof action !== 'object' || ['overlayVisibility', 'clearLive'].includes(action.name)) return
     const wasVisible = annotations || preview || pointerVisible || controlNumbersVisible
     if (action.name === 'caption' && action.action === 'state') {
       if (standingCaption && !action.state) recentlyClearedUntil = now() + clearGraceMs

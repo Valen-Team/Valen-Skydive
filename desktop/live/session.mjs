@@ -9,7 +9,7 @@ import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ENDPOINT, normalizeGeminiLiveMod
 import {
   LIVE_SYSTEM_POLICY,
   LIVE_TOOL_NAME,
-  answerLabel,
+  annotations,
   formatToolOutcome,
   fromLiveFrame,
   isLiveInput,
@@ -1061,13 +1061,13 @@ export class LiveSession {
         continue
       }
 
-      const label = frameBound && this.handlers.onAnswerLabel && answerLabel(validated)
-      if (label) {
-        this.handlers.onAnswerLabel({ label, sessionId, turnId: currentTurn })
+      const marks = frameBound && this.handlers.onAnnotate && annotations(validated)
+      if (marks) {
+        this.handlers.onAnnotate({ marks, sessionId, turnId: currentTurn })
         immediateResponses.push({
           id: callId,
           name,
-          response: formatToolOutcome({ status: 'executed', executed: true, executedActions: [label] }),
+          response: formatToolOutcome({ status: 'executed', executed: true, executedActions: marks }),
         })
         continue
       }

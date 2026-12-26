@@ -1839,7 +1839,7 @@ test('desktop/main.mjs and tools/stage-app.mjs register OpenAI Realtime and enfo
 test('after a question OpenAI may put a label on screen, but still not act', async (t) => {
   const { live, conn, result, click, proposals } = await followUpSession(t)
   const labels = []
-  live.handlers.onAnswerLabel = ({ label }) => labels.push(label.label)
+  live.handlers.onAnnotate = ({ marks }) => labels.push(marks[0].label)
   live.interrupt('superseded')
   transcribe(conn, 'question', 'Which button did you just click')
   const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
@@ -1854,7 +1854,7 @@ test('after a question OpenAI may put a label on screen, but still not act', asy
 
 test('OpenAI says an answer aloud once when it only sent the label, without tools', async (t) => {
   const { live, conn, result, transcripts } = await followUpSession(t)
-  live.handlers.onAnswerLabel = () => {}
+  live.handlers.onAnnotate = () => {}
   live.interrupt('superseded')
   transcribe(conn, 'question', 'Which button did you just click')
   const label = { name: 'mark', shape: 'label', label: 'Save', x: 300, y: 400 }

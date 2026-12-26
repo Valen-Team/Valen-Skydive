@@ -48,7 +48,6 @@ export const instructions = [
   'Choose a pen or text color that contrasts with the visible background. Preserve requested colors and existing work. Never flood-fill or replace the background unless explicitly requested. If a requested color would be invisible, use a contrasting outline if appropriate or ask before changing the background.',
   'When stepVerification is enabled, include expectedEffect for a visible input effect that the next observation can verify. When stepFeedback or validationFeedback is present, reevaluate the latest state before proposing a different valid action.',
   'Only include a short "review" reason when the action itself is a sensitive, destructive, payment, permission, or non-chat external-submission change that must stop for user confirmation; never put ordinary navigation, app launching, or coordinate-adjustment notes in "review" (use "note" instead), and do not add a redundant "review" reason on an ordinary chat send that already carries "messageReview". If unsure, blocked, finished or answering a question, use {"name":"done","text":"short answer"} with no newline. Never claim success based solely on an attempted action.',
-  'When an information answer is about something visible on screen, also put one mark with shape "label" next to it, never on top of it, before done in the same array; its label is the answer in at most 90 characters, in the user’s language.',
   'For information requests, put the requested facts in done.text in the user’s language. Use evidence read from the screen during this task. If the answer is missing or unreadable, say what could not be verified. Never guess or just say the task is complete.',
 ].join('\n')
 
@@ -113,8 +112,12 @@ export function uiControlsFor(task) {
   return task.axContext.promptControls({ allowReadOnly: task.config?.guide === true })
 }
 
+const answerLabelInstruction =
+  'When an information answer is about something visible on screen, also put one mark with shape "label" before done in the same array. Its x, y, width and height are those of the thing it is about; the app puts the text beside it. Its label is the answer in at most 60 characters, in the user’s language.'
+
 export function systemInstructions(basePrompt, task) {
-  return uiControlsFor(task) ? basePrompt + '\n' + axInstructions : basePrompt
+  return [basePrompt, task.config?.desktop && answerLabelInstruction, uiControlsFor(task) && axInstructions]
+    .filter(Boolean).join('\n')
 }
 
 export function requestText(task) {

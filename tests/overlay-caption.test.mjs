@@ -7,6 +7,7 @@ import { Session } from '../src/session.mjs'
 import { planDeepSeek } from '../desktop/deepseek-vision.mjs'
 import { actionLabel } from '../src/task-progress.mjs'
 import { createOverlayCaptureGuard, withOverlayHidden } from '../desktop/virtual-pointer.mjs'
+import { besideSpot } from '../ui/ink.mjs'
 import { applyOverlayAction, captionText } from '../ui/overlay.mjs'
 
 test('the caption names the action without leaking typed text or keys', () => {
@@ -20,7 +21,7 @@ test('the caption names the action without leaking typed text or keys', () => {
 })
 
 test('the caption is shown, then removed with previews or after a timeout', async () => {
-  const caption = { hidden: true, textContent: '', style: {} }
+  const caption = { hidden: true, textContent: '' }
   const show = (captionMs) =>
     applyOverlayAction(null, null, { name: 'caption', action: 'scroll', preview: true }, { caption, captionMs })
   show(1000)
@@ -87,38 +88,43 @@ test('a reply is shown in full up to a limit, and captures hide it for as long a
   assert.equal(hides, 1)
 })
 
-test('a caption with a point sits beside it and inside the screen, others stay at the top', (t) => {
-  t.after(() => delete globalThis.document)
-  globalThis.document = { documentElement: { clientWidth: 1000, clientHeight: 800 } }
-  const caption = { hidden: true, dataset: {}, style: {}, offsetWidth: 200, offsetHeight: 40 }
-  const at = (x, y) => {
-    applyOverlayAction(null, null, { name: 'caption', action: 'click', x, y }, { caption })
-    return [caption.style.left, caption.style.top]
+test('text goes beside its subject, on a side that is on screen and free', () => {
+  const view = { width: 1000, height: 800 }, size = { width: 200, height: 40 }
+  const at = (x, y, taken) => besideSpot({ x, y, width: 100, height: 40 }, size, view, taken)
+  assert.deepEqual(at(200, 200), [262, 180], 'right')
+  assert.deepEqual(at(900, 200), [638, 180], 'left, near the right edge')
+  assert.deepEqual(at(200, 780), [262, 756], 'kept on screen at the bottom')
+  const right = { x: 310, y: 150, width: 300, height: 60 }
+  assert.deepEqual(at(200, 200, [right]), [100, 232], 'below, when the panel is on the right')
+  assert.deepEqual(at(200, 200, [right, { x: 0, y: 225, width: 600, height: 90 }]), [100, 128], 'above')
+  // The panel grows when it shows the answer, so its whole column is left free when possible.
+  const column = { x: 260, y: 0, width: 300, height: 800 }
+  assert.deepEqual(besideSpot({ x: 200, y: 400, width: 100, height: 40 }, { width: 100, height: 40 }, view, [], [column]), [38, 380])
+  assert.deepEqual(besideSpot({ x: 400, y: 400, width: 100, height: 40 }, { width: 100, height: 40 }, view, [], [column]), [462, 380])
+  // A narrow screen has no free side, but the text still leaves its subject in view.
+  const narrow = besideSpot({ x: 110, y: 100, width: 100, height: 40 }, size, { width: 220, height: 300 })
+  assert.deepEqual(narrow, [10, 132])
+  for (const [x, y] of [[0, 0], [1000, 0], [0, 800], [1000, 800]]) {
+    const [left, top] = at(x, y)
+    assert.ok(left >= 4 && top >= 4 && left + 200 <= 996 && top + 40 <= 796)
   }
-  assert.deepEqual(at(500, 500), ['400px', '330px'])
-  assert.deepEqual(at(0, 1000), ['4px', '730px'])
-  assert.deepEqual(at(1000, 0), ['796px', '58px'], 'below, when there is no room above')
-  assert.deepEqual(at(), ['', ''])
-  at(500, 500)
-  applyOverlayAction(null, null, { name: 'clearPreview' }, { caption })
-  assert.equal(caption.style.left, '')
 })
 
-test('a spoken answer beside its subject is not repeated at the top in the same turn', () => {
+test('text and drawings of a live answer stay until the next answer', () => {
   const marks = []
-  const run = new Function('control', 'mark', between('// What the assistant answers', 'function showAnswerLabel') +
-    between('function showAnswerLabel', '\n}\n') + '\n}\nreturn { showSpoken, showAnswerLabel }')
-  const { showSpoken, showAnswerLabel } = run({}, (m) => marks.push(m))
+  const run = new Function('mark', between('const liveTurn = ', '// Only the caption') + '\nreturn showLiveMarks')
+  const showLiveMarks = run((m) => marks.push(m))
+  const label = { name: 'mark', shape: 'label', label: '合计', x: 300, y: 400 }
   const turn = { sessionId: 's', turnId: 't1' }
-  showSpoken({ ...turn, text: 'The total' })
-  showAnswerLabel({ ...turn, label: { label: '合计', x: 300, y: 400 } })
-  showSpoken({ ...turn, text: 'The total is 275' })
-  showSpoken({ ...turn, turnId: 't2', text: 'Next' })
-  assert.deepEqual(marks.map((m) => [m.text, m.x, m.literal]), [['The total', undefined, true], ['合计', 300, true], ['Next', undefined, true]])
+  showLiveMarks({ ...turn, marks: [label] })
+  showLiveMarks({ ...turn, marks: [{ name: 'arrow', x: 1, y: 1, x2: 9, y2: 9 }] })
+  showLiveMarks({ ...turn, turnId: 't2', marks: [{ ...label, label: 'B' }] })
+  assert.deepEqual(marks.map((m) => m.label ?? m.name), ['clearLive', '合计', 'arrow', 'clearLive', 'B'])
+  assert.ok(marks[1].literal && marks[1].live && marks[1].beside)
 })
 
 test('listening stays up between momentary captions, and captures hide them', async () => {
-  const caption = { hidden: true, textContent: '', dataset: {}, style: {} }
+  const caption = { hidden: true, textContent: '', dataset: {} }
   const send = (action) => applyOverlayAction(null, null, action, { caption, captionMs: 5 })
   send({ name: 'caption', action: 'state', state: 'listening' })
   assert.equal(caption.hidden, false)
@@ -176,7 +182,7 @@ const between = (from, to) => {
 }
 
 test('a dry run never shows typed text or keys as a reply', () => {
-  const lines = between('  // An answer already written beside its subject', '  // Growing the panel before')
+  const lines = between('  // A dry run summary quotes', '  // Growing the panel before')
   const shown = []
   const run = new Function('state', 'task', 'control', 'activeLive', 'showReply', lines)
   const reply = (state) => run({ phase: 'done', ...state }, null, {}, () => null, (text) => shown.push(text))
@@ -206,7 +212,7 @@ test('a caption queued while the overlay loads is guarded from when it is shown'
   assert.equal(await guard.hideForCapture(), true)
 })
 
-test('ending a live session drops the reply on screen or still waiting', () => {
+test('ending a live session drops its drawings and the reply on screen or still waiting', () => {
   const marks = []
   const names = ['stopLiveFrameLoop', 'activeLive', 'audio', 'send', 'session', 'mark']
   const run = new Function(...names, 'let liveRun = 0, sharedLive, openaiRealtime, liveMic\n' +
@@ -215,7 +221,7 @@ test('ending a live session drops the reply on screen or still waiting', () => {
   stop(null)
   assert.deepEqual(marks, [])
   stop({ close() {} })
-  assert.deepEqual(marks, [{ name: 'clearPreview' }])
+  assert.deepEqual(marks, [{ name: 'clearPreview' }, { name: 'clearLive' }])
 })
 
 test('no standing label is up while the screen is captured over and over', () => {
@@ -230,23 +236,18 @@ test('no standing label is up while the screen is captured over and over', () =>
 })
 
 test('the caption names the control that was read on screen, after the action is normalized', () => {
-  const line = between("const { x, y } = a.name === 'type'", '      }\n')
+  const line = between("mark({ name: 'caption', action: a.name", '\n')
   const captionOf = (input) => {
     const shown = []
-    const session = { task: { history: [{ name: 'click', x: 300, y: 200 }] } }
-    new Function('a', 'mark', 'actionLabel', 'session', line)(action(input), (m) => shown.push(m), actionLabel, session)
-    spot = [shown[0].x, shown[0].y]
+    new Function('a', 'mark', 'actionLabel', line)(action(input), (m) => shown.push(m), actionLabel)
     return captionText(shown[0]).split(' · ')[1]
   }
-  let spot
   const click = { name: 'click', x: 500, y: 500 }
   assert.equal(captionOf({ ...click, [ocrTarget]: 'Botão Salvar' }), 'Botão Salvar')
-  assert.deepEqual(spot, [500, 500])
   assert.equal(captionOf({ ...click, [observedLabel]: 'Save' }), 'Save')
   // A name only the model claims is dropped, so it is not shown as if it had been read.
   assert.equal(captionOf({ ...click, label: 'Botão Salvar' }), undefined)
   assert.equal(captionOf({ name: 'type', text: 'segredo', [ocrTarget]: 'segredo' }), undefined)
-  assert.deepEqual(spot, [300, 200], 'typing is shown at the field that was clicked')
 })
 
 // The module caches its language, so a separate process reads the marks in Portuguese.
@@ -267,7 +268,7 @@ test('what a model answers is shown as written, and only texts of the app are tr
     await session.submit('What does the button say?', { budget })
     new Function('state', 'control', 'activeLive', 'task', 'mark',
       between('function showReply(', '\n}\n') + '\n}\n' +
-      between('  // An answer already written beside its subject', '  // Growing the panel before'),
+      between('  // A dry run summary quotes', '  // Growing the panel before'),
     )(states.at(-1), true, () => null, null, (m) => marks.push(m))
     return marks[0]
   }
@@ -322,11 +323,11 @@ test('a reply keeps joined emoji whole, also where it is cut', () => {
   assert.match(captionText({ action: 'click', target: 'a\u202eb\nc' }), / · a b c$/)
 })
 
-test('a live session that drops on its own takes its reply off the screen', () => {
+test('a live session takes its reply and drawings off the screen when it ends', () => {
   for (const from of ['if (openaiRealtime !== live) return\n          openaiRealtime = null', 'if (sharedLive !== live) return\n        sharedLive = null'])
-    assert.match(between(from, 'endMic'), /dropReply\(\)/)
+    assert.match(between(from, 'endMic'), /dropReply\(\)\n\s+mark\(\{ name: 'clearLive' \}\)/)
   const run = new Function('mark', between('function dropReply()', '\n}\n') + '\n}\ndropReply()')
-  const caption = { hidden: true, dataset: {}, style: {} }
+  const caption = { hidden: true, dataset: {} }
   const show = (m) => applyOverlayAction(null, null, m, { caption })
   show({ name: 'caption', action: 'reply', text: 'Pedido salvo', ms: 8000 })
   assert.equal(caption.hidden, false)

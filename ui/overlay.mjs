@@ -45,22 +45,6 @@ export function captionText(action) {
   return verb + ' · ' + clip(target, 40)
 }
 
-// Above the point it talks about, or below when there is no room. Without a point, at the top.
-function placeCaption(captionEl, { x, y } = {}) {
-  const { style } = captionEl
-  style.left = style.top = style.transform = ''
-  if (x == null || y == null) return
-  style.left = '0'
-  style.transform = 'none'
-  const { clientWidth, clientHeight } = document.documentElement
-  const { offsetWidth: width, offsetHeight: height } = captionEl
-  // The gap leaves the control visible, and the parachute needs 28px over the caption.
-  const px = (x / 1000) * clientWidth, py = (y / 1000) * clientHeight, gap = 30
-  const above = py - height - gap
-  style.left = Math.max(4, Math.min(px - width / 2, clientWidth - width - 4)) + 'px'
-  style.top = (above >= 28 ? above : Math.min(py + gap + 28, clientHeight - height - 4)) + 'px'
-}
-
 function clearCaption(captionEl) {
   if (captionTimer) {
     clearTimeout(captionTimer)
@@ -72,7 +56,6 @@ function clearCaption(captionEl) {
 // What stays up when there is nothing momentary to say.
 function showStanding(captionEl) {
   if (!captionEl) return
-  placeCaption(captionEl)
   captionEl.hidden = !captionEl.standing
   if (captionEl.dataset) delete captionEl.dataset.kind
   if (captionEl.standing) captionEl.textContent = captionEl.standing
@@ -259,7 +242,6 @@ export function applyOverlayAction(
       else delete caption.dataset.kind
     }
     caption.hidden = false
-    placeCaption(caption, action)
     captionTimer = setTimeout(() => clearCaption(caption), action.ms ?? captionMs)
     captionTimer.unref?.()
     return

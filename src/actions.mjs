@@ -41,7 +41,7 @@ export const keys = new Set([
 export const ocrTarget = Symbol('OCR target')
 export const observedLabel = Symbol('observed label')
 export const axTarget = Symbol('AX target')
-// Set on a final answer that a model wrote, so it is not taken for a text of the app.
+// Set on an answer that a model wrote, so it is not taken for a text of the app.
 export const modelText = Symbol('model text')
 // Only the local decision provider binding can grant these to a proposal.
 export const lowRiskClick = Symbol('Low-risk click')
@@ -549,7 +549,8 @@ export function modelAction(input, controls, axContext, mapCanvas) {
     }
     throw Error('动作包含不支持或未解析的目标标识')
   }
-  return input.name === 'done' && input.text ? markModelText(action(input)) : action(input)
+  const written = input.name === 'done' ? input.text : input.shape === 'label' && input.label
+  return written ? markModelText(action(input)) : action(input)
 }
 
 export function parseResult(response, controls, axContext, mapCanvas) {
