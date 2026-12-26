@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import re
 import tempfile
 import unittest
 import zipfile
@@ -512,6 +513,48 @@ class SheetToolTests(unittest.TestCase):
       with self.assertRaises(DocumentToolError) as ctx:
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
+
+  def test_csv_encoding_tells_windows_1252_from_chinese(self):
+    western = [
+      'Nome;Ação de inscrição\nJoão;Não\n', 'João\n', 'Nome;Obs\nJoão;•\n', 'Fruta\nMaçã\n', 'maçãs;ações\n',
+      'Descrição,Preço\nMaçã,€ 5\n', 'Índice;N.º\n1;2\n', 'Año;Niño\nJosé;Sí\n', '¿Él?;Ñandú\n', 'Café;é\n',
+    ]
+    chinese = [
+      '姓名,单价\n张伟,5\n', '男\n女\n', '是,否\n', 'A股,T恤\n', 'U盘,X光片\n', 'A座B\n', '卡拉OK\n',
+      '王喆,朱镕基\n', '镕\n', '序号,备注\n1,无\n', '供应商,运费\n', 'ID,Name\n1,A率B\n', 'a噜b\n', 'a镕b\n', '请aa\n', 'AA览\n', 'AA玢\n', 'a玢b\n', 'a珲b\n',
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'data.csv'
+      cases = [(t, 'cp1252', 'cp1252') for t in western]
+      cases += [(t, enc, 'gb18030') for t in chinese for enc in ('gbk', 'gb18030')]
+      cases += [(t, enc, 'utf-8-sig') for t in (western[0], chinese[0]) for enc in ('utf-8', 'utf-8-sig')]
+      for text, written_as, expected in cases:
+        with self.subTest(text=text, written_as=written_as):
+          src.write_bytes(text.encode(written_as))
+          rows, encoding, _, _ = sheet._read_csv_file(src)
+          self.assertEqual(encoding, expected)
+          self.assertEqual(rows, [re.split('[;,]', line) for line in text.splitlines()])
+
+      src.write_bytes('Nome;Cidade\nJoão;São Paulo\n'.encode('cp1252'))
+      copy_path = tmp_dir / 'copy.csv'
+      sheet.run('sort', [src], copy_path, {'column': 'Nome'})
+      self.assertIn('João;São Paulo', copy_path.read_text(encoding='utf-8'))
+
+  def test_ambiguous_csv_encoding_keeps_gb18030_and_warns(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      # Bytes that are also valid Windows-1252 capitals: "AÇÃ" and "AÇÃO".
+      for data, expected in ((b'A\xc7\xc3\n', 'A敲'), (b'A\xc7\xc3O\n', 'A敲O')):
+        src.write_bytes(data)
+        rows, encoding, _, warnings = sheet._read_csv_file(src)
+        self.assertEqual((rows, encoding), ([[expected]], 'gb18030'))
+        self.assertTrue(any('Windows-1252' in w for w in warnings), warnings)
+
+      # A damaged UTF-8 file must not be reread as Windows-1252.
+      src.write_bytes('姓名,张伟\n'.encode('utf-8') + b'\xff\n')
+      rows, encoding, _, _ = sheet._read_csv_file(src)
+      self.assertEqual((rows[0], encoding), (['姓名', '张伟'], 'utf-8-replace'))
 
   def test_filter_fill_totals_and_gb18030_csv(self):
     with tempfile.TemporaryDirectory() as tmp:

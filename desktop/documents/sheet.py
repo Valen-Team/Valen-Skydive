@@ -378,11 +378,63 @@ def _check_input_safety(path: Path, *, allow_macros: bool) -> dict[str, Any]:
   return safety
 
 
+# Windows-1252 bytes that show up in Portuguese/Spanish text: accented letters plus common punctuation.
+_WESTERN_HIGH_BYTES = frozenset(range(0xC0, 0x100)) - {0xD7, 0xF7} | frozenset(
+  b'\x80\x85\x91\x92\x93\x94\x96\x97\xa0\xa1\xa3\xa7\xa9\xaa\xab\xae\xb0\xb2\xb3\xb7\xba\xbb\xbf'
+)
+_PT_ES_LETTERS = frozenset('àáâãçéêíñóôõúüÀÁÂÃÇÉÊÍÑÓÔÕÚÜ')
+_HIGH_RUN_RE = re.compile(rb'[\x80-\xff]+')
+
+
+def _looks_like_accented_word(before: bytes, letters: str, after: bytes) -> bool:
+  """Whether accented letters sit among ASCII letters the way they do in a pt/es word."""
+  if not all(ch in _PT_ES_LETTERS for ch in letters):
+    return False
+  if len(letters) > 1:
+    # "çã"/"çõ" are the only accented pairs, and their bytes are also hanzi (玢, 珲): check the ending too.
+    if letters == 'çã':
+      return (after[:1] == b'o' and before.isalpha()) or ((not after[:1].isalpha() or after[:1] == b's') and before.islower())  # ação, maçãs
+    return letters == 'çõ' and after[:1] == b'e' and before.isalpha()  # ações
+  if letters.islower():
+    return before.isalpha() and not after[:1].isupper()  # José
+  # Capitals collide with common hanzi: only a word-initial one (Índice) counts.
+  return not before.isalpha() and len(after) == 2 and after.isalpha() and after.islower()
+
+
+def _guess_western(raw: bytes) -> tuple[bool, bool]:
+  """Return (read as cp1252, could have been either) for bytes that GB18030 also accepts."""
+  runs = list(_HIGH_RUN_RE.finditer(raw))
+  # Two Chinese characters in a row are at least four high bytes; accented letters rarely exceed two.
+  if not runs or any(len(m.group()) > 3 or not set(m.group()) <= _WESTERN_HIGH_BYTES for m in runs):
+    return False, False
+  touches_latin = False
+  for match in runs:
+    before = raw[max(0, match.start() - 1):match.start()]
+    after = raw[match.end():match.end() + 2]
+    if _looks_like_accented_word(before, match.group().decode('cp1252'), after):
+      return True, False
+    touches_latin = touches_latin or before.isalpha() or after[:1].isalpha()
+  return False, touches_latin
+
+
+def _decode_cp1252(raw: bytes) -> str | None:
+  """Strict cp1252, unless the file is evidently damaged UTF-8."""
+  lenient = raw.decode('utf-8', errors='replace')
+  damaged = lenient.count('\ufffd')
+  if sum(not ch.isascii() for ch in lenient) - damaged > damaged:
+    return None
+  try:
+    return raw.decode('cp1252')
+  except UnicodeDecodeError:
+    return None
+
+
 def _read_csv_file(path: Path) -> tuple[list[list[str]], str, str, list[str]]:
   raw = path.read_bytes()
   warnings: list[str] = []
-  encoding = 'utf-8-sig'
+  encoding = ''
   text: str | None = None
+  ambiguous = False
   for enc in ('utf-8-sig', 'gb18030'):
     try:
       text = raw.decode(enc)
@@ -390,12 +442,23 @@ def _read_csv_file(path: Path) -> tuple[list[list[str]], str, str, list[str]]:
       break
     except UnicodeDecodeError:
       continue
+  western = False
+  if encoding == 'gb18030':
+    western, ambiguous = _guess_western(raw)
+  if western or text is None:
+    decoded = _decode_cp1252(raw)
+    if decoded is not None:
+      text, encoding = decoded, 'cp1252'
   if text is None:
     text = raw.decode('utf-8', errors='replace')
     encoding = 'utf-8-replace'
     warnings.append(f'{path.name} 编码无法无损识别，已回退为 UTF-8 替换解码')
   elif encoding == 'gb18030':
     warnings.append(f'{path.name} 检测为 GB18030 编码，已按中文兼容编码读取')
+    if ambiguous:
+      warnings.append(f'{path.name} 的编码无法确定，也可能是 Windows-1252；如出现乱码，请另存为 UTF-8 后重试')
+  elif encoding == 'cp1252':
+    warnings.append(f'{path.name} 检测为 Windows-1252（西欧）编码，已按该编码读取')
 
   delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
   sample = text[:4096]
