@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -805,4 +805,199 @@ test('non-macOS platforms fall back cleanly to .ics preview and Save As without 
   assert.equal(icsRes.status, 'saved')
   assert.equal(saved.length, 1)
   assert.match(saved[0].content, /BEGIN:VTODO/)
+})
+
+const chromiumPath = [
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].find((path) => path && existsSync(path))
+
+test(
+  'editing the preview keeps focus, and the first click on Save uses the edit',
+  { skip: !chromiumPath ? 'No local Chromium binary found' : false },
+  async (t) => {
+    const { chromium } = await import('playwright-core')
+    const browser = await chromium.launch({ executablePath: chromiumPath })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ locale: 'en-US' })
+    const saved = []
+    const session = createCalendarSession({
+      platform: 'linux',
+      provider: { available: false },
+      saveFile: async (payload) => {
+        saved.push(payload.draft)
+        return { canceled: false, filePath: 'x.ics' }
+      },
+      now: () => new Date('2026-05-10T02:00:00Z'),
+      timeZone: 'UTC',
+    })
+    let delay = 40
+    let failing = false
+    await page.exposeFunction('calendarCall', async (data) => {
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      if (failing && data.action === 'update') {
+        failing = false
+        throw new Error('Update failed')
+      }
+      return session.request(data)
+    })
+    await page.setContent('<body></body>')
+    const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+    await page.addScriptTag({
+      type: 'module',
+      content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), { selection: 'Sync tomorrow 10:00 - 11:00' })`,
+    })
+    const field = (name) => page.locator(`[data-field="${name}"]`)
+    const focused = () => page.evaluate(() => document.activeElement?.dataset?.field || document.activeElement?.tagName)
+    const settle = () => page.waitForTimeout(200)
+    await field('title').waitFor()
+    await settle()
+
+    await field('title').fill('New title')
+    await page.keyboard.press('Tab')
+    await settle()
+    assert.equal(await focused(), 'startDate')
+
+    // One key at a time; 06/06 reads the same in day-first and month-first locales.
+    for (const key of '06062027') {
+      await page.keyboard.type(key)
+      await page.waitForTimeout(60)
+      assert.equal(await focused(), 'startDate', `focus after typing ${key}`)
+    }
+    await settle()
+    assert.equal(await field('startDate').inputValue(), '2027-06-06')
+    await field('endDate').fill('2027-06-06')
+    await settle()
+
+    await field('location').fill('Room 9')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.equal(saved.length, 1)
+    assert.deepEqual(
+      [saved[0].title, saved[0].location, saved[0].startDate, saved[0].endDate],
+      ['New title', 'Room 9', '2027-06-06', '2027-06-06'],
+    )
+
+    // The answers now arrive after the next field was cleared, and after the click.
+    delay = 300
+    await field('title').fill('Slow title')
+    await field('location').focus()
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Delete')
+    await page.waitForTimeout(400)
+    assert.equal(await field('location').inputValue(), '')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(1200)
+    assert.equal(saved.length, 2)
+    assert.deepEqual([saved[1].title, saved[1].location || ''], ['Slow title', ''])
+
+    // An edit made while Save waits for the previous one is saved too.
+    await field('title').fill('Waiting')
+    await page.locator('[data-action="commit-ics"]').click()
+    await field('location').fill('Late room')
+    await page.waitForTimeout(1500)
+    assert.equal(saved.length, 3)
+    assert.deepEqual([saved[2].title, saved[2].location], ['Waiting', 'Late room'])
+
+    // A cleared date is reported and not replaced by the old one.
+    await field('startDate').fill('')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(400)
+    assert.equal(saved.length, 3)
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /incomplete/)
+
+    // A later edit does not hide one that failed.
+    failing = true
+    await field('title').fill('Lost title')
+    await field('location').fill('Room 10')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(1200)
+    assert.equal(saved.length, 3)
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /Update failed/)
+    await field('title').fill('New title')
+    await field('location').focus()
+    await page.waitForTimeout(400)
+    delay = 40
+
+    await field('allDay').check()
+    await settle()
+    assert.equal(await field('startTime').count(), 0)
+    await field('allDay').uncheck()
+    await settle()
+    assert.equal(await field('startTime').count(), 1)
+
+    await field('timeZone').fill('Nowhere/City')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /Invalid time zone/)
+    assert.equal(saved.length, 3, 'an edit that leaves errors is not saved')
+    await field('timeZone').fill('Europe/Paris')
+    await field('title').focus()
+    await settle()
+    assert.equal(await page.locator('[data-testid="errors"]').count(), 0)
+
+    await field('attendees').fill('a@example.test')
+    await field('title').focus()
+    await settle()
+    await field('inviteDecision').selectOption('send-invites')
+    await field('inviteApproved').check()
+    await field('attendees').fill('b@example.test')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.equal(saved.length, 3, 'a changed attendee list needs a new confirmation')
+    assert.equal(await field('inviteApproved').isChecked(), false)
+
+    // Changing the kind also checks the calendar status; typing meanwhile is kept.
+    await field('kind').selectOption('reminder')
+    await field('title').press('End')
+    await page.keyboard.type(' 2', { delay: 60 })
+    await settle()
+    assert.equal(await field('title').inputValue(), 'New title 2')
+  },
+)
+
+test('a confirmation covers only the attendees on screen', { skip: !chromiumPath ? 'No local Chromium binary found' : false }, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const commits = []
+  const drafts = ['a', 'b'].map((name) => ({
+    kind: 'event', title: name, startDate: '2027-06-06', endDate: '2027-06-06', startTime: '10:00', endTime: '11:00',
+    timeZone: 'UTC', attendees: [{ email: `${name}@example.test` }], warnings: [], errors: [],
+  }))
+  let answer
+  await page.exposeFunction('calendarCall', async (data) => {
+    if (data.action === 'status') return { calendars: [] }
+    if (data.action === 'commit') return commits.push(data), { status: 'cancelled' }
+    if (data.action === 'update') await new Promise((resolve) => { answer = resolve })
+    const activeIndex = data.activeIndex ?? 0
+    return { revision: 1, activeIndex, drafts, draft: drafts[activeIndex], ics: '' }
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), {})`,
+  })
+  const field = (name) => page.locator(`[data-field="${name}"]`)
+  const settle = () => page.waitForTimeout(150)
+  await field('inviteDecision').selectOption('send-invites')
+  const box = await field('inviteApproved').boundingBox()
+  await field('activeIndex').selectOption('1')
+  await settle()
+  assert.equal(await field('title').isDisabled(), true, 'the form belongs to the previous candidate')
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  answer()
+  await settle()
+  await page.mouse.up()
+  await settle()
+  assert.equal(await field('attendees').inputValue(), 'b@example.test')
+  assert.equal(await field('inviteApproved').isChecked(), false)
+  assert.equal(await page.locator('[data-action="commit-ics"]').isDisabled(), true)
+  assert.deepEqual(commits, [])
 })
