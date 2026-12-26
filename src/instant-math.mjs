@@ -22,8 +22,13 @@ const TRAILING_EXPLICIT_PUNCT_RE = /\s*[。.!！?？]$/
 const PURE_MATH_CHARS_RE = /^[\d.\s+\-−–－*×＊/÷／()（）xX]+$/
 const DOUBLE_SIGN_RE = /(?:--|\+\+|－－|＋＋|−−)/
 const ISO_DATE_RE = /^\d{4}([-/])\d{1,2}\1\d{1,2}$/
-const US_DATE_RE = /^\d{1,2}\/\d{1,2}\/\d{4}$/
-const PHONE_RE = /^\d{3}-\d{3,4}-\d{4}$/
+const US_DATE_RE = /^\d{1,2}([-/])\d{1,2}\1\d{4}$/
+const PHONE_RE = /^(?:\d{2,4}-)?\d{3,5}-\d{4}$/
+// Without spaces or a math cue, "2026-12" and "10/12" read as dates.
+const YEAR_MONTH_RE = /^(?:(?:19|20)\d\d[-/](?:0[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])\/(?:19|20)\d\d)$/
+const DAY_MONTH_RE = /^(?:(?:0?[1-9]|[12]\d|3[01])\/(?:0[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])\/(?:1[3-9]|2\d|3[01]))$/
+// "1.500" is 1.5 in English but 1500 in pt, es, de and it.
+const AMBIGUOUS_DOT_RE = /^[1-9]\d{0,2}\.\d{3}$/
 
 class MathLimitError extends Error {
   constructor(reason, message) {
@@ -81,7 +86,7 @@ function tokenize(expr) {
         i++
       }
       const raw = expr.slice(start, i)
-      if (dots > 1 || raw.endsWith('.')) return null
+      if (dots > 1 || raw.endsWith('.') || AMBIGUOUS_DOT_RE.test(raw)) return null
       // Reject glued x/X like 0x10 or 1920x1080 or 2x.
       if (i < len && (expr[i] === 'x' || expr[i] === 'X')) return null
       const value = Number(raw)
@@ -156,7 +161,8 @@ export function evaluateMath(text) {
   if (!stripped) return null
   const { expr, explicitCue } = stripped
   if (!PURE_MATH_CHARS_RE.test(expr) || DOUBLE_SIGN_RE.test(expr)) return null
-  if (!explicitCue && (ISO_DATE_RE.test(expr) || US_DATE_RE.test(expr) || PHONE_RE.test(expr))) return null
+  const looksLiteral = [ISO_DATE_RE, US_DATE_RE, PHONE_RE, YEAR_MONTH_RE, DAY_MONTH_RE]
+  if (!explicitCue && looksLiteral.some((re) => re.test(expr))) return null
   if (expr.length > MAX_MATH_LENGTH) {
     return { ok: false, reason: 'too_long', error: '算式过长，请分段计算' }
   }
