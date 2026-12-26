@@ -67,6 +67,8 @@ export function splitDataUrl(dataUrl) {
   return { mimeType, data }
 }
 
+const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
+
 export async function readImageFile(
   filePath,
   signal,
@@ -75,10 +77,19 @@ export async function readImageFile(
   if (typeof filePath !== 'string' || !filePath.trim()) {
     throw Error('image_path must be a non-empty string')
   }
+  if (filePath.includes('\0')) {
+    throw Error('image_path must not contain NUL bytes')
+  }
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(filePath.trimStart())) {
+    throw Error('image_path must not be a Windows UNC or device path')
+  }
   const mime = MIME_BY_EXT[extname(filePath).toLowerCase()]
   if (!mime) throw Error('Unsupported image extension (use .png, .jpg, .jpeg or .webp)')
   signal?.throwIfAborted()
   const target = resolve(filePath)
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(target)) {
+    throw Error('image_path must not be a Windows UNC or device path')
+  }
   const ancestors = []
   for (let dir = dirname(target), parent = dirname(dir); parent !== dir; dir = parent, parent = dirname(dir)) {
     ancestors.push(dir)

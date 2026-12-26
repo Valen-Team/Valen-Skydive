@@ -157,6 +157,7 @@ import {
 import { LocalTts } from './tts.mjs'
 import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from './bridge.mjs'
 import { createUpdater, resolveMacBundlePath } from './updater.mjs'
+import { createUpdatePrompt } from './update-prompt.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
 import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
 import { trackScroll } from './undo.mjs'
@@ -167,7 +168,7 @@ import { createMacPermissionRequest } from './mac-permissions.mjs'
 import { createTrayController } from './tray.mjs'
 import { PttSession } from './ptt.mjs'
 import { selectionReview } from './selection.mjs'
-import { bindInsertion } from './ax-macos.mjs'
+import { bindInsertion, createMacInputVerifier } from './ax-macos.mjs'
 import { dictionary } from './dictation.mjs'
 import { extractWorkflowDraft, parseWorkflowTrigger } from '../src/workflows.mjs'
 import { demonstrate } from './demonstration.mjs'
@@ -180,6 +181,9 @@ const { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, screen, shell
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
 const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, screenshotSize, modelPool.send)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+// Our DMG retains the Electron executable name, so isPackaged alone misses it.
+const macBundle = process.platform === 'darwin' && !process.defaultApp && root === join(process.resourcesPath, 'app')
+  ? resolveMacBundlePath(process.execPath) : null
 const base = loadConfig(join(root, '.env'))
 const development = await developmentDecisions(base, app.isPackaged)
 let config = base,
@@ -212,6 +216,8 @@ let config = base,
   qwenSetup,
   codexBootstrap,
   updater,
+  updatePrompt,
+  updateLanguage = 'en',
   workflowStore,
   workflowRunner,
   installing,
@@ -1123,7 +1129,8 @@ const walkthroughEngine = new GuidedWalkthrough({
   },
 })
 
-const inputVerifier = process.platform === 'win32' ? createWindowsInputVerifier() : null
+const inputVerifier = process.platform === 'win32' ? createWindowsInputVerifier()
+  : process.platform === 'darwin' ? createMacInputVerifier() : null
 const inputRecoveryScope = () => ({
   shared: Boolean(control && session.config.desktop && focusToken()),
   area: control?.area,
@@ -2026,6 +2033,11 @@ const host = {
         (a.name === 'click' || a.name === 'doubleClick' || (a.name === 'key' && a.key === 'enter'))
       const focusBefore = settle && mayLaunchApp ? focusToken() : null
       const owner = control, task = session.task
+      if (process.platform === 'darwin' && a.name === 'type' && task?.recovering && task.interruptedInput) {
+        const interrupted = task.interruptedInput
+        verifyAx = { ...verifyAx, insertVerified: text =>
+          inputVerifier.insertSuffix(interrupted, text, inputRecoveryScope(), signal) }
+      }
       const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
         if (task?.policyTicket && actionPolicyGuard) {
           actionPolicyGuard.assertBeforeInput(task.policyTicket, {
@@ -2902,7 +2914,7 @@ function stopLiveFrameLoop() {
   liveFrameController = null
 }
 
-async function captureLiveFrame(force = false) {
+async function captureLiveFrame(force = false, forSelection = false) {
   const live = activeLive()
   if (!live?.ready || !live.screenSharing || !control) return
   if (liveFrameController) {
@@ -2920,7 +2932,7 @@ async function captureLiveFrame(force = false) {
     if (controller.signal.aborted || activeLive() !== live || !live.ready || !live.screenSharing) return
     if (beforeFocus !== afterFocus || turnId !== live.turnId) return
     const evidence = visualEvidence(electron.nativeImage, frame)
-    return live.sendFrame(frame, {
+    const context = live.sendFrame(frame, {
       displayId: control.display.id,
       regionKey: liveRegionKey(),
       focusToken: afterFocus,
@@ -2929,6 +2941,7 @@ async function captureLiveFrame(force = false) {
       reliable: Boolean(evidence),
       force,
     })
+    return forSelection ? { context, image: frame } : context
   } catch (err) {
     if (err?.code === 'privacy_pause') send('privacyState', privacyStatusSnapshot())
     if (!controller.signal.aborted && activeLive() === live && live.screenSharing) {
@@ -3185,6 +3198,7 @@ async function startLive(options = {}) {
         if (sharedLive === live) send('liveTranscript', { provider, role: 'model', ...entry })
       },
       onFreshFrame: () => captureLiveFrame(true),
+      onSelectionFrame: () => captureLiveFrame(true, true),
       onProposeActions(entry) {
         if (sharedLive !== live || !live.isCallCurrent(entry)) {
           return { status: 'cancelled', reason: 'stale_turn', executed: false }
@@ -4127,10 +4141,20 @@ function setShortcutRecording(active) {
   return recordingShortcuts
 }
 
+function canRestartForUpdate() {
+  return quitCleanup === 'idle' && !control && !selecting && !pendingPortal && !session.controller &&
+    !session.task && !activeLive() && !mic && !testingMic && !audio.inputOwner && !ptt.isActive() &&
+    !recordingShortcuts && !installing && !demonstration
+}
+
+async function applyUpdate() {
+  if (!canRestartForUpdate()) return { action: 'deferred' }
+  const outcome = await updater.apply()
+  if (outcome?.action === 'openExternal' && outcome.url) await shell.openExternal(outcome.url)
+  return outcome
+}
+
 function register() {
-  // Our DMG retains the Electron executable name, so isPackaged alone misses it.
-  const macBundle = process.platform === 'darwin' && !process.defaultApp && root === join(process.resourcesPath, 'app')
-    ? resolveMacBundlePath(process.execPath) : null
   const requestMacPermission = createMacPermissionRequest({
     systemPreferences, dialog, win, bundle: macBundle,
     available: () => process.platform === 'darwin' && !win.isDestroyed() && win.isVisible() &&
@@ -4216,6 +4240,7 @@ function register() {
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
         case 'boot':
+          updateLanguage = data
           trayController?.setLanguage(data)
           quickActionStore?.setLanguage(data)
           if (!speechPrefsInitialized) speechLanguage = data === 'zh' ? 'zh' : 'en'
@@ -4398,9 +4423,8 @@ function register() {
           if (data !== true) cancelExternalMcpTask()
           return await bridge.setDiscovery(data === true)
         case 'applyUpdate': {
-          if (control || selecting || session.controller) throw Error('请先退出桌面控制')
-          const outcome = await updater.apply()
-          if (outcome?.action === 'openExternal' && outcome.url) await shell.openExternal(outcome.url)
+          const outcome = await applyUpdate()
+          if (outcome?.action === 'deferred') throw Error('请先结束当前任务或录音，再重试更新')
           return updater.status()
         }
         case 'revealMacApp':
@@ -5503,10 +5527,27 @@ else app.whenReady().then(async () => {
   updater = createUpdater({
     currentVersion: app.getVersion(),
     directory: app.getPath('userData'),
-    isPackaged: app.isPackaged,
-    onStatus: (status) => send('updateStatus', status),
+    isPackaged: app.isPackaged || Boolean(macBundle),
+    canRestart: canRestartForUpdate,
+    onStatus: (status) => {
+      send('updateStatus', status)
+      if (status.automaticOffer) updatePrompt?.schedule()
+      if (updatePrompt && !win.isDestroyed()) {
+        win.setProgressBar(status.phase === 'downloading' ? (status.progress ?? 101) / 100 : -1)
+      }
+    },
     quit: () => app.quit(),
   })
+  if (macBundle) {
+    updatePrompt = createUpdatePrompt({
+      status: updater.status,
+      language: () => updateLanguage,
+      available: () => !win.isDestroyed() && win.isVisible() && win.isFocused() &&
+        !trayController.captureBlocked() && canRestartForUpdate(),
+      show: (options) => dialog.showMessageBox(win, options),
+      apply: applyUpdate,
+    })
+  }
   syncDeciders(setup.config)
   Menu.setApplicationMenu(
     process.platform === 'darwin'
@@ -6008,6 +6049,7 @@ app.on('will-quit', (event) => {
   modelPool.close()
   isolatedWorkflow.dispose?.()
   tts.dispose()
+  updatePrompt?.dispose()
   updater?.dispose()
   bridge?.disposeSync()
   globalShortcut.unregisterAll()

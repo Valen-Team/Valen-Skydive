@@ -1,4 +1,4 @@
-// Offline DEB acceptance with synthetic input. Run under Xvfb, see docs/desktop-acceptance.md.
+// Offline DEB acceptance with synthetic input. Run under Xvfb, see docs/testing.md#replaying-mandarin-on-linux.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'

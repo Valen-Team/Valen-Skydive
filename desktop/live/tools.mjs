@@ -22,7 +22,7 @@ export function isSingleLiveInteraction(actions) {
   return end === actions.length
 }
 
-export function liveToolDeclarations() {
+export function liveToolDeclarations({ blocking = false } = {}) {
   const actionProps = {
     name: {
       type: 'STRING',
@@ -42,6 +42,7 @@ export function liveToolDeclarations() {
       functionDeclarations: [
         {
           name: LIVE_TOOL_NAME,
+          ...(blocking ? { behavior: 'BLOCKING' } : {}),
           description:
             'Propose at most one grounded desktop interaction (e.g. one click, or click plus typing into that field) or on-screen annotations for user review and verified execution. Never claim an action succeeded until the tool response confirms status="executed". Do not call with desktop inputs unless screen sharing is enabled.',
           parameters: {
@@ -75,6 +76,17 @@ export const LIVE_SYSTEM_POLICY =
   'Never assume an action succeeded before receiving a toolResponse with status="executed" and executed=true. ' +
   'If a toolResponse reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user.'
 
+// Keep only a binding to this cancelled call. A retained recovery handle
+// must never keep the old task (or its dictated text) alive after Stop.
+function recoveryControls(session, signal) {
+  const owns = () => session.task?.live?.abortController?.signal === signal
+  return {
+    resume: () => owns() && session.recoverInterruptedInput(),
+    pause: () => { if (owns() && session.task.recovering) session.takeOver() },
+    cancel: () => { if (owns()) session.stop() },
+  }
+}
+
 export function submitLiveProposal(session, entry) {
   return new Promise((resolve) => {
     // The dispatcher and cancellation path must see the same execution state.
@@ -82,7 +94,15 @@ export function submitLiveProposal(session, entry) {
     entry.abortController.signal.addEventListener(
       'abort',
       () => {
-        if (session.task?.live === entry) session.stop(undefined, 'cancelled')
+        if (session.task?.live === entry) {
+          const reason = entry.abortController.signal.reason?.message
+          const task = session.task
+          if (entry.onInterruptedInput && task.inputInFlight === 'type' && task.inputRecoveryToken &&
+              (reason === 'barge_in' || reason === 'server_interrupted' || reason === 'tool_cancelled')) {
+            session.takeOver('输入已暂停，可在本机核验后继续')
+            entry.onInterruptedInput(recoveryControls(session, entry.abortController.signal))
+          } else session.stop(undefined, 'cancelled')
+        }
         const acted = Array.isArray(entry.executedActions) && entry.executedActions.some(isLiveInput)
         if (entry.inputStarted || acted) {
           resolve({
