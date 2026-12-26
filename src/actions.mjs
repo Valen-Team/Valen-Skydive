@@ -370,6 +370,48 @@ export function isMetadataAction(input) {
     Object.keys(input).every((key) => key === 'name' || key === 'text')
 }
 
+// Some models wrap the action name in a field ({"type":"click","target":"c1"},
+// {"action":"key","key":"enter"}) or use the action name as the object key
+// ({"done":"text"}, {"click":{"target":"c1"}}, {"key":"enter"}). The strict
+// validator only accepts {"name":"click",...}, so these unambiguous shapes were
+// rejected as 动作格式无效, discarding an otherwise-valid batch and forcing a
+// wasteful replan. Recover the known wrappers into {name, ...}; the result still
+// runs through the full action() validator (name enum, key set, coordinate and
+// target checks), so this only rescues shapes that were thrown away anyway —
+// no alias here can bypass validation or generate input on its own.
+const WRAPPED_NAME_FIELDS = ['action', 'type', 'verb', 'event', 'command']
+const KNOWN_ACTION_NAMES = new Set([
+  'move', 'click', 'doubleClick', 'rightClick', 'clear', 'drag', 'arrow', 'draw',
+  'mark', 'scroll', 'type', 'key', 'wait', 'movePanel', 'done',
+])
+export function normalizeActionShape(input) {
+  if (!input || typeof input !== 'object' || typeof input.name === 'string') return input
+  // {"type":"click",...} / {"action":"key",...}: these fields carry the ACTION NAME,
+  // never text. Treat any non-empty string as a name and let the strict validator
+  // reject unknown ones ({"type":"operator"} → name 'operator' → 未知的动作类型).
+  // Mapping such a value to typed text instead would "type" the word into the app —
+  // a real failure mode where the model names a control it meant to click.
+  for (const field of WRAPPED_NAME_FIELDS) {
+    const v = input[field]
+    if (typeof v === 'string' && v.trim()) {
+      const { [field]: _drop, ...rest } = input
+      return { ...rest, name: v }
+    }
+  }
+  // {"click":{...}} / {"done":"text"} / {"key":"enter"}: the action name is the key.
+  const key = Object.keys(input).find((k) => KNOWN_ACTION_NAMES.has(k))
+  if (!key) return input
+  const v = input[key]
+  if (v && typeof v === 'object' && !Array.isArray(v)) return { ...v, name: key }
+  if (typeof v === 'string' && v.trim()) {
+    if (key === 'key') return { name: 'key', key: v }
+    if (key === 'done') return { name: key, text: v }
+    if (pointerActions.has(key)) return { name: key, target: v }
+  }
+  if (key === 'wait' && Number.isFinite(v)) return { name: 'wait', ms: v }
+  return input
+}
+
 // Accept common shape names in model replies as overlays only. The public
 // action validator stays strict, and no alias can generate desktop input.
 function drawingAlias(raw) {
@@ -487,6 +529,7 @@ export function action(input) {
 // Resolve both the streamed proposal and the final plan against the same
 // local observation. Canvas `controls` and desktop `axContext` stay isolated.
 export function modelAction(input, controls, axContext, mapCanvas) {
+  input = normalizeActionShape(input)
   if (!input || typeof input !== 'object' || typeof input.name !== 'string') throw Error('动作格式无效')
   if (axContext != null && !isAxContext(axContext)) throw Error('无效的无障碍观测上下文')
   const ax = axContext ?? (isAxContext(controls) ? controls : null)
