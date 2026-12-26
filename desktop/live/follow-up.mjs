@@ -12,6 +12,23 @@ const goalVerbs = new Set([
   'drag', 'move', 'search', 'find', 'tap', 'send', 'go', 'create',
 ])
 const goalVerbsZh = ['点击', '点一下', '单击', '双击', '选择', '选中', '选', '切换到', '打开', '关闭', '拖动', '移动', '搜索', '查找', '保存']
+// "Abre" is also "it opens" and "no" is also "in the", so accept only a leading
+// verb with an object, and nothing that asks, reports, adds a condition or withdraws.
+const goalPtEs = new RegExp('^(?:' + [
+  'abr(?:a|e|í|ir)|fech(?:a|e|ar)|cierr[ae]|cerr(?:á|ar)|us(?:a|á|e|ar)|troqu?(?:e|a|ar)|cambi(?:a|á|e|ar)|mud(?:a|e|ar)',
+  '(?:clique|clica|clicar|toque|toca|tocá|tocar)(?: em| no| na| en)?|(?:(?:haz|hac[eé]|haga|dê|dá) )?(?:um |un )?clic en|puls(?:a|á|e|ar)',
+  'selecion(?:a|e|ar)|seleccion(?:a|á|e|ar)|escolh(?:a|e|er)|elige|eleg(?:í|ir)|elija|arrast(?:a|e|ar|ra|rá|re|rar)',
+  '(?:rol(?:a|e|ar)|desplaz(?:a|á|ar)|desliz(?:a|á|e|ar)|baj(?:a|á|ar)|sub(?:e|í|ir)) (?:para|a|hacia)',
+  '(?:pesquis(?:a|e|ar)|procur(?:a|e|ar)|busc(?:a|á|ar)|busque)(?: por)?|digit(?:a|e|ar)|escrev(?:a|e|er)|escrib(?:e|í|a|ir)',
+  'envi(?:e|a|ar|á)|envía|mand(?:a|á|e|ar)|salv(?:a|e|ar)|guard(?:a|á|e|ar)|cri(?:a|e|ar)|cre(?:a|á|e|ar)',
+  '(?:v[áa]|ir) para|(?:ve|andá|ir) a',
+].join('|') + ')\\s+(.+)$', 'iu')
+const notRequestPtEs = new RegExp('(?<![\\p{L}])(?:' + [
+  'n[ãa]o|nunca|jamás|mas|pero|ou|se|si|sem|sin|quando|cuando|antes|depois|después|até|hasta|talvez|quizás?|tal vez',
+  'esper[ae]|cancel[ae]|par[ae] tudo|deix[ae]|deja|melhor|mejor|desist[oi]|esque[cç][ea]|olv[ií]d(?:a|al[oa]|ate)|sozinh[oa]|sol[oa]|foi|fue|já|ya|está|estava|estaba|deu|funcion(?:ou|ó|a)|né|verdad|certo',
+  '(?:no|o) (?:l[aoe]s?|el|no|me|te|se|era|quiero|envíes|hagas)',
+].join('|') + ')(?![\\p{L}])|(?<![\\p{L}])(?:que|quê|qué|qual|quais|cuál(?:es)?|quem|quién|onde|dónde)$', 'iu')
+const danglingPtEs = /^(?:o|a|os|as|el|la|los|las|um|uma|un|una|em|en|no|na|nos|nas|de|do|da|del|para|por|e|y|com|con)$/i
 const auxiliaries = new Set(['was', 'were', 'is', 'has', 'had'])
 const questionAuxiliaries = new Set([...auxiliaries, 'do', 'does', 'did', 'are', 'can', 'could', 'will', 'would', 'have'])
 const subjects = new Set(['i', 'you', 'it', 'we', 'they', 'this', 'that'])
@@ -23,7 +40,7 @@ export function isIndefiniteTarget(label) {
 }
 
 function explicitRequest(command) {
-  if (unfinished(command) || /\b(?:the|a|an|and|to|for|or)$|切换到$/i.test(command)) return false
+  if (unfinished(command) || /(?<![\p{L}\d])(?:the|a|an|and|to|for|or)$|切换到$/iu.test(command)) return false
   // For a text field the value itself can be a complete sentence. In a
   // report, the aspect marker follows the verb before the value.
   const field = /^(?:在.+?框)?输入(.*)$/.exec(command)
@@ -49,6 +66,10 @@ function explicitRequest(command) {
     const target = command.toLowerCase().replace(/^\w+ (?:a |the )?(?:new )?/, '').split(' ', 1)[0]
     return verb === 'take' ? target === 'screenshot' : ['folder', 'file', 'document'].includes(target)
   }
+  const [first, ...rest] = command.split(', ')
+  const target = goalPtEs.exec(first)?.[1].trim()
+  // Every other clause must be a request too: "clique em Salvar, desisti" is not.
+  if (target) return rest.every((clause) => goalPtEs.test(clause) && !notRequestPtEs.test(clause)) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(target)
   if (voicePreview(command)) return true
   // Reuse the offline grammar for gestures, coordinates and key sequences.
   // Live never dispatches the resulting plan.
@@ -115,12 +136,12 @@ function classifySpeech(text, paused, { final = false } = {}) {
   // is an imperative. Only strip its ending when there is such a wrapper.
   const phrase = text.trim().replace(/\s+/g, ' ')
     .replace(/^(?:wait\b|hold on\b|actually\b|等等|等一下|不对)[\s,，.。!！…]*/i, '')
-  const body = phrase.replace(/^(?:(?:can|could|would|will) you |¿?puedes (?:hacer )?|你?(?:可不可以|能不能|能否|可以|能))/i, '')
-    .replace(/^(?:please[ ,]+|help me |请你?|麻烦你?)?(?:帮我)?\s*/i, '')
-    .replace(/(?:,? please|好吗|可以吗)[?？.!。！]?$/i, '')
+  const body = phrase.replace(/^(?:(?:can|could|would|will) you |¿?(?:puedes|pod[eé]s|podrías) (?:hacer )?|(?:voc[eê] )?(?:pode|poderia) |你?(?:可不可以|能不能|能否|可以|能))/i, '')
+    .replace(/^(?:please[ ,]+|por favor[ ,]+|help me |请你?|麻烦你?)?(?:帮我)?\s*/i, '')
+    .replace(/(?:,? please|,? por favor|好吗|可以吗)[?？.!。！]?$/i, '')
   // Preserve a spoken key for validation by planLocal before masking
   // arbitrary quoted labels and dictation.
-  const normalized = body.replace(/^now /i, '').replace(/^(在.+?框)[里中](?=输入)/, '$1')
+  const normalized = body.replace(/^(?:now|agora|ahora) /i, '').replace(/^(在.+?框)[里中](?=输入)/, '$1')
     .replace(/^按(?:一下|下)?(.+?)键?([。.!！?？]?)$/, '按下$1$2')
     .replace(/^(press |key |按下)["“「]([\p{L}\d+ ]+)["”」](?=[。.!！?？]?$)/iu, '$1$2')
   const parts = requestClauses(normalized)
@@ -146,7 +167,9 @@ function classifySpeech(text, paused, { final = false } = {}) {
   } catch {
     return
   }
-  if (vetoSpeech(command) || !explicitRequest(command)) return
+  // "Clique no botão" is "click on the button", not a refusal.
+  const spoken = command.replace(/^((?:cli(?:que|ca|car)|to(?:que|ca|car)) )no (?=\S)/i, '$1em ')
+  if (vetoSpeech(spoken) || !explicitRequest(spoken)) return
   return selection || goal !== command ? 'correction' : 'request'
 }
 
