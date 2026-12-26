@@ -1308,3 +1308,30 @@ test('Gemini waits for the full turn if later speech changes a continuation', as
   await tick()
   assert.deepEqual(writes, ['Meet at ten'])
 })
+
+test('an interrupted model turn cannot commit a partial Gemini draft continuation', async (t) => {
+  const { session, socket, writes, say } = await interruptDraft(t)
+  await say('Continue')
+  await socket.deliver({ serverContent: { interrupted: true, turnComplete: true } })
+  assert.equal(session.state.phase, 'paused')
+  await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(session.state.phase, 'paused')
+  assert.deepEqual(writes, ['Meet at ten'])
+})
+
+test('spoken Stop clears both the Gemini pause and the pending local approval', async (t) => {
+  const { session, live, socket, writes, released, say, propose } = await interruptDraft(t)
+  await say('Continue.')
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(session.state.phase, 'review')
+  const approval = session.state.id
+  await say('取消。')
+  assert.equal(session.task, null)
+  assert.deepEqual(released, ['draft'])
+  assert.equal(live.status().paused, null)
+  session.review(approval, true)
+  await propose('late', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+  assert.equal(session.task, null)
+  assert.deepEqual(writes, ['Meet at ten'])
+})

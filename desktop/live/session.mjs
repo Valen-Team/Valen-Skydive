@@ -218,7 +218,10 @@ export class LiveSession {
         this.liveGoal.revision !== null) return
     recovery.requested = false
     const verified = await recovery.resume()
-    if (!verified || this.#localInput !== recovery) return
+    if (verified && this.#localInput === recovery) this.#finishLocalInput()
+  }
+
+  #finishLocalInput() {
     this.#localInput = null
     this.liveGoal.clear()
     this.#followUp.waitForInput()
@@ -698,8 +701,6 @@ export class LiveSession {
     if (event.toolCall && this.ready) {
       this.#handleToolCall(event.toolCall, sessionId)
     }
-    // A later transcript fragment can still turn "continue" into a question.
-    if (this.#localInput?.requested && event.serverContent?.turnComplete === true) void this.#resumeInput()
   }
 
   #pauseLocalInput() {
@@ -750,7 +751,8 @@ export class LiveSession {
     if (this.#localInput && goal.paused && goal.uncertain) {
       // Wait for the full utterance. A partial "continue" may be a question.
       if (localControl(text) === 'stop') {
-        this.#cancelLocalInput()
+        this.#localInput.cancel()
+        this.#finishLocalInput()
         return
       }
       this.#localInput.requested = !pending?.crossedSilence && goal.revision === null && continuation.test(text.trim())
@@ -932,6 +934,9 @@ export class LiveSession {
         this.bargeInSamples = 0
         this.#followUp.waitForInput()
       }
+      // A late acknowledgement of the interrupted turn cannot finalize
+      // the new utterance. Only a normal turn boundary can end "continue".
+      if (this.#localInput?.requested) void this.#resumeInput()
       this.#emitState()
     }
   }
