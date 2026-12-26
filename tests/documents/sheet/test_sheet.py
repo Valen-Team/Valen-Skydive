@@ -513,6 +513,113 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
 
+  def test_decimal_comma_is_decided_per_column(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'pt.csv'
+      src.write_text('Item;Valor;Taxa\nA;R$ 1.200,00;12,5%\nB;99,90 €;5%\nC;500;100%\nD;1.234;1%\n', encoding='utf-8')
+
+      stats = sheet.run('summarize', [src], None, {})['preview']['stats']
+      self.assertEqual(stats['Valor']['sum'], 3033.9)
+      self.assertEqual(stats['Taxa']['sum'], 1.185)
+
+      sorted_res = sheet.run('sort', [src], tmp_dir / 'sorted.csv', {'column': 'Valor'})
+      self.assertEqual([r[0] for r in sorted_res['preview']['firstRows']], ['B', 'C', 'A', 'D'])
+
+      for rule in ({'rule': '> 1.000,50'}, {'op': 'between', 'value': ['1.000,00', 1300]}):
+        res = sheet.run('filter', [src], None, {'filters': [{'column': 'Valor', **rule}]})
+        self.assertEqual([r[0] for r in res['preview']['rows']], ['A', 'D'])
+
+      flagged = tmp_dir / 'flagged.xlsx'
+      hl = sheet.run('highlight', [src], flagged, {'column': 'Valor', 'rule': '< 100'})
+      self.assertEqual([m['cell'] for m in hl['preview']['samples']], ['B3'])
+
+      quotes = tmp_dir / 'cotacao.csv'
+      quotes.write_text('Vendor;Unit price;Quantity;Shipping\nA;1.100,00;1;9,90\nB;999,90;1;150\n', encoding='utf-8')
+      ev = sheet.run('quotes', [quotes], None, {'budget': '1.120,00'})['preview']
+      self.assertEqual((ev['winner']['vendor'], ev['winner']['total'], ev['qualifiedCount']), ('A', 1109.9, 1))
+
+  def test_numbers_without_comma_evidence_keep_current_reading(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'en.csv'
+      src.write_text('A,B,C\n"12,500",1.234,"1,200.50"\n500,2,"3,000"\n', encoding='utf-8')
+
+      res = sheet.run('summarize', [src], None, {})
+
+      stats = res['preview']['stats']
+      self.assertEqual([stats[c]['sum'] for c in 'ABC'], [13000, 3.234, 4200.5])
+      self.assertEqual(res['warnings'], [])
+
+  def test_contradictory_or_unreadable_numbers_warn_instead_of_guessing(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'mixed.csv'
+      src.write_text('Misto;Ruim\n1.200,00;99,90\n1,200.00;1,2,3\n500;n/a\n', encoding='utf-8')
+
+      res = sheet.run('summarize', [src], None, {})
+
+      self.assertNotIn('sum', res['preview']['stats']['Misto'])
+      self.assertEqual(res['preview']['stats']['Ruim']['sum'], 99.9)
+      self.assertTrue(any('Misto' in w and '矛盾' in w for w in res['warnings']), res['warnings'])
+      self.assertTrue(any('Ruim' in w and '1,2,3' in w for w in res['warnings']), res['warnings'])
+
+      quotes = tmp_dir / 'quotes.csv'
+      quotes.write_text('Vendor;Unit price;Shipping\nA;10,00;1.50\nB;12,00;2,50\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [quotes], None, {})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
+  def test_space_thousands_real_currency_and_unreadable_values(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+
+      def run(text, operation='summarize', options=None):
+        src.write_text(text, encoding='utf-8')
+        return sheet.run(operation, [src], None, options or {})
+
+      for space in (' ', '\u00a0', '\u202f'):
+        ev = run(f'Vendor;Unit price;Shipping\nA;10,00;1{space}234,56\nB;20,00;0\n', 'quotes')['preview']
+        self.assertEqual((ev['winner']['vendor'], ev['ranked'][1]['total']), ('B', 1244.56))
+      self.assertEqual(run('V\n"1,25"\n"1 234,56"\n')['preview']['stats']['V']['sum'], 1235.81)
+      self.assertEqual(run('V\nR$ 1.500\nR$ 500\n')['preview']['stats']['V']['sum'], 2000)
+      for bad in ('-R$ 5', "1'000", '1 23'):
+        res = run(f'V\n10\n{bad}\n')
+        self.assertTrue(any(bad in w for w in res['warnings']), (bad, res['warnings']))
+
+      for column, cell in (('Shipping', "1'000"), ('Quantity', '1 23')):
+        with self.subTest(cell=cell), self.assertRaises(DocumentToolError) as ctx:
+          run(f'Vendor;Unit price;{column}\nA;10;{cell}\n', 'quotes')
+        self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+      for free in ('free', '免费', '包邮', '免运费', '', '-', 'n/a'):
+        ev = run(f'Vendor;Unit price;Shipping\nA;10;{free}\n', 'quotes')['preview']
+        self.assertEqual(ev['winner']['total'], 10)
+      res = run('Vendor;Unit price;Shipping\nA;10;a combinar\n', 'quotes')
+      self.assertTrue(any('a combinar' in w for w in res['warnings']), res['warnings'])
+      self.assertEqual(run('Vendor;Unit price;Shipping\nA;10;-\n', 'quotes')['warnings'], [])
+
+  def test_caller_numbers_keep_their_own_format(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+
+      def run(text, operation, options):
+        src.write_text(text, encoding='utf-8')
+        return sheet.run(operation, [src], None, options)
+
+      for text, budget, qualified in (('10.00\nB,20.00', '9,50', 0), ('2000', '1.500,00', 0), ('1400', 'R$ 1.500', 1)):
+        ev = run(f'Vendor,Unit price\nA,{text}\n', 'quotes', {'budget': budget})['preview']
+        self.assertEqual(ev['qualifiedCount'], qualified, budget)
+        self.assertEqual(ev['constraints']['budget'], 9.5 if budget == '9,50' else 1500)
+      for name in ('budget', 'quantity'):
+        with self.subTest(name=name), self.assertRaises(DocumentToolError) as ctx:
+          run('Vendor,Unit price\nA,10\n', 'quotes', {name: 'abc'})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+      for data, value, matched in (('10.00\n5', '9,50', 1), ('2000\n1000', '1.500,00', 1)):
+        res = run(f'V\n{data}\n', 'filter', {'filters': [{'column': 'V', 'op': 'gt', 'value': value}]})
+        self.assertEqual(res['preview']['matchedRows'], matched, value)
+      res = run('V\n9.5\n5\n', 'filter', {'filters': [{'column': 'V', 'op': 'eq', 'value': '9,50'}]})
+      self.assertEqual(res['preview']['matchedRows'], 1)
+
   def test_filter_fill_totals_and_gb18030_csv(self):
     with tempfile.TemporaryDirectory() as tmp:
       tmp_dir = Path(tmp)
