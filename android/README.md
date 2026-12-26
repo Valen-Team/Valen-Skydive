@@ -10,7 +10,13 @@ Prebuilt universal `arm64-v8a` APK (`minSdk 26` / Android 8.0+, tested on Samsun
 
 - **GitHub Release:** [android-v0.6.5](https://github.com/jigs1188/open-skydive/releases/tag/android-v0.6.5)
 - **Direct APK download:** [open-skydive-android.apk](https://github.com/jigs1188/open-skydive/releases/download/android-v0.6.5/open-skydive-android.apk)
-- **Live Galaxy F23 Demo Video (30s):** [open-skydive-android-demo.mp4](https://github.com/jigs1188/open-skydive/releases/download/android-v0.6.5/open-skydive-android-demo.mp4)
+- **Live Galaxy F23 Demo Video (30s, voiced):** [Watch MP4](../docs/media/android-demo.mp4?raw=true)
+
+## Live Demo (Voiced)
+
+[![Open Skydive Android live demo on Samsung Galaxy F23](../docs/media/android-demo.gif)](../docs/media/android-demo.mp4?raw=true)
+
+[Open 30-second voiced MP4](../docs/media/android-demo.mp4?raw=true) · Demonstrates `Phone Control Ready (4/4)`, **Auto Agent**, in-process **On-Device GGUF** (`skydive-qwen2.5-0.5b-abliterated-Q4_K_M.gguf` via `llama.cpp`), **Offline Practice Canvas**, and **Floating HUD**.
 
 Install over USB debugging with ADB:
 
