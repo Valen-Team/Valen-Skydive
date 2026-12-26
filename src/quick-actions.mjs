@@ -563,6 +563,8 @@ export function renderQuickActionTemplate(actionOrTemplate, { values = {}, clipb
 
   return {
     prompt,
+    // What the action asks for, without the pasted or typed material.
+    command: template.replace(TEMPLATE_SLOT_RE, '""'),
     historyName,
     usedClipboard: extracted.hasClipboard,
     slotCount: extracted.fields.length + (extracted.hasClipboard ? 1 : 0),
