@@ -1,4 +1,5 @@
 import { describe, keys, parseResult } from '../src/actions.mjs'
+import { termHints } from '../src/terms.mjs'
 import { StreamError, planDeadline, requestPlan } from './action-stream.mjs'
 
 export const messagingInstructions = [
@@ -133,6 +134,7 @@ export function requestText(task) {
       step: task.rounds,
     })
   const uiControls = uiControlsFor(task)
+  const hints = termHints(task.goal)
   return JSON.stringify({
     format: task.controls
       ? 'For a click or mark on the practice canvas, give only its current control ID as target, e.g. {"actions":[{"name":"click","target":"dusk"}]}. Skip changes already reflected in the controls. To replace the title, click target "title", then primary+a and type in the same response. For a mark include width and height.'
@@ -151,6 +153,7 @@ export function requestText(task) {
     practiceCanvasControls: task.controls,
     ...(uiControls ? { uiControls } : {}),
     currentRequest: task.goal,
+    ...(hints.length && { termHints: hints }),
     ...(task.config.fastDecision && { stepVerification: true }),
     ...(task.stepFeedback && { stepFeedback: task.stepFeedback }),
     ...(task.validationFeedback && { validationFeedback: task.validationFeedback }),
