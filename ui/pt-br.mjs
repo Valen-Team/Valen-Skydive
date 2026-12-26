@@ -2,6 +2,16 @@
 // {n} matches a number and any other {name} matches the text formatted at that position.
 // Practice canvas commands are left out because the local parser does not read Portuguese yet.
 export const ptBR = {
+  "Local commands still work: scroll, press keys, type text, wait or annotate.": "Os comandos locais continuam disponíveis: rolar, pressionar teclas, digitar, esperar ou anotar.",
+  "“Allow reading controls locally” is off.": "“Permitir ler controles localmente” está desativado.",
+  "Accessibility permission is missing, so local control reading stopped.": "Falta a permissão de acessibilidade; a leitura local de controles parou.",
+  "The target window is protected (UIPI) or UIA cannot be read, so local control reading stopped.": "A janela está protegida (UIPI) ou o UIA não pode ser lido; a leitura local de controles parou.",
+  "No permission to read the system accessibility interface, so local control reading stopped.": "Sem permissão para ler a interface de acessibilidade do sistema; a leitura local de controles parou.",
+  "The accessibility bus is unavailable, so local control reading stopped.": "O barramento de acessibilidade está indisponível; a leitura local de controles parou.",
+  "Wayland cannot reliably tell whether another window covers a control. Controls are read-only, sensitive areas stay protected and nothing is clicked automatically.": "O Wayland não permite confirmar se outra janela cobre um controle. Os controles são somente leitura, as áreas sensíveis continuam protegidas e nada é clicado automaticamente.",
+  "A password or sensitive control must stay protected, so input was blocked.": "Há um campo de senha ou sensível a proteger; a entrada foi bloqueada.",
+  "Could not verify the target control. This Wayland session is read-only.": "Não foi possível conferir o controle. Esta sessão Wayland é somente leitura.",
+  "Could not verify the target control, so the action stopped.": "Não foi possível conferir o controle; a ação parou.",
   'Background search timed out.': 'A busca em segundo plano excedeu o tempo limite.',
   'No matching results found.': 'Nenhum resultado correspondente encontrado.',
   'The page content does not match the query.': 'O conteúdo da página não corresponde à busca.',

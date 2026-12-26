@@ -5975,7 +5975,7 @@ function initIntegratedWidgets() {
 
   // 7. Quick Actions capsule, fill card, and manager panel
   if (!native) {
-    browserQuickActions = createBrowserQuickActionStorage(globalThis.localStorage)
+    browserQuickActions = createBrowserQuickActionStorage(globalThis.localStorage, { language: lang })
     cachedQuickActions = browserQuickActions.list()
   }
   if ($('qaCapsuleMount')) {

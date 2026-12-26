@@ -4217,6 +4217,7 @@ function register() {
       switch (op) {
         case 'boot':
           trayController?.setLanguage(data)
+          quickActionStore?.setLanguage(data)
           if (!speechPrefsInitialized) speechLanguage = data === 'zh' ? 'zh' : 'en'
           return capabilities()
         case 'expand':
@@ -5465,6 +5466,7 @@ else app.whenReady().then(async () => {
   quickActionStore = createQuickActionStore({
     directory: userDataDir,
     platform: process.platform,
+    language: app.getLocale(),
   })
   quickActionRunner = createQuickActionRunner({
     store: quickActionStore,

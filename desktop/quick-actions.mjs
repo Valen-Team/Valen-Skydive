@@ -19,9 +19,9 @@ import { join } from 'node:path'
 import {
   MAX_QUICK_ACTIONS,
   QUICK_ACTION_SCHEMA_VERSION,
-  STARTER_QUICK_ACTIONS,
-  createQuickActionHistoryEntry,
   createStarterQuickActions,
+  STARTER_TIMESTAMP,
+  createQuickActionHistoryEntry,
   extractTemplateSlots,
   matchQuickAction,
   renderQuickActionTemplate,
@@ -63,6 +63,7 @@ export function createQuickActionStore({
   directory,
   fileName = 'quick-actions.json',
   seedStarters = true,
+  language,
   platform = process.platform,
   getuid = process.getuid,
   windowsAcl = platform === 'win32' ? { ...defaultWindowsAcl(), verify: verifyWindowsSddl } : null,
@@ -75,7 +76,7 @@ export function createQuickActionStore({
   function defaultStore() {
     return {
       version: QUICK_ACTION_SCHEMA_VERSION,
-      actions: seedStarters ? STARTER_QUICK_ACTIONS.map((a) => structuredClone(a)) : [],
+      actions: seedStarters ? createStarterQuickActions(STARTER_TIMESTAMP, language) : [],
     }
   }
 
@@ -234,13 +235,19 @@ export function createQuickActionStore({
   }
 
   function resetStarters() {
-    const starters = createStarterQuickActions()
+    const starters = createStarterQuickActions(undefined, language)
     writeStore({ version: QUICK_ACTION_SCHEMA_VERSION, actions: starters })
     return starters
   }
 
+  // The interface may override the system language; only unsaved starters follow it.
+  function setLanguage(value) {
+    if (value) language = value
+  }
+
   return {
     filePath,
+    setLanguage,
     load: readStore,
     list,
     listPinned,
