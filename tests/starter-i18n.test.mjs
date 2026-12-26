@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { localAxFallbackHint } from '../desktop/ax.mjs'
 import { createQuickActionRunner, createQuickActionStore } from '../desktop/quick-actions.mjs'
+import { createTrayController } from '../desktop/tray.mjs'
 import { createStarterQuickActions, extractTemplateSlots } from '../src/quick-actions.mjs'
 import { Session } from '../src/session.mjs'
 
@@ -65,4 +66,37 @@ test('unsaved starters follow the interface language, saved ones stay', (t) => {
   store.setLanguage('es')
   assert.equal(store.get('starter-translate').name, 'Traduzir')
   assert.equal(store.resetStarters()[0].name, 'Traducir')
+})
+
+test('the first tray menu names the starters in the interface language, not the system one', (t) => {
+  // Runs the lines the main process runs when the interface reports its language.
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  const start = main.indexOf("case 'boot':") + "case 'boot':".length
+  const boot = new Function('data', 'trayController', 'quickActionStore',
+    'let updateLanguage\n' + main.slice(start, main.indexOf('if (!speechPrefsInitialized)', start)))
+  for (const [system, language, name] of [
+    ['en-US', 'pt', 'Traduzir'], ['pt-BR', 'en', 'Translate'], ['zh-CN', 'es', 'Traducir'], ['en-US', 'zh', '翻译一下'],
+  ]) {
+    const directory = mkdtempSync(join(tmpdir(), 'skydive-starter-tray-'))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const store = createQuickActionStore({ directory, language: system })
+    const menus = []
+    const tray = createTrayController({
+      electron: {
+        Tray: function () {
+          return { setToolTip() {}, setContextMenu: (menu) => menus.push(JSON.stringify(menu)), on() {}, destroy() {} }
+        },
+        Menu: { buildFromTemplate: (template) => template },
+        nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createEmpty: () => ({}) },
+      },
+      directory,
+      platform: 'linux',
+      hooks: { getPinnedQuickActions: () => store.listPinned() },
+    })
+    tray.setPreferences({ trayEnabled: true })
+    menus.length = 0
+    boot(language, tray, store)
+    assert.ok(menus.length > 0)
+    for (const menu of menus) assert.ok(menu.includes(name), `${system} → ${language}: ${menu.slice(0, 300)}`)
+  }
 })

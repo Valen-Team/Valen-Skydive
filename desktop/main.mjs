@@ -4241,8 +4241,9 @@ function register() {
       switch (op) {
         case 'boot':
           updateLanguage = data
-          trayController?.setLanguage(data)
+          // The tray rebuilds its menu at once, so the starters need their language first.
           quickActionStore?.setLanguage(data)
+          trayController?.setLanguage(data)
           if (!speechPrefsInitialized) speechLanguage = data === 'zh' ? 'zh' : 'en'
           return capabilities()
         case 'expand':
