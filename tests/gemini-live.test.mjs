@@ -2247,3 +2247,31 @@ test('desktop/main.mjs guards idle takeover and local-mode cloud Live screen sha
   assert.match(mainSrc, /if \(session\.config\.mode === 'local' && !session\.config\.guide\)/)
   assert.match(mainSrc, /if \(hasInput && task\.config\.mode === 'local'\)/)
 })
+
+test('after a question Gemini may put a label on screen, but still not act', async (t) => {
+  const labels = [], proposals = []
+  const { live, conn, speak, result } = await followUpSession(t, {
+    onAnswerLabel: (entry) => labels.push(entry),
+    onProposeActions({ callId }) {
+      proposals.push(callId)
+      return { status: 'rejected', reason: 'mock_review' }
+    },
+  })
+  await finishTurn(live, conn)
+  speak('What is the total?')
+  const label = { name: 'mark', shape: 'label', label: '275', x: 300, y: 400 }
+  const send = (id, actions, frameId = live.sendFrame(SAMPLE_JPEG, { force: true }).frameId) =>
+    conn.sendJson({ toolCall: { functionCalls: [{ id, name: LIVE_TOOL_NAME, args: { frameId, goal: 'Answer', actions } }] } })
+  send('label', [label, { name: 'done', text: 'ok' }])
+  assert.equal((await result('label')).status, 'executed')
+  assert.deepEqual(labels.map((entry) => [entry.label.label, entry.turnId]), [['275', live.turnId]])
+  send('both', [label, { name: 'click', x: 300, y: 400 }])
+  assert.equal((await result('both')).reason, 'read_only_follow_up')
+  send('old', [label], '00000000')
+  assert.equal((await result('old')).reason, 'frame_binding_unavailable')
+  live.setScreenSharing(false)
+  send('private', [label], '00000000')
+  assert.equal((await result('private')).reason, 'screen_share_disabled')
+  assert.equal(labels.length, 1)
+  assert.deepEqual(proposals, [])
+})

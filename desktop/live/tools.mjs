@@ -22,6 +22,14 @@ export function isSingleLiveInteraction(actions) {
   return end === actions.length
 }
 
+// A label with an answer only draws on the overlay. It never becomes a task, so
+// it is also shown after a question, when proposals for the desktop are refused.
+export function answerLabel(actions) {
+  const [label, done, ...rest] = actions
+  const only = !rest.length && (!done || done.name === 'done')
+  return only && label?.name === 'mark' && label.shape === 'label' && label.label ? label : null
+}
+
 export function liveToolDeclarations({ blocking = false } = {}) {
   const actionProps = {
     name: {
@@ -66,6 +74,9 @@ export function liveToolDeclarations({ blocking = false } = {}) {
   ]
 }
 
+export const ANSWER_LABEL_POLICY =
+  'While screen sharing is on, when a spoken answer is about something visible there, also call propose_desktop_actions with only one mark with shape "label" beside it, never on top of it, whose label is the answer in at most 60 characters, in the user’s language. Still say the answer aloud. '
+
 export const LIVE_SYSTEM_POLICY =
   'You are Open Skydive Live, a real-time voice and screen assistant. ' +
   'Respond concisely by voice. ' +
@@ -73,6 +84,7 @@ export const LIVE_SYSTEM_POLICY =
   'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
   'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
+  ANSWER_LABEL_POLICY +
   'Never assume an action succeeded before receiving a toolResponse with status="executed" and executed=true. ' +
   'If a toolResponse reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user.'
 

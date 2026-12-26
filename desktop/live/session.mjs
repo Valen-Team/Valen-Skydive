@@ -9,6 +9,7 @@ import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ENDPOINT, normalizeGeminiLiveMod
 import {
   LIVE_SYSTEM_POLICY,
   LIVE_TOOL_NAME,
+  answerLabel,
   formatToolOutcome,
   fromLiveFrame,
   isLiveInput,
@@ -846,6 +847,7 @@ export class LiveSession {
       this.handlers.onTranscript?.({
         role: 'model',
         text: content.outputTranscription.text.trim(),
+        delta: content.outputTranscription.text,
         sessionId,
         turnId: this.turnId,
       })
@@ -1055,6 +1057,17 @@ export class LiveSession {
             reason: 'frame_binding_unavailable',
             executed: false,
           }),
+        })
+        continue
+      }
+
+      const label = frameBound && this.handlers.onAnswerLabel && answerLabel(validated)
+      if (label) {
+        this.handlers.onAnswerLabel({ label, sessionId, turnId: currentTurn })
+        immediateResponses.push({
+          id: callId,
+          name,
+          response: formatToolOutcome({ status: 'executed', executed: true, executedActions: [label] }),
         })
         continue
       }

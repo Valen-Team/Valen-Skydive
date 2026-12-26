@@ -52,6 +52,7 @@ export function ink(layer, a, lifetime = 12000) {
     const mid = x ?? a.points[0][0],
       top = y ?? a.points[0][1]
     label.style.background = color
+    label.style.borderColor = color
     if (a.color === 'white') label.style.color = '#111'
     label.style.left = mid / 10 + '%'
     label.style.top = (a.shape === 'label' ? top : top - (h || 0) / 2) / 10 + '%'
