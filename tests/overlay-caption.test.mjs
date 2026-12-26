@@ -168,7 +168,7 @@ test('a capture that hid nothing stays unguarded while a later one hides the ove
 })
 
 // Runs the caption code of the main process with everything around it stubbed.
-const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 const between = (from, to) => {
   const start = main.indexOf(from)
   assert.ok(start >= 0, from)
