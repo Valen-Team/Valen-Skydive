@@ -39,7 +39,8 @@ export function captionText(action) {
   }
   const verb = captionVerbs[action?.action]?.()
   if (!verb) return ''
-  const target = oneLine(action.target)
+  // Text recognition reads the border of a button as a bar.
+  const target = oneLine(action.target).replace(/^[|\s]+|[|\s]+$/g, '')
   if (!target || action.action === 'type' || action.action === 'key') return verb
   return verb + ' · ' + clip(target, 40)
 }

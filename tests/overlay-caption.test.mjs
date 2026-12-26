@@ -15,6 +15,8 @@ test('the caption names the action without leaking typed text or keys', () => {
     assert.doesNotMatch(captionText({ action, target: 'hunter2' }), /hunter2/)
   assert.ok(captionText({ action: 'click', target: 'x'.repeat(200) }).length < 80)
   assert.equal(captionText({ action: 'mark', target: 'Save' }), '')
+  assert.match(captionText({ action: 'click', target: '| Save as | PDF |' }), / · Save as \| PDF$/)
+  assert.doesNotMatch(captionText({ action: 'click', target: '|' }), /·/)
 })
 
 test('the caption is shown, then removed with previews or after a timeout', async () => {
