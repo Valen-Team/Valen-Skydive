@@ -80,14 +80,13 @@ export async function readImageFile(
   if (filePath.includes('\0')) {
     throw Error('image_path must not contain NUL bytes')
   }
-  const trimmed = filePath.trim()
-  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(trimmed)) {
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(filePath.trimStart())) {
     throw Error('image_path must not be a Windows UNC or device path')
   }
-  const mime = MIME_BY_EXT[extname(trimmed).toLowerCase()]
+  const mime = MIME_BY_EXT[extname(filePath).toLowerCase()]
   if (!mime) throw Error('Unsupported image extension (use .png, .jpg, .jpeg or .webp)')
   signal?.throwIfAborted()
-  const target = resolve(trimmed)
+  const target = resolve(filePath)
   if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(target)) {
     throw Error('image_path must not be a Windows UNC or device path')
   }
