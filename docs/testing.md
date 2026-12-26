@@ -42,35 +42,6 @@ node --test tests/grounding.test.mjs tests/observer.test.mjs
 node tools/benchmark-observer.mjs --runs 5 --json
 ```
 
-### When a click misses its target
-
-The [alignment replay](../tests/fixtures/grounding/alignment-replay.json) for [#333](https://github.com/Valen-Team/open-skydive/issues/333) compares the same 18 cases, including Calculator keys, Paint swatches and neighboring controls. Four planned points originally hit their targets. Some correct points still require rejection when the evidence is unsafe.
-
-| Policy | Misses rescued | Correct points redirected incorrectly | Rejected | Final hits |
-| --- | ---: | ---: | ---: | ---: |
-| Default veto | 0 | 0 | 16 | 2 |
-| Point, confidence ≥ 0.75 | 5 | 1 | 10 | 7 |
-| Box center, confidence ≥ 0.60 | 6 | 1 | 9 | 8 |
-
-Both experiments reject duplicate Save buttons and ambiguous adjacent controls. Both also move a correct, unlabeled point to the wrong control in one case. The box experiment rescues the Calculator equals key at confidence 0.67. These results support keeping the default veto. A proposed change of coordinates invalidates the original approval and needs a new preview, review and target check.
-
-### When a screen event arrives late
-
-The [observer replay](../tests/fixtures/observer/scenarios.json) for [#334](https://github.com/Valen-Team/open-skydive/issues/334) repeats seven scenarios five times. These are per-pass results. A pass checks evidence selection, privacy and fallback behavior. No live tasks were executed.
-
-| Measure | Full frames | Observer enabled |
-| --- | ---: | ---: |
-| Expected fixture outcomes | 18/18 | 18/18 |
-| Planner calls | 17 | 17 |
-| Full frames requested | 17 | 9 |
-| Simulated total, excluding approval wait | 14,416 ms | 9,944 ms |
-| Simulated p95 time to first action | 848 ms | 890 ms |
-| Approval wait, counted separately | 95 ms | 95 ms |
-
-The vanished menu still requires a fresh frame. That scenario takes 890 ms with the observer versus 848 ms without it in the simulation. The late-report scenario drops one obsolete event. Events cannot authorize clicks. The observer defaults to off.
-
-The [benchmark](../tools/benchmark-observer.mjs) models capture and planning times. Its wall-clock measurements cover the local replay code only. Real task completion, device latency and memory use need separate measurement before changing defaults.
-
 ## Sharing a device report
 
 A report from a real device helps most in the issue that already tracks that platform or language, such as [Windows 10 and 11](https://github.com/Valen-Team/open-skydive/issues/144), [Bengali and Hindi](https://github.com/Valen-Team/open-skydive/issues/145), [packaged Linux on X11](https://github.com/Valen-Team/open-skydive/issues/195), [native Wayland](https://github.com/Valen-Team/open-skydive/issues/196) or [live interruptions](https://github.com/Valen-Team/open-skydive/issues/226). Copy the template below into a comment there and fill in what applies. A [Chinese template](device-report.zh-CN.md) is also available.
@@ -107,20 +78,6 @@ Write one report per test mode. A real device, simulated input and a mock transp
 
 </details>
 ```
-
-### Device checks for the [v0.7.0 roadmap](https://github.com/Valen-Team/open-skydive/issues/78)
-
-Use fictional data and a disposable profile. Include the version or commit of the build you actually ran. Source fixes can land after an installer ships. Report skipped checks and failed attempts alongside successes. See the [desktop acceptance results](desktop-acceptance.md) for the hosted VMs and offline speech comparison.
-
-The hosted [X11 recovery check](#packaged-x11-recovery) and [native Wayland Guide run](desktop-acceptance.md) cover the scenarios in [#195](https://github.com/Valen-Team/open-skydive/issues/195) and [#196](https://github.com/Valen-Team/open-skydive/issues/196). Reports from other window managers or a physical KDE desktop are still useful.
-
-| Issue | Try on a device | Evidence to record |
-| --- | --- | --- |
-| [Windows UIA](https://github.com/Valen-Team/open-skydive/issues/144) | On Windows 10 or 11, use Single vision with local control reading and Ask every time. While a Save click awaits approval, move its target window from a 150% display to a 200% display. Try a covered Windows Settings control or an elevated window if available. | OS, both scales, the refusal or fallback, input at the old location and any click on a second Save. Keep passwords out of the report. |
-| [Speech](https://github.com/Valen-Team/open-skydive/issues/226) | Use a real microphone on v0.6.5 and a newer build. Repeat “把配色改成日落，算了取消” and “把配色改成日落，别改了”. Try the English and Mandarin interruption and typing tasks in the issue. | Build, pack, language, correct outcomes / attempts, original and final theme, stale clicks, duplicate text and recovery time. Separate human input from the [synthetic and simulated results](https://github.com/Valen-Team/open-skydive/pull/375). Note whether the build includes [#356](https://github.com/Valen-Team/open-skydive/pull/356) and [#374](https://github.com/Valen-Team/open-skydive/pull/374). |
-| [Upgrade](https://github.com/Valen-Team/open-skydive/issues/224) | On Windows, report the installed version after an in-app upgrade on a disposable profile. Identify the build that initiated the update. Once a signed release is available, verify Authenticode and compare the downloaded EXE against the signing job and manifest. On macOS, record interactive first launch from a browser download with Gatekeeper enabled. | Both versions, installer type, signature, checksum, upgrade method, retained settings, workflow, speech pack and practice result. See the [Apple silicon report](https://github.com/Valen-Team/open-skydive/issues/224#issuecomment-8089897878) and [Windows upgrade attempts](desktop-acceptance.md#windows-in-app-installation). |
-
-### Example
 
 This example is fictional:
 
@@ -195,6 +152,21 @@ Native vision enables continuous execution by default. Add `--plan-only` to perm
 The test requires one click on Sunset, a changed theme and task completion. Use `fromLastVoiceMs.dispatch` for the first click instruction received by the renderer and `fromLastVoiceMs.click` for the DOM click. During a multi-step request, either event can precede the detected endpoint. The test-only meter observes incoming 10 ms PCM packets in the main process and uses the last packet with RMS ≥ 0.01 as the origin. It aligns renderer and main clocks using the lowest round-trip sample before and after playback. It retains packet counts and timings only. This threshold is a proxy for speech ending on a quiet recording.
 
 Compare `ms.click - ms.endpoint` separately for delay after endpoint detection. `ms.earlyRequest` is the UI notification before a speculative request. Only the fixture records receipt in `ms.fixtureReceived`. `requests` counts recorded model requests. To compare revisions, use the same meter and settings on both. The `--baseline` flag instead turns off incremental planning within the current build. See [replay results](performance.md#last-voiced-packet-to-first-action).
+
+## Replaying Mandarin on Linux
+
+On a disposable Ubuntu desktop, install the DEB built from this checkout with the bundled `zh-en` pack. Install Node 24, Xvfb, xauth, SoX and eSpeak NG. Run from the repository root. The test synthesizer stays outside the application.
+
+```sh
+set -eu
+npm ci --ignore-scripts --no-fund --no-audit
+work=$(mktemp -d)
+model=kokoro-int8-multi-lang-v1_1
+curl -fLsS "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$work/tts.tar.bz2"
+echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $work/tts.tar.bz2" | sha256sum -c -
+tar -xjf "$work/tts.tar.bz2" -C "$work"
+SKYDIVE_SPEECH_WARMUP=0 SKYDIVE_TEST_KOKORO="$work/$model" xvfb-run -a node tools/check-linux-speech.mjs
+```
 
 ## Continuous voice on a private X11 desktop
 
@@ -299,17 +271,6 @@ xvfb-run -a -s "-screen 0 1440x900x24" sh -c \
 The verifier reads every quote from the source table independently of OCR. It computes eight units plus one shipping fee, excludes totals above USD 400 and lead times over two days, and chooses the cheapest remaining offer. Before approving the save it checks the vendor, total, calculation terms and lead time. It checks the saved record again after the run. These fixture-specific assertions are part of the recorder. In ordinary use, review the form yourself. OCR, speech recognition and provider responses can vary. A raw recording may exist even when a check fails. Require a successful exit and a fresh `*-run.json` with a verified event.
 
 The released quote recording shows **8 actions in 17.70 seconds** from task start through final observation, including scripted approval time. The app reported 10,303 tokens across the workflow. The video also shows the prompt and final report. These are measurements from one successful run. During development an earlier run selected an incorrect vendor. The recorder now checks the draft before approving Save. The agenda recording uses no model API.
-
-## Packaged X11 recovery
-
-The [Ubuntu 24.04 x64 job](https://github.com/Valen-Team/open-skydive/actions/runs/51945641543/job/160605877898) installed a DEB built from [0331f5a](https://github.com/Valen-Team/open-skydive/tree/0331f5a5a2fc2ff0ec8b3affd7c9e96f2bb48c33) with [#347](https://github.com/Valen-Team/open-skydive/pull/347). It used Openbox on an isolated 1440 × 900 Xvfb display, a fresh app profile and a GTK 3 form with fictional data. The [test harness](https://github.com/Valen-Team/open-skydive/blob/0331f5a5a2fc2ff0ec8b3affd7c9e96f2bb48c33/tools/check-atspi-package.mjs) used a loopback service that returned a fixed mark and completion. This exercised capture and overlays without evaluating model accuracy.
-
-1. In Single vision with local reading and metadata sharing off, the app rejected a local snapshot and drew the mark.
-2. After enabling local reading, the app's private AT-SPI socket was unavailable. It returned `atspi_unavailable` with “系统无障碍总线暂不可用，已停止本地控件读取。当前可使用本地命令：滚动、按键、输入文字、等待或标注。” Vision guidance still drew a mark.
-3. Connecting the socket to the live bus restored reading in the same app and worker. The snapshot (32.04 ms) identified two Save buttons and protected one password region. It omitted the password value. The first target matched before movement and returned `outside_window` afterwards. Guidance drew another mark. No request contained the fictional password or a shared control list. Ending desktop control stopped the worker.
-4. In a second session with Ask every time, `show numbers` identified both buttons. After `click 1` opened review for the first Save, the window moved. On approval the app reported “Target control moved or changed” and cancelled the action. Neither Save received a click.
-
-The same job also ran the separate OCR regression below. The decoy received no click and a fresh approval reached the restored button.
 
 ## Additional regression checks
 
