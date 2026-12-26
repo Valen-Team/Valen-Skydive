@@ -1228,7 +1228,10 @@ export class Session {
     if (this.task.awaitingRevision) return this.stop('修改未完成，请重新下令')
     if (this.task.backgroundBrowser) return this.stop('后台检索已中断，请重新发起')
     if (this.task.external) return this.stop('外部操作已中断，请重新下令')
-    if (this.task.live) return this.stop('实时语音操作已中断，请重新下令')
+    if (this.task.live) {
+      if (this.task.interruptedInput?.token && this.task.live.resumeInput) return this.task.live.resumeInput()
+      return this.stop('实时语音操作已中断，请重新下令')
+    }
     if (this.task.flow?.closed && !this.task.flow.finalText)
       return this.stop('语音步骤已中断，请重新下令')
     if (this.task.flow?.closed) {
@@ -1357,6 +1360,12 @@ export class Session {
       task.interruptedInput = null
       task.dispatchedAction = null
       task.dispatchedFocus = null
+      // An interrupted Live call is already cancelled. Never give the cloud
+      // planner another turn or replay the rest of its proposal.
+      if (task.live) {
+        this.stop('输入已核验，后续操作请重新下令')
+        return true
+      }
       // A fresh local plan would parse the original command and type it again.
       // Never replay pending shortcuts or send actions after a takeover.
       if (task.local && task.pending.some((step) => step.name !== 'done'))
@@ -1410,7 +1419,7 @@ export class Session {
       const id = ++this.seq
       const verifyInputAvailable = a.name === 'type' && this.config.desktop &&
         !this.config.dryRun && !this.config.guide && !grouped && !recoveryApproval && !isolatedApproval &&
-        !this.task?.live && !this.task?.external && !this.task?.workflow && !this.task?.flow &&
+        (!this.task?.live || typeof this.task.live.onInterruptedInput === 'function') && !this.task?.external && !this.task?.workflow && !this.task?.flow &&
         !messageReview && !this.task?.axContext?.sensitiveFocused && !containsSecretOrSensitive(a.text) && !needsDraftReview(a.text) &&
         typeof this.host.captureInputRecovery === 'function'
       const countdownMs = !verifyInputAvailable && !required && !backgroundApproval && !isolatedApproval && countdownAllowed && canCountdown(a, this.config) ? this.countdownMs : 0

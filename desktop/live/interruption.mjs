@@ -74,6 +74,24 @@ export class LiveGoal {
     this.clear()
   }
 
+  verifiedClickLabel(goal) {
+    if (this.#selectionOnly && this.revision) {
+      const label = target(this.revision)
+      if (label.length <= 60 && summary(label) !== '[redacted]' && label === target(goal)) return label
+      return
+    }
+    const request = voiceLabel(this.goal)
+    if (request?.gesture !== 'click' || this.goal === '[redacted]') return
+    const label = request.label
+    if (label.length > 60 || summary(label) === '[redacted]') return
+    const reported = voiceLabel(goal)?.label ?? target(goal)
+    if (reported.toLowerCase() === label.toLowerCase()) return label
+  }
+
+  get correctedSelection() {
+    return this.paused && this.readyToContinue && this.#selectionOnly && this.revision && target(this.revision)
+  }
+
   get resuming() {
     return this.#panelResume !== null || this.readyToContinue
   }

@@ -1116,3 +1116,195 @@ for (const provider of ['Gemini', 'OpenAI']) {
     assert.equal(events.includes('proposal late'), false)
   })
 }
+
+async function interruptDraft(t, { verifyInput = true, check = 'prefix', cancelFirst = false } = {}) {
+  const writes = [], released = []
+  const entered = Promise.withResolvers()
+  const fixture = await connect(t, 'Gemini', {
+    captureInputRecovery: () => ({ status: 'captured', token: 'draft' }),
+    checkInputRecovery: () => writes.length === 2 ? { status: 'complete' } : { status: check, prefixLength: 4 },
+    releaseInputRecovery: token => released.push(token),
+    async perform(action, cfg, signal, assertFocus, beforePress, verifyAx, progress) {
+      if (writes.length) await beforePress()
+      writes.push(action.text)
+      if (writes.length === 1) {
+        progress({ dispatched: 4, complete: false })
+        entered.resolve()
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      }
+    },
+  })
+  const { session, say, propose, live, socket } = fixture
+  session.config.askPolicy = 'always'
+  await say('Type the draft')
+  await propose('draft', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+  assert.equal(session.state.verifyInputAvailable, true)
+  const original = session.state.id
+  session.review(original, true, { verifyInput })
+  await entered.promise
+  if (cancelFirst) {
+    await socket.deliver({ toolCallCancellation: { ids: ['draft'] } })
+    await socket.deliver({ serverContent: { interrupted: true } })
+    assert.equal(session.state.phase, 'paused')
+    assert.deepEqual(released, [])
+  }
+  await say('Pause.')
+  live.pushAudio(new Float32Array(1600))
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(live.status().paused.uncertain, true)
+  assert.equal(JSON.stringify(live.status()).includes('Meet'), false)
+  return { ...fixture, writes, released, original }
+}
+
+for (const cancelFirst of [false, true]) {
+  const cause = cancelFirst ? 'tool cancellation before interruption' : 'local interruption'
+  test('Gemini ' + cause + ' recovers only a locally verified suffix under a new approval', async (t) => {
+    const { session, live, socket, writes, released, say, original, propose } = await interruptDraft(t, { cancelFirst })
+    await say('Continue.')
+    await socket.deliver({ serverContent: { turnComplete: true } })
+    assert.equal(session.state.phase, 'review')
+    const approval = session.state.id
+    assert.notEqual(approval, original)
+    session.review(original, true)
+    await propose('replay', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+    assert.deepEqual(writes, ['Meet at ten'])
+    session.review(approval, true)
+    await tick()
+    assert.deepEqual(writes, ['Meet at ten', ' at ten'])
+    assert.deepEqual(released, ['draft'])
+    assert.equal(live.status().paused, null)
+    assert.equal(session.task, null)
+    await propose('late', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+    assert.equal(session.task, null)
+  })
+}
+
+for (const event of ['no opt-in', 'wrong field', 'question', 'new speech', 'unshare', 'disconnect']) {
+  test('Gemini cannot finish an interrupted draft after ' + event, async (t) => {
+    const { session, live, socket, writes, released, say } = await interruptDraft(t, {
+      verifyInput: event !== 'no opt-in', check: event === 'wrong field' ? 'unknown' : 'prefix',
+    })
+    await say('Continue')
+    if (event === 'question') await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+    await socket.deliver({ serverContent: { turnComplete: true } })
+    const id = session.state.id
+    if (['new speech', 'unshare', 'disconnect'].includes(event)) assert.equal(session.state.phase, 'review')
+    if (event === 'new speech') await say('Wait.')
+    if (event === 'unshare') live.setScreenSharing(false)
+    if (event === 'disconnect') live.close()
+    assert.notEqual(session.state.phase, 'review')
+    session.review(id, true)
+    await tick()
+    assert.deepEqual(writes, ['Meet at ten'])
+    if (event === 'unshare' || event === 'disconnect') assert.deepEqual(released, ['draft'])
+  })
+}
+
+async function revisedSelection(t) {
+  const fixture = await connect(t, 'Gemini')
+  const { live, session, frame, socket, say, propose, settled } = fixture
+  session.config.askPolicy = 'always'
+  await say('Click Filters.')
+  await propose('filters', 'Click Filters')
+  session.review(session.state.id, true)
+  await settled()
+  await tick()
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  await say('Click Completed.')
+  const old = frame()
+  await propose('old', 'Click Completed', undefined, old)
+  const approval = session.state.id
+  await say('What did you just click?')
+  assert.equal(live.status().paused.lastVerifiedClick, 'Filters')
+  const cancelled = socket.sent.flatMap(m => m.toolResponse?.functionResponses ?? []).find(r => r.id === 'old')
+  assert.equal(cancelled.response.lastVerifiedClick, 'Filters')
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  live.pushAudio(new Float32Array(1600))
+  await say('Use Active instead.')
+  live.pushAudio(new Float32Array(1600))
+  await say('Continue.')
+  const opened = Promise.withResolvers()
+  live.Socket = class extends Socket {
+    constructor() {
+      super()
+      opened.resolve(this)
+    }
+  }
+  live.handlers.onSelectionFrame = () => {
+    frame()
+    return { context: live.frameContext, image: 'data:image/jpeg;base64,YWJj' }
+  }
+  return { ...fixture, old, approval, opened: opened.promise }
+}
+
+test('a stale corrected click needs independent grounding and fresh review', async (t) => {
+  const { live, session, events, propose, opened, old, approval, settled } = await revisedSelection(t)
+  let tag
+  live.tagFrame = (image, id) => { tag = id; return { image, scaleY: 1 } }
+  session.config.askPolicy = 'turbo'
+  await propose('wrong-goal', 'Click Completed', undefined, old)
+  assert.equal(live.pendingCalls.size, 0)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  assert.notEqual(tag, old)
+  const messages = () => lookup.sent.filter(m => m.realtimeInput).map(m => m.realtimeInput)
+  for (let i = 0; i < 80 && !messages().some(m => m.text); i++) await new Promise(r => setTimeout(r, 20))
+  assert.equal(messages().length, 2)
+  assert.ok(messages()[0].video)
+  assert.match(messages()[1].text, /"active"/)
+  assert.doesNotMatch(messages()[1].text, /completed|filters/i)
+  assert.equal(messages().some(m => m.audio), false)
+  await lookup.deliver({ toolCall: { functionCalls: [{
+    name: LIVE_TOOL_NAME, id: 'fresh', args: {
+      frameId: tag, goal: 'Active', actions: [{ name: 'click', x: 750, y: 430 }],
+    },
+  }] } })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(session.state.phase, 'review')
+  assert.equal(session.task.live.actions[0].x, 750)
+  session.review(approval, true)
+  assert.equal(session.state.phase, 'review')
+  session.review(session.state.id, true)
+  await settled()
+  assert.deepEqual(events, ['proposal filters', 'click', 'proposal old', 'silence', 'proposal corrected', 'click'])
+})
+
+test('revoking sharing while Gemini looks up a revised selection cancels both calls', async (t) => {
+  const { live, events, propose, opened, old } = await revisedSelection(t)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  live.setScreenSharing(false)
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(live.pendingCalls.size, 0)
+  assert.deepEqual(lookup.sent, [])
+  assert.deepEqual(events, ['proposal filters', 'click', 'proposal old', 'silence'])
+})
+
+
+test('a new transcript invalidates an in-progress selection lookup before review', async (t) => {
+  const { live, socket, session, propose, opened, old } = await revisedSelection(t)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(live.pendingCalls.size, 0)
+  assert.equal(session.task, null)
+})
+
+test('Gemini waits for the full turn if later speech changes a continuation', async (t) => {
+  const { session, socket, writes, say } = await interruptDraft(t)
+  await say('继续。')
+  await socket.deliver({ serverContent: { modelTurn: { parts: [{ text: 'OK' }] } } })
+  assert.notEqual(session.state.phase, 'review')
+  await socket.deliver({ serverContent: { inputTranscription: { text: '怎么做？' } } })
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.notEqual(session.state.phase, 'review')
+  await tick()
+  assert.deepEqual(writes, ['Meet at ten'])
+})

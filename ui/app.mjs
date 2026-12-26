@@ -3289,6 +3289,9 @@ function renderLivePaused() {
   badge.hidden = !paused.wasSpeaking
   badge.textContent = paused.wasSpeaking ? t('播报已打断') : ''
   const parts = []
+  if (paused.lastVerifiedClick) {
+    parts.push(pick('Last verified click', '上次已核验点击', 'Último clic verificado') + ' · ' + paused.lastVerifiedClick)
+  }
   if (paused.goal) parts.push(`${t('当前目标')}：${paused.goal}`)
   if (paused.pendingAction) parts.push(`${t('待执行动作')}：${paused.pendingAction}`)
   const detailText = parts.length

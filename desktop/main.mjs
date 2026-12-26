@@ -2914,7 +2914,7 @@ function stopLiveFrameLoop() {
   liveFrameController = null
 }
 
-async function captureLiveFrame(force = false) {
+async function captureLiveFrame(force = false, forSelection = false) {
   const live = activeLive()
   if (!live?.ready || !live.screenSharing || !control) return
   if (liveFrameController) {
@@ -2932,7 +2932,7 @@ async function captureLiveFrame(force = false) {
     if (controller.signal.aborted || activeLive() !== live || !live.ready || !live.screenSharing) return
     if (beforeFocus !== afterFocus || turnId !== live.turnId) return
     const evidence = visualEvidence(electron.nativeImage, frame)
-    return live.sendFrame(frame, {
+    const context = live.sendFrame(frame, {
       displayId: control.display.id,
       regionKey: liveRegionKey(),
       focusToken: afterFocus,
@@ -2941,6 +2941,7 @@ async function captureLiveFrame(force = false) {
       reliable: Boolean(evidence),
       force,
     })
+    return forSelection ? { context, image: frame } : context
   } catch (err) {
     if (err?.code === 'privacy_pause') send('privacyState', privacyStatusSnapshot())
     if (!controller.signal.aborted && activeLive() === live && live.screenSharing) {
@@ -3197,6 +3198,7 @@ async function startLive(options = {}) {
         if (sharedLive === live) send('liveTranscript', { provider, role: 'model', ...entry })
       },
       onFreshFrame: () => captureLiveFrame(true),
+      onSelectionFrame: () => captureLiveFrame(true, true),
       onProposeActions(entry) {
         if (sharedLive !== live || !live.isCallCurrent(entry)) {
           return { status: 'cancelled', reason: 'stale_turn', executed: false }

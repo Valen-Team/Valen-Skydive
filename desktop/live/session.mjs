@@ -1,5 +1,7 @@
-import { CONTINUATION_POLICY, LiveGoal, continuation, panelRevision } from './interruption.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { CONTINUATION_POLICY, LiveGoal, continuation, panelRevision, target } from './interruption.mjs'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { localControl } from '../voice-intent.mjs'
 import { questionKind } from '../../src/paused-questions.mjs'
 import { visibleOnly } from '../../src/actions.mjs'
 import { LiveFollowUpGuard } from './follow-up.mjs'
@@ -25,6 +27,10 @@ const DEFAULT_START_TIMEOUT_MS = 15_000
 const BARGE_IN_RMS = 0.035
 const BARGE_IN_MIN_SAMPLES = Math.round(LIVE_INPUT_SAMPLE_RATE * 0.08)
 const defaultName = 'Gemini Live'
+const GEMINI_SELECTION_POLICY =
+  ' When asked what you clicked or did, name the most recent verified click from this conversation first, even across turns.' +
+  ' Then mention any later cancelled proposal explicitly as not clicked. For single clicks, set goal to just the exact visible label.' +
+  ' After a selection correction, wait for a separate Continue.'
 
 export function parseLiveFrame(dataUrl, name = defaultName) {
   if (
@@ -150,6 +156,8 @@ export class LiveSession {
   #followUp
   #awaitingSharedSpeech = false
   #lastClick = null
+  #lastVerifiedClick
+  #localInput = null
   #nextObservation = null
   #speechStart = null
   #speechEnd = null
@@ -159,6 +167,10 @@ export class LiveSession {
   }
 
   status() {
+    const paused = this.screenSharing && !this.pendingCalls.size
+      ? this.protocol?.pausedState?.() ?? this.liveGoal?.pausedState() ?? null
+      : null
+    if (paused && this.#lastVerifiedClick) paused.lastVerifiedClick = this.#lastVerifiedClick
     return {
       state: this.state,
       ready: this.ready,
@@ -171,9 +183,7 @@ export class LiveSession {
       speaking: this.speaking,
       hasFrame: Boolean(this.frameContext?.reliable),
       pendingCalls: this.pendingCalls.size,
-      paused: this.screenSharing && !this.pendingCalls.size
-        ? this.protocol?.pausedState?.() ?? this.liveGoal?.pausedState() ?? null
-        : null,
+      paused,
     }
   }
 
@@ -193,6 +203,27 @@ export class LiveSession {
         return true
       })
     }
+    this.#emitState()
+  }
+
+  #cancelLocalInput() {
+    const recovery = this.#localInput
+    this.#localInput = null
+    recovery?.cancel()
+  }
+
+  async #resumeInput() {
+    const recovery = this.#localInput
+    if (!recovery || !this.ready || !this.screenSharing || !this.liveGoal?.uncertain ||
+        this.liveGoal.revision !== null) return
+    recovery.requested = false
+    const verified = await recovery.resume()
+    if (!verified || this.#localInput !== recovery) return
+    this.#localInput = null
+    this.liveGoal.clear()
+    this.#followUp.waitForInput()
+    this.#awaitingSharedSpeech = true
+    this.#advanceTurn()
     this.#emitState()
   }
 
@@ -235,6 +266,7 @@ export class LiveSession {
     // Qwen manages its own recording and request boundaries.
     this.#followUp = this.protocol ? null : new LiveFollowUpGuard()
     this.#awaitingSharedSpeech = false
+    this.#lastVerifiedClick = undefined
     this.#speechStart = null
     this.#speechEnd = null
     this.#advanceTurn()
@@ -282,7 +314,8 @@ export class LiveSession {
           }),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: { parts: [{ text: LIVE_SYSTEM_POLICY + (this.protocol ? '' : CONTINUATION_POLICY) }] },
+          systemInstruction: { parts: [{ text: LIVE_SYSTEM_POLICY + (this.protocol ? '' : CONTINUATION_POLICY) +
+            (this.#geminiLive1 ? GEMINI_SELECTION_POLICY : '') }] },
           // Gemini Live 1 defaults to asynchronous calls. Wait for the review result
           // before ending the turn that authorizes this desktop interaction.
           tools: liveToolDeclarations({ blocking: this.#geminiLive1 }),
@@ -348,6 +381,7 @@ export class LiveSession {
   setMicActive(enabled) {
     this.micActive = Boolean(enabled) && this.ready && !this.closed
     if (!this.micActive) {
+      this.#pauseLocalInput()
       this.bargeInSamples = 0
       if (this.liveGoal) this.liveGoal.pendingSpeech = null
     }
@@ -369,7 +403,9 @@ export class LiveSession {
         this.bargeInSamples = 0
         this.#followUp.waitForInput()
       }
+      this.#cancelLocalInput()
       this.screenSharing = false
+      this.#lastVerifiedClick = undefined
       this.#lastClick = null
       this.#nextObservation = null
       this.frameContext = null
@@ -551,6 +587,8 @@ export class LiveSession {
   interrupt(reason = 'barge_in') {
     // Buffered audio can outlast turnComplete. An idle pause or a playback
     // tail has no further server acknowledgement of its own.
+    if (reason === 'barge_in' || reason === 'server_interrupted') this.#pauseLocalInput()
+    else this.#cancelLocalInput()
     const generating = this.speaking && !this.turnGenerationComplete
     if (reason === 'server_interrupted') this.#followUp?.interrupt('server')
     else if (generating || this.pendingCalls.size) this.#followUp?.interrupt()
@@ -594,7 +632,11 @@ export class LiveSession {
         sendResponses.push({
           id: entry.callId,
           name: entry.name,
-          response: formatToolOutcome(outcome),
+          response: {
+            ...formatToolOutcome(outcome),
+            ...(reason === 'barge_in' && this.#lastVerifiedClick && !entry.inputStarted &&
+              entry.actions[0]?.name === 'click' && { lastVerifiedClick: this.#lastVerifiedClick }),
+          },
         })
       }
     }
@@ -656,9 +698,23 @@ export class LiveSession {
     if (event.toolCall && this.ready) {
       this.#handleToolCall(event.toolCall, sessionId)
     }
+    // A later transcript fragment can still turn "continue" into a question.
+    if (this.#localInput?.requested && event.serverContent?.turnComplete === true) void this.#resumeInput()
+  }
+
+  #pauseLocalInput() {
+    if (!this.#localInput) return
+    this.#localInput.requested = false
+    this.#localInput.pause()
+  }
+
+  #cancelSelectionLookup() {
+    if ([...this.pendingCalls.values()].some(entry => entry.locating)) this.cancelPendingCalls('superseded')
   }
 
   #waitForTranscript() {
+    this.#cancelSelectionLookup()
+    this.#pauseLocalInput()
     this.#followUp?.waitForTranscript()
     if (this.liveGoal?.cancelResume()) this.#emitState()
   }
@@ -668,6 +724,8 @@ export class LiveSession {
     // Provider transcripts still reach the follow-up guard when muted,
     // but cannot create or resume a voice task without a live microphone.
     if (!goal || !this.screenSharing || !this.micActive || typeof text !== 'string') return
+    this.#cancelSelectionLookup()
+    if (this.#localInput && goal.paused) this.#pauseLocalInput()
     if (goal.paused && goal.pendingSpeech == null) return
     if (goal.turnEnded && !this.speaking && !goal.paused) goal.clear()
     // Gemini can omit finished even on a single transcript. Apply it now,
@@ -689,8 +747,21 @@ export class LiveSession {
     }
     if (!text.trim()) return
     goal.awaitingSpeech = false
+    if (this.#localInput && goal.paused && goal.uncertain) {
+      // Wait for the full utterance. A partial "continue" may be a question.
+      if (localControl(text) === 'stop') {
+        this.#cancelLocalInput()
+        return
+      }
+      this.#localInput.requested = !pending?.crossedSilence && goal.revision === null && continuation.test(text.trim())
+      if (this.#localInput.requested) {
+        goal.pendingSpeech = { text: text.trim(), ended: true }
+        return
+      }
+    }
     const revision = goal.revision
     if (goal.hear(text, this.handlers, { final: finished === true && !pending?.crossedSilence })) {
+      this.#cancelLocalInput()
       this.#followUp = new LiveFollowUpGuard()
       this.#advanceTurn()
       this.handlers.onFreshFrame?.()
@@ -967,7 +1038,10 @@ export class LiveSession {
         now - frame.capturedAt <= this.maxFrameAgeMs &&
         args.frameId === frame.frameId
 
-      if (!frameBound) {
+      const selection = !frameBound && this.#geminiLive1 && this.handlers.onSelectionFrame &&
+        frame?.reliable && now - frame.capturedAt <= this.maxFrameAgeMs && typeof args.frameId === 'string' &&
+        this.liveGoal.correctedSelection
+      if (!frameBound && !selection) {
         immediateResponses.push({
           id: callId,
           name,
@@ -1014,6 +1088,18 @@ export class LiveSession {
         })
         continue
       }
+      if (this.#geminiLive1 && validated.some(a => a.name === 'type')) {
+        entry.onInterruptedInput = (controls) => {
+          // Gemini may cancel this call before reporting the interruption.
+          if (!this.liveGoal.paused) this.liveGoal.pause(entry.frameContext, this.speaking, entry)
+          this.#localInput = controls
+        }
+        entry.resumeInput = () => this.#resumeInput()
+      }
+      if (selection) {
+        entry.locating = true
+        entry.actions = []
+      }
       if (this.micActive || this.liveGoal?.goal) this.liveGoal?.propose(entry)
       if (this.#geminiLive1 && validated[0]?.name === 'click' && !validated.slice(1).some(isLiveInput)) {
         this.#lastClick = { callId, verifiedHash: null }
@@ -1021,7 +1107,16 @@ export class LiveSession {
       this.pendingCalls.set(callId, entry)
 
       Promise.resolve()
-        .then(() => this.isCallCurrent(entry) && this.handlers.onProposeActions?.(entry))
+        .then(() => {
+          if (!this.isCallCurrent(entry)) return
+          if (!selection) return this.handlers.onProposeActions?.(entry)
+          return this.#locateSelection(entry, selection).then(found => {
+            if (!this.isCallCurrent(entry)) return
+            if (!found) return { status: 'rejected', reason: 'frame_binding_unavailable', executed: false }
+            entry.locating = false
+            return this.handlers.onProposeActions?.(entry)
+          })
+        })
         .then(
           (outcome) => this.#settleCall(entry, outcome),
           (err) =>
@@ -1037,6 +1132,61 @@ export class LiveSession {
 
     if (immediateResponses.length) {
       this.#sendJson({ toolResponse: { functionResponses: immediateResponses } })
+    }
+  }
+
+  // A model may keep citing the cancelled screen even after a correction.
+  // Resolve only the user's new selection, in isolation, with no audio or
+  // history. The original coordinates never reach the desktop planner.
+  async #locateSelection(entry, label) {
+    const { signal } = entry.abortController
+    const done = Promise.withResolvers()
+    const lookup = new LiveSession({
+      apiKey: this.#apiKey, model: this.model, endpoint: this.endpoint, Socket: this.Socket,
+      tagFrame: this.tagFrame,
+    }, {
+      onProposeActions: (candidate) => {
+        const [click, ...rest] = candidate.actions
+        if (click?.name === 'click' && !click.messageReview && rest.every(a => a.name === 'done') &&
+            target(candidate.goal) === label) done.resolve(click)
+        else done.resolve(null)
+      },
+      onTurnComplete: () => done.resolve(null),
+      onClose: () => done.resolve(null),
+    })
+    const stop = () => lookup.close()
+    const timeout = setTimeout(stop, 8000)
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      await lookup.connect()
+      if (!this.isCallCurrent(entry)) return false
+      const capture = await Promise.race([this.handlers.onSelectionFrame(), done.promise])
+      const frame = capture?.context
+      const before = entry.frameContext
+      if (!this.isCallCurrent(entry) || !frame?.reliable || frame.frameId === before.frameId ||
+          frame.frameId !== this.frameContext?.frameId || frame.hash !== frameDigest(parseLiveFrame(capture.image).data) ||
+          frame.focusToken !== before.focusToken || frame.displayId !== before.displayId ||
+          frame.regionKey !== before.regionKey || frame.policyRevision !== before.policyRevision) return false
+      lookup.setScreenSharing(true)
+      if (!lookup.sendFrame(capture.image)) return false
+      // Give the video stream one frame interval to ingest the still before
+      // committing the text turn. Text sent alongside video can arrive first.
+      await delay(1000, undefined, { signal })
+      if (!this.isCallCurrent(entry) || this.frameContext?.frameId !== frame.frameId ||
+          !lookup.#sendJson({ realtimeInput: {
+            text: 'Propose one click on the visible label ' + JSON.stringify(label) +
+              '. Set goal to that exact label alone. If it is missing or ambiguous do not call any tool.',
+          } })) return false
+      const click = await done.promise
+      if (!click || !this.isCallCurrent(entry) || this.frameContext?.frameId !== frame.frameId ||
+          Date.now() - frame.capturedAt > this.maxFrameAgeMs) return false
+      entry.actions = [click]
+      entry.frameContext = frame
+      return true
+    } finally {
+      signal.removeEventListener('abort', stop)
+      clearTimeout(timeout)
+      lookup.close()
     }
   }
 
@@ -1057,6 +1207,7 @@ export class LiveSession {
     const response = formatToolOutcome(outcome)
     if (this.#lastClick?.callId === entry.callId && response.status === 'executed' && outcome.verified === true) {
       this.#lastClick.verifiedHash = entry.frameContext.hash
+      this.#lastVerifiedClick = this.liveGoal.verifiedClickLabel(entry.goal)
     }
     this.liveGoal?.record(entry, outcome)
     if (entry.continuation) this.#emitState()
@@ -1104,6 +1255,8 @@ export class LiveSession {
     this.frameContext = null
     this.lastFrameHash = ''
     this.lastFrameSentAt = -Infinity
+    this.#cancelLocalInput()
+    this.#lastVerifiedClick = undefined
     this.stopAudio('disconnected')
     this.#advanceTurn()
     this.cancelPendingCalls('disconnected')
@@ -1128,6 +1281,8 @@ export class LiveSession {
     this.frameContext = null
     this.lastFrameHash = ''
     this.lastFrameSentAt = -Infinity
+    this.#cancelLocalInput()
+    this.#lastVerifiedClick = undefined
     this.stopAudio(reason)
     this.#advanceTurn()
     this.cancelPendingCalls(reason === 'reconnecting' ? 'reconnecting' : 'cancelled')
