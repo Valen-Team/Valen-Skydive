@@ -170,8 +170,9 @@ async function runAll() {
               crashWindowRef.webContents.forcefullyCrashRenderer()
             }
           }, 15)
+          // A core dump handler can delay render-process-gone by several seconds.
           return await new Promise((resolve) => {
-            const t = setTimeout(() => resolve({ accept: true, id: proposal.id }), 1500)
+            const t = setTimeout(() => resolve({ accept: true, id: proposal.id }), 30000)
             signal.addEventListener('abort', () => {
               clearTimeout(t)
               resolve(false)
