@@ -152,11 +152,27 @@ function withdrawnEdit(text) {
   })
 }
 
+// Portuguese verbs such as "pare" or "esquece" also appear in ordinary requests,
+// so they only count at the end of what was said, and not as a button label.
+const withdrawnPt = new RegExp(
+  '(?:' +
+    // "não pare" and "não esquece isso" ask to go on; "não, pare" does not.
+    '(?<!(?:botão|em|no|na|clique|clica|não|nao)\\s)(?<![\\p{L}])' +
+    '(?:pare|parem|pode parar|cancele|esquece|esqueça|deix[ae] (?:pra|para) l[áa]|deix[ae] quieto|melhor n[ãa]o)' +
+    '|(?:^|[,;.!?]\\s*)(?:por favor[, ]*)?para tudo' +
+    ')' +
+    '(?:[, ]*(?:isso aí|com isso|isso|tudo|agora|aí|então|a operação|a tarefa|por favor|obrigad[oa]))*' +
+    '\\s*[.!?…]*$' +
+    '|(?<!(?:botão|em|no|na|clique|clica)\\s)(?<![\\p{L}])n[ãa]o\\s+(?:precisa\\s+)?' +
+    '(?:clique|clica|clicar|envie|envia|digite|digita|aperte|aperta|selecione|toque|mande|faça isso|faz isso)(?![\\p{L}])',
+  'iu',
+)
+
 export function withdrawn(text) {
   if (withdrawnEdit(text)) return true
-  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|থামুন|থামো|বাতিল(?: করুন)?|অপেক্ষা করুন|रुकें|रुको|रुकिए|रद्द करें|कैंसल करें|मत कर(?:ें|ो)|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|pará|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}])|(?:^|[，,;.。!！?？]\s*)para\s*[。.!！?？…]*$)/iu.test(
-    unquoted(text.normalize('NFC')),
-  )
+  const spoken = unquoted(text.normalize('NFC'))
+  if (withdrawnPt.test(spoken)) return true
+  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|থামুন|থামো|বাতিল(?: করুন)?|অপেক্ষা করুন|रुकें|रुको|रुकिए|रद्द करें|कैंसल करें|मत कर(?:ें|ो)|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|pará|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}])|(?:^|[，,;.。!！?？]\s*)para\s*[。.!！?？…]*$)/iu.test(spoken)
 }
 
 function stripPolite(text, voice = false) {
