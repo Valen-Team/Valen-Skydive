@@ -701,7 +701,7 @@ const STARTER_DEFINITIONS = Object.freeze([
     requiresDesktop: false,
     description: '填写项目、本周进展与下周计划，生成结构化周报草稿',
     template:
-      '请根据以下资料帮我整理一份结构清晰的周报（包含本周完成、风险与下周计划），仅生成草稿不要发送：\n项目：{项目}\n本周进展：{本周进展}\n下周计划：{下周计划}',
+      '请根据以下资料帮我整理一份结构清晰的周报（包含本周完成、风险与下周计划），仅生成草稿，不发送：\n项目：{项目}\n本周进展：{本周进展}\n下周计划：{下周计划}',
     defaults: { 下周计划: '按计划推进下一阶段里程碑' },
   }),
   Object.freeze({
@@ -715,7 +715,7 @@ const STARTER_DEFINITIONS = Object.freeze([
     requiresDesktop: false,
     description: '填入客户、项目与金额范围，起草专业报价单草稿',
     template:
-      '请根据以下资料起草一份清晰专业的报价草稿（包含服务范围、报价明细与有效期说明），仅生成草稿不要发送：\n客户：{客户}\n项目与服务：{项目}\n金额范围：{金额范围}',
+      '请根据以下资料起草一份清晰专业的报价草稿（包含服务范围、报价明细与有效期说明），仅生成草稿，不发送：\n客户：{客户}\n项目与服务：{项目}\n金额范围：{金额范围}',
   }),
 ])
 
@@ -735,7 +735,7 @@ const STARTER_TEXT = {
       aliases: ['Write my weekly report'],
       description: 'Fill in the project, this week\'s progress and next week\'s plan to draft a structured weekly report',
       template:
-        'Write a clear, structured weekly report from the notes below (done this week, risks and next week\'s plan). Draft only, do not send:\nProject: {Project}\nProgress this week: {Progress}\nPlan for next week: {Next week}',
+        'Write a clear, structured weekly report from the notes below (done this week, risks and next week\'s plan). Leave it as an unsent draft:\nProject: {Project}\nProgress this week: {Progress}\nPlan for next week: {Next week}',
       defaults: { 'Next week': 'Move on to the next milestone as planned' },
     },
     'starter-quote-draft': {
@@ -743,7 +743,7 @@ const STARTER_TEXT = {
       aliases: ['Write a quote'],
       description: 'Fill in the client, project and price range to draft a quote',
       template:
-        'Draft a clear, professional quote from the details below (scope, price breakdown and validity). Draft only, do not send:\nClient: {Client}\nProject and services: {Project}\nPrice range: {Price range}',
+        'Draft a clear, professional quote from the details below (scope, price breakdown and validity). Leave it as an unsent draft:\nClient: {Client}\nProject and services: {Project}\nPrice range: {Price range}',
     },
   },
   es: {
@@ -785,7 +785,7 @@ const STARTER_TEXT = {
       aliases: ['Montar relatório'],
       description: 'Preencha o projeto, o andamento da semana e o plano da próxima para redigir um relatório semanal',
       template:
-        'Escreva um relatório semanal claro e organizado com os dados abaixo (feito na semana, riscos e plano da próxima). Apenas rascunho, não envie:\nProjeto: {Projeto}\nAndamento da semana: {Andamento}\nPlano da próxima: {Próxima semana}',
+        'Escreva um relatório semanal claro e organizado com os dados abaixo (feito na semana, riscos e plano da próxima). Deixe como rascunho, sem enviar:\nProjeto: {Projeto}\nAndamento da semana: {Andamento}\nPlano da próxima: {Próxima semana}',
       defaults: { 'Próxima semana': 'Seguir para o próximo marco conforme o plano' },
     },
     'starter-quote-draft': {
@@ -793,7 +793,7 @@ const STARTER_TEXT = {
       aliases: ['Escrever orçamento'],
       description: 'Preencha o cliente, o projeto e a faixa de valor para redigir um orçamento',
       template:
-        'Redija um orçamento claro e profissional com os dados abaixo (escopo, detalhamento de preços e validade). Apenas rascunho, não envie:\nCliente: {Cliente}\nProjeto e serviços: {Projeto}\nFaixa de valor: {Faixa de valor}',
+        'Redija um orçamento claro e profissional com os dados abaixo (escopo, detalhamento de preços e validade). Deixe como rascunho, sem enviar:\nCliente: {Cliente}\nProjeto e serviços: {Projeto}\nFaixa de valor: {Faixa de valor}',
     },
   },
 }

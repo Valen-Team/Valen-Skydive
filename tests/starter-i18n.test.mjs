@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { localAxFallbackHint } from '../desktop/ax.mjs'
-import { createQuickActionStore } from '../desktop/quick-actions.mjs'
+import { createQuickActionRunner, createQuickActionStore } from '../desktop/quick-actions.mjs'
 import { createStarterQuickActions, extractTemplateSlots } from '../src/quick-actions.mjs'
+import { Session } from '../src/session.mjs'
 
 const han = /\p{Script=Han}/u
 
@@ -18,6 +19,24 @@ test('starter quick actions are seeded in the interface language', () => {
   }
   for (const language of [undefined, 'zh-CN']) {
     assert.equal(createStarterQuickActions(undefined, language)[0].name, '翻译一下')
+  }
+})
+
+test('localized draft starters reach the planner without cancelling voice input', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'skydive-draft-lang-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const store = createQuickActionStore({ directory })
+  const session = new Session({ plan: () => [{ name: 'done', text: 'OK' }] }, () => {})
+  Object.assign(session.config, { mode: 'vision', incremental: true })
+  const runner = createQuickActionRunner({ store, session })
+  for (const language of ['zh', 'en', 'es', 'pt']) {
+    store.setLanguage(language)
+    for (const id of ['starter-weekly-report', 'starter-quote-draft']) {
+      const { token, fields } = runner.trigger(id, { voice: true })
+      const values = Object.fromEntries(fields.map(({ name }) => [name, 'Sample']))
+      await runner.submitPendingForm({ token, values }).submitResult
+      assert.equal(session.state.phase, 'done', `${language} ${id}`)
+    }
   }
 })
 
