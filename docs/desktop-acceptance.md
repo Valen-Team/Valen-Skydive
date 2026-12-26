@@ -22,6 +22,12 @@ The snapshot found both buttons and protected the password value (139.06 ms). Th
 
 The [installed v0.6.5 run](https://github.com/Valen-Team/open-skydive/actions/runs/51946588665/job/160608837330) used a fresh profile on the same runner type with Single vision, local reading on, metadata sharing off and Ask every time. The app identified both Save buttons and one protected region (54.16 ms). After `click 1` opened review for the first Save, the fixture disabled it. On approval the app cancelled the action because the target had changed. The form recorded zero pointer-down and click events. In Guide only, the loopback model received one image, no shared control list and no plaintext password. Its fixed response produced an overlay. Marker accuracy and password handling in history were untested.
 
+The [v0.6.5 repeat on Windows Server 2025](https://github.com/Valen-Team/open-skydive/actions/runs/51955941129/job/160638175894) on the same single-display configuration opened a fresh approval for each change to the first Save button. Disabling the button, moving its window or covering the button all cancelled the click. Neither Save received a pointer-down or click. A second window behind the original target recorded zero events at the old position. The installed snapshot took 60.73 ms. A separate reader probe took 185.52 ms for the snapshot and 37.15 ms for the first hit test. The [initial attempt](https://github.com/Valen-Team/open-skydive/actions/runs/51955675175/job/160637351118) stopped because the test did not recognize the valid refusal reason `context_mismatch`.
+
+In Guide only, a loopback response aimed at a known canvas position placed the mark within 1 DIP of its center on each axis. The panel states and subsequent request contained no plaintext test password. After sharing ended, a local title edit completed without another request or fixture click. This checks coordinate mapping and the observed messages. It does not test model accuracy or all stored history.
+
+The [source repeat at 76f835a](https://github.com/Valen-Team/open-skydive/actions/runs/51956368546/job/160639506651) passed the three approval cases, canvas and shutdown checks. The English panel showed the numbered commands in English. The [mixed-DPI regression](../tests/ax-windows.test.mjs) additionally moved a simulated window from 150% to 200% while approval was pending. The original approval failed with `outside_window` before UIA looked up the stale point. No input was dispatched. Windows 10/11 with two physical displays, Settings and elevated windows remain open.
+
 ## Offline speech · [#226](https://github.com/Valen-Team/open-skydive/issues/226)
 
 One Apple M2 running macOS 26.7.3 replayed the same 12 generated utterances through the source for each version. The offline `zh-en` Zipformer pack ran at normal speed. System voices Tingting and Samantha used `say -r 145` and `-r 175`. Each 16 kHz mono PCM file had one second of leading and three seconds of trailing silence. The harness sent 20 ms frames through `Speech`, `SpeechTurns.local` and `planLocal` with fictional theme coordinates. A pass required exactly one expected event. A cancellation required an explicit stop. No user input or approval was dispatched.
@@ -49,6 +55,29 @@ There were no human microphone trials, optional Qwen3-ASR trials, or network ses
 A separate [Ubuntu 24.04 run](https://github.com/Valen-Team/open-skydive/actions/runs/51946063878/job/160607205643) fed eSpeak NG audio through Chromium's fake microphone to the installed v0.6.5 DEB. Each trial started with the Sea theme. The English positive control changed to Sunset. All four Mandarin trials ended in an error with the theme unchanged, including both rates of “算了取消”. The measurement job completed, but an unchanged theme with an error does not count as a successful cancellation.
 
 The [diagnostic repeat](https://github.com/Valen-Team/open-skydive/actions/runs/51946391430/job/160608214867) passed the English positive control again. All six Mandarin inputs failed, including a plain request for Sunset. For “把配色改成日落，算了取消” at rate 145 the last partial transcript was “one”. At 175 it was “U four f, I'm for free, I want”. No final transcript was exposed to the test listener. These failures include recognition problems, so this run cannot isolate the cancellation logic. The synthetic results above do not establish how a human microphone trial would behave.
+
+### Replaying Mandarin on Linux
+
+The [same-WAV comparison](https://github.com/Valen-Team/open-skydive/actions/runs/51952203879/job/160626391138) exposed a problem in the input audio. On Ubuntu 24.04, `espeak-ng -v cmn -q -x '把配色改成日落'` switched to English phonemes and pronounced tone numbers as words. The bundled recognizer produced English even when it received that WAV directly, bypassing Chromium. This explains the failed synthetic control. It does not establish a Linux microphone defect.
+
+[The replay tool](../tools/check-linux-speech.mjs) uses Kokoro v1.1-zh with the Mandarin lexicon and retains eSpeak NG for the English control. It passes the same 16 kHz mono WAV first to the bundled recognizer in 20 ms frames and then to the installed app through Chromium's fake microphone. The direct path requires one matching final transcript, ignoring case, spaces and punctuation. Each canvas trial starts on Sea in a new profile. Cancellation requires an explicit stop with no errors or theme changes, including transient changes. Corrections must select Forest without first selecting Sunset.
+
+The [first run with Mandarin audio](https://github.com/Valen-Team/open-skydive/actions/runs/51953407683/job/160630142741) passed six of seven trials. The direct transcript contained “不对改成森林”. The microphone's last partial contained “部队改成森林” and the canvas selected Sunset. The practice planner now accepts the homophone only in a spoken theme correction with two known swatches. An incomplete or ambiguous replacement rejects the request. This leaves dictation and desktop control unchanged.
+
+The [Ubuntu 24.04 DEB retest](https://github.com/Valen-Team/open-skydive/actions/runs/51954019158/job/160632139544) at `cbd59d9` passed 7/7. The English and Mandarin controls each selected Sunset once. “算了取消” at 1× and 1.2×, its unpunctuated 1× variant and “别改了” each produced one stop and no theme changes. “不对，改成森林” selected Forest once. The last microphone partial in that trial contained “不对”. A [session regression](../tests/session.test.mjs) separately replays the earlier “部队” transcript. These synthetic samples cannot measure human recognition accuracy or real microphone latency.
+
+To repeat on a disposable Ubuntu desktop, install the DEB built from this checkout with the bundled `zh-en` pack. Install Node 24, Xvfb, xauth, SoX and eSpeak NG. Run from the repository root. The test synthesizer stays outside the application.
+
+```sh
+set -eu
+npm ci --ignore-scripts --no-fund --no-audit
+work=$(mktemp -d)
+model=kokoro-int8-multi-lang-v1_1
+curl -fLsS "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$work/tts.tar.bz2"
+echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $work/tts.tar.bz2" | sha256sum -c -
+tar -xjf "$work/tts.tar.bz2" -C "$work"
+SKYDIVE_SPEECH_WARMUP=0 SKYDIVE_TEST_KOKORO="$work/$model" xvfb-run -a node tools/check-linux-speech.mjs
+```
 
 ## Native Wayland · [#196](https://github.com/Valen-Team/open-skydive/issues/196)
 
