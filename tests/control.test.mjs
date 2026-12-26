@@ -1813,3 +1813,18 @@ test('a focus change mid-drag releases the button once and stops pointer travel'
   assert.equal(state.sample.x, 300)
   assert.equal(control.activePointerInput, false)
 })
+
+test('typing an exact colloquial app name onto the Start host is normalized at dispatch, other fields untouched', async (t) => {
+  for (const [focus, expect] of [['searchhost.exe', '画图'], ['SearchApp.exe', '画图'], ['chrome.exe', '画板']]) {
+    const { control, state, driver } = harness(t, { os: 'win32', driver: {
+      focusState: () => ({ panel: false, external: 10 }),
+      focusName: () => focus,
+    } })
+    const a = { name: 'type', text: '画板' }
+    await control.perform(a, { speed: 'fast' }, new AbortController().signal)
+    const typed = state.events.find(([kind]) => kind === 'type')
+    assert.deepEqual(typed, ['type', expect])
+    assert.equal(a.text, expect, 'the action object must be mutated for evidence consistency')
+    state.events.length = 0
+  }
+})

@@ -128,16 +128,38 @@ export function standardTerm(name, platform = process.platform) {
 // Colloquial words present in the goal, mapped to their standard names.
 // No hint when the goal already uses the standard name. Capped to stay cheap.
 export function termHints(goal, platform = process.platform, cap = 4) {
-  const table = OS_TABLES[platform]
+  return matched(goal, OS_TABLES[platform], cap).map(([, standard, note]) =>
+    note ? `${standard}｜${note}` : standard,
+  )
+}
+
+// Compact "colloquial→standard" pairs, for short-prompt fast paths (Valen).
+export function termPairs(goal, platform = process.platform, cap = 4) {
+  return matched(goal, OS_TABLES[platform], cap).map(([colloq, standard]) => `${colloq}→${standard}`)
+}
+
+function matched(goal, table, cap) {
   if (!table) return []
   const low = String(goal ?? '').toLowerCase()
   const seen = new Set()
-  const out = []
+  const hits = []
   for (const [colloq, [standard, note]] of Object.entries(table)) {
     if (!low.includes(colloq) || seen.has(standard) || low.includes(standard.toLowerCase())) continue
     seen.add(standard)
-    out.push(note ? `${standard}｜${note}` : standard)
-    if (out.length >= cap) break
+    hits.push([colloq, standard, note])
+    if (hits.length >= cap) break
   }
-  return out
+  return hits
+}
+
+// Win11 Start / search host processes, live-verified on 26300 (title 「搜索」).
+const SHELL_HOSTS = new Set(['searchhost.exe', 'startmenuexperiencehost.exe', 'searchapp.exe'])
+
+// Execution-layer normalization: a type action landing on the Start/search host
+// is a launch query by definition, so an exact whole-text colloquial name may be
+// rewritten to the standard Windows name. Returns undefined = leave the text as
+// the caller wrote it — quoted literal content into any other field is untouched.
+export function shellText(text, processName, platform = process.platform) {
+  if (!SHELL_HOSTS.has(String(processName || '').toLowerCase())) return undefined
+  return standardTerm(text, platform)
 }

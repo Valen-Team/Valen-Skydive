@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { standardTerm, termHints } from '../src/terms.mjs'
+import { shellText, standardTerm, termHints, termPairs } from '../src/terms.mjs'
 import { requestText } from '../desktop/vision.mjs'
 import { defaults } from '../src/session.mjs'
 
@@ -28,6 +28,20 @@ test('termHints is a no-op off Windows and capped to stay cheap', () => {
   assert.deepEqual(termHints('打开画板', 'darwin'), [])
   assert.deepEqual(termHints('打开画板', 'linux'), [])
   assert.equal(termHints('画板 便签 邮箱 壁纸 计划任务 黑窗口', 'win32').length, 4)
+})
+
+test('shellText rewrites only whole colloquial names landing on the Start/search host', () => {
+  assert.equal(shellText('画板', 'SearchHost.exe', 'win32'), '画图')
+  assert.equal(shellText('便签', 'startmenuexperiencehost.exe', 'win32'), '便笺')
+  assert.equal(shellText('画板怎么打开', 'SearchHost.exe', 'win32'), undefined)
+  assert.equal(shellText('画图', 'SearchHost.exe', 'win32'), undefined)
+  assert.equal(shellText('画板', 'chrome.exe', 'win32'), undefined)
+  assert.equal(shellText('画板', 'SearchHost.exe', 'darwin'), undefined)
+})
+
+test('termPairs gives compact colloquial-to-standard pairs for fast paths', () => {
+  assert.deepEqual(termPairs('打开画板', 'win32'), ['画板→画图'])
+  assert.deepEqual(termPairs('打开画图', 'win32'), [])
 })
 
 test('requestText injects termHints for the normal planner only, never reviewers or goal checks', () => {

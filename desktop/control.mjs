@@ -16,6 +16,7 @@ import { macScreenLocked, openMac, openMacFocus } from './macos.mjs'
 import { openWindows, openWindowsFocus } from './windows.mjs'
 import { assertScreenUnlocked } from './window-policy.mjs'
 import { isWaylandSession } from './wayland.mjs'
+import { shellText } from '../src/terms.mjs'
 
 function contains(rect, p) {
   return (
@@ -698,7 +699,18 @@ export class Control {
       if (a.name === 'key') {
         const res = this.driver.key(a.key)
         if (res && typeof res.then === 'function') await res
-      } else await this.driver.type(a.text, signal, checkInput, reportInputProgress)
+      } else {
+        // Last-mile term fix: an exact colloquial app name typed onto the Start/
+        // search host is a launch query, so inject its standard Windows name
+        // (画板→画图). Covers fast paths that never see planner termHints (Valen).
+        // Mutating the action object keeps history and verification evidence
+        // consistent with what was actually typed.
+        const { external } = this.focusState()
+        const proc = external == null ? null : this.driver.focusName?.(external)
+        const std = proc == null ? undefined : shellText(a.text, proc, this.os)
+        if (std) a.text = std
+        await this.driver.type(a.text, signal, checkInput, reportInputProgress)
+      }
       return
     }
     if (!this.capabilities.pointerInject) {

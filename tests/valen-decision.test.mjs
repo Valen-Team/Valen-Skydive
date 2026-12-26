@@ -830,3 +830,27 @@ test('askValen and queryValen abort stalled res.json() body reads on caller abor
     }
   }
 })
+
+test('planValen appends compact term hints so the fast path also searches standard names', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  const IMAGE = 'data:image/jpeg;base64,AAAA'
+  let seenText
+  const send = async (_url, init) => {
+    const body = JSON.parse(init.body)
+    seenText = body.questions.find((q) => q.name === 'target')?.instructions
+    return {
+      ok: true,
+      json: async () => ({
+        model: 'valen-2b',
+        answers: [
+          { name: 'target', type: 'bbox', bbox: [0.1, 0.1, 0.2, 0.2], point: [0.15, 0.15], confidence: 0.9 },
+          { name: 'intent', type: 'choice', choice: 'click', probabilities: { click: 0.9 } },
+          { name: 'risky', type: 'predicate', probability: 0.02 },
+        ],
+      }),
+    }
+  }
+  const signal = new AbortController().signal
+  await planValen(provider, { goal: '打开画板', history: [], config: { desktop: true } }, IMAGE, signal, send)
+  assert.match(seenText, /Windows terms: 画板→画图/)
+})

@@ -1,4 +1,5 @@
 import { action, describe } from '../src/actions.mjs'
+import { termPairs } from '../src/terms.mjs'
 import { discardErrorBody } from './action-stream.mjs'
 
 export const DEFAULT_VALEN_URL = 'https://api.valen-team.workers.dev'
@@ -350,7 +351,12 @@ export async function planValen(provider, task, image, signal, send = fetch) {
   }
 
   const extra = task?.config?.instructions ? ` (${String(task.config.instructions).trim()})` : ''
-  const targetInstructions = `${goal}${extra}`.slice(0, 2000)
+  // Valen plans straight from the user request and never sees vision's
+  // requestText, so term hints must ride along here. Compact pairs keep the
+  // small model's prompt cheap (画板→画图).
+  const gloss = termPairs(goal)
+  const targetInstructions =
+    `${goal}${gloss.length ? ` (Windows terms: ${gloss.join(', ')})` : ''}${extra}`.slice(0, 2000)
   const data = await callValen(
     provider,
     {
