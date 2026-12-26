@@ -22,7 +22,7 @@ export function isSingleLiveInteraction(actions) {
   return end === actions.length
 }
 
-export function liveToolDeclarations() {
+export function liveToolDeclarations({ blocking = false } = {}) {
   const actionProps = {
     name: {
       type: 'STRING',
@@ -42,6 +42,7 @@ export function liveToolDeclarations() {
       functionDeclarations: [
         {
           name: LIVE_TOOL_NAME,
+          ...(blocking ? { behavior: 'BLOCKING' } : {}),
           description:
             'Propose at most one grounded desktop interaction (e.g. one click, or click plus typing into that field) or on-screen annotations for user review and verified execution. Never claim an action succeeded until the tool response confirms status="executed". Do not call with desktop inputs unless screen sharing is enabled.',
           parameters: {

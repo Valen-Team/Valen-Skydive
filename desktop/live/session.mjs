@@ -149,8 +149,14 @@ export class LiveSession {
   #apiKey
   #followUp
   #awaitingSharedSpeech = false
+  #lastClick = null
+  #nextObservation = null
   #speechStart = null
   #speechEnd = null
+
+  get #geminiLive1() {
+    return !this.protocol && this.model === DEFAULT_GEMINI_LIVE_MODEL
+  }
 
   status() {
     return {
@@ -203,6 +209,8 @@ export class LiveSession {
   }
 
   #advanceTurn() {
+    this.#lastClick = null
+    this.#nextObservation = null
     this.frameContext = null
     this.turnSeq += 1
     this.turnId = 't' + this.turnSeq
@@ -269,10 +277,15 @@ export class LiveSession {
           generationConfig: {
             responseModalities: ['AUDIO'],
           },
+          ...(this.#geminiLive1 && {
+            realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 300 } },
+          }),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           systemInstruction: { parts: [{ text: LIVE_SYSTEM_POLICY + (this.protocol ? '' : CONTINUATION_POLICY) }] },
-          tools: liveToolDeclarations(),
+          // Gemini Live 1 defaults to asynchronous calls. Wait for the review result
+          // before ending the turn that authorizes this desktop interaction.
+          tools: liveToolDeclarations({ blocking: this.#geminiLive1 }),
         },
       })
     }
@@ -357,6 +370,8 @@ export class LiveSession {
         this.#followUp.waitForInput()
       }
       this.screenSharing = false
+      this.#lastClick = null
+      this.#nextObservation = null
       this.frameContext = null
       this.lastFrameHash = ''
       this.lastFrameSentAt = -Infinity
@@ -458,6 +473,9 @@ export class LiveSession {
         reliable,
       }
       if (focusToken !== undefined) Object.defineProperty(ctx, 'focusToken', { value: focusToken })
+      if (meta.policyRevision !== undefined) {
+        Object.defineProperty(ctx, 'policyRevision', { value: meta.policyRevision })
+      }
       if (meta.evidence !== undefined) {
         Object.defineProperty(ctx, 'evidence', {
           value: meta.evidence,
@@ -468,30 +486,38 @@ export class LiveSession {
       return ctx
     }
     if (this.protocol && !this.protocol.acceptsFrame()) return null
+    const previous = this.frameContext ?? this.#nextObservation
     const sameTransmittedFrame =
-      Boolean(this.frameContext) &&
-      hash === this.lastFrameHash &&
-      this.frameContext.displayId === displayId &&
-      this.frameContext.regionKey === regionKey &&
-      this.frameContext.focusToken === focusToken &&
-      this.frameContext.reliable === reliable
-    if (
       !meta.force &&
+      Boolean(previous) &&
+      now >= previous.capturedAt &&
+      now - previous.capturedAt <= this.maxFrameAgeMs &&
+      previous.policyRevision === meta.policyRevision &&
+      hash === this.lastFrameHash &&
+      previous.displayId === displayId &&
+      previous.regionKey === regionKey &&
+      previous.focusToken === focusToken &&
+      previous.reliable === reliable
+    if (!sameTransmittedFrame) this.#nextObservation = null
+    if (
+      this.frameContext &&
       sameTransmittedFrame &&
       (this.protocol || now - this.lastFrameSentAt < this.frameIntervalMs * 5)
     ) {
       // Model already holds this exact transmitted frame; refresh freshness timestamp only.
-      this.frameContext = buildContext(this.frameContext.frameId, this.frameContext.scaleY)
+      this.frameContext = buildContext(previous.frameId, previous.scaleY)
       return this.frameContext
     }
     if (!meta.force && now - this.lastFrameSentAt < this.frameIntervalMs) {
       // Throttled: do NOT bind a frame the model has not actually received.
       return null
     }
-    const frameId = String(randomInt(10_000_000, 100_000_000))
+    // Periodic video refreshes must preserve the ID the model is still reading.
+    const frameId = sameTransmittedFrame ? previous.frameId : String(randomInt(10_000_000, 100_000_000))
     const { image, scaleY } = this.tagFrame(dataUrl, frameId)
     const sent = this.#sendJson({ realtimeInput: { video: parseLiveFrame(image, this.name) } })
     if (!sent) return null
+    this.#nextObservation = null
     this.lastFrameHash = hash
     this.lastFrameSentAt = now
     this.frameContext = buildContext(frameId, scaleY)
@@ -818,8 +844,23 @@ export class LiveSession {
       }
       if (this.liveGoal) this.liveGoal.turnEnded = true
       this.handlers.onTurnComplete?.({ sessionId, turnId: this.turnId })
+      // A verified click may have exposed the next screen before the spoken
+      // answer ends. Keep only its unused observation tag, never the click's.
+      const frame = this.frameContext
+      const verifiedHash = this.#lastClick?.verifiedHash
+      const next = !this.pendingCalls.size && verifiedHash && frame?.reliable &&
+        frame.hash !== verifiedHash && !this.liveGoal?.paused
       this.cancelPendingCalls('turn_complete')
       this.#advanceTurn()
+      if (next) {
+        // No binding until a matching re-capture is sent. Late calls and
+        // transcripts from the previous turn cannot authorize another click.
+        const { frameId, capturedAt, displayId, regionKey, focusToken, policyRevision, reliable } = frame
+        this.#nextObservation = { frameId, capturedAt, displayId, regionKey, focusToken, policyRevision, reliable }
+        this.#awaitingSharedSpeech = true
+        this.bargeInSamples = 0
+        this.#followUp.waitForInput()
+      }
       this.#emitState()
     }
   }
@@ -835,6 +876,9 @@ export class LiveSession {
       const name = typeof call?.name === 'string' ? call.name.trim() : ''
       const args = call?.args && typeof call.args === 'object' ? call.args : {}
 
+      // Only the last request can identify a post-click observation.
+      // Reviews can settle out of order, including within a batch.
+      this.#lastClick = null
       // Discard duplicate or replayed tool call IDs without dispatching again.
       if (!callId || this.seenCallIds.has(callId)) continue
       this.seenCallIds.add(callId)
@@ -971,6 +1015,9 @@ export class LiveSession {
         continue
       }
       if (this.micActive || this.liveGoal?.goal) this.liveGoal?.propose(entry)
+      if (this.#geminiLive1 && validated[0]?.name === 'click' && !validated.slice(1).some(isLiveInput)) {
+        this.#lastClick = { callId, verifiedHash: null }
+      }
       this.pendingCalls.set(callId, entry)
 
       Promise.resolve()
@@ -1007,6 +1054,10 @@ export class LiveSession {
     ) {
       return
     }
+    const response = formatToolOutcome(outcome)
+    if (this.#lastClick?.callId === entry.callId && response.status === 'executed' && outcome.verified === true) {
+      this.#lastClick.verifiedHash = entry.frameContext.hash
+    }
     this.liveGoal?.record(entry, outcome)
     if (entry.continuation) this.#emitState()
     this.#sendJson({
@@ -1015,7 +1066,7 @@ export class LiveSession {
           {
             id: entry.callId,
             name: entry.name,
-            response: formatToolOutcome(outcome),
+            response,
           },
         ],
       },
