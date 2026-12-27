@@ -664,6 +664,7 @@ export function createBackgroundBrowser(electron, options = {}) {
       // If the entry page is an unrelated landing page with a same-origin GET search form,
       // construct the read-only GET query URL and load it within the same approved scope.
       if (
+        !activeResult.stopAfterSnapshot &&
         activeResult.status === 'unrelated' &&
         activeSnapshot?.getSearchForm &&
         deadline - Date.now() > 150
@@ -691,6 +692,7 @@ export function createBackgroundBrowser(electron, options = {}) {
 
       // Optionally open the top in-scope matching result link (never outside approved scope).
       if (
+        !activeResult.stopAfterSnapshot &&
         request.maxResultOpens > 0 &&
         !hardBlock &&
         activeSnapshot &&

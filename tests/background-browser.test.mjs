@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -1027,5 +1027,78 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
     assert.deepEqual(errors, [])
   } finally {
     await app.close()
+  }
+})
+
+test('background search matches complete Latin terms without losing Han substrings or compound names', () => {
+  const entry = 'https://docs.example.com/guide'
+  for (const [query, text, status] of [
+    ['git', 'Digital marketing strategies for a small business.', 'unrelated'],
+    ['git', 'The Git repository contains the examples.', 'matched'],
+    ['git', 'A git-based deployment workflow.', 'matched'],
+    ['node.js', 'The node.js runtime hosts the service.', 'matched'],
+    ['ação', 'A integração continua normalmente.', 'unrelated'],
+    ['ação', 'Esta ação abre o painel.', 'matched'],
+    ['沙箱隔离', '这个程序使用沙箱隔离来保护隐私。', 'matched'],
+  ]) {
+    const req = normalizeBackgroundSearchRequest({ url: entry, query })
+    const r = verifyBackgroundSnapshot({ url: entry, text, signals: {} }, req)
+    assert.equal(r.status, status, text)
+    const link = selectFollowUpLink({ url: entry, links: [{ text, href: entry + '/more' }] }, req, req.policy)
+    assert.equal(Boolean(link), status === 'matched', text)
+  }
+})
+
+test('quoted status messages in documentation do not establish the state of the current page', () => {
+  const req = normalizeBackgroundSearchRequest({ url: 'https://docs.example.com/guide', query: 'search docs' })
+  const snapshot = { url: req.entryUrl, title: 'Search docs', headings: [], signals: {} }
+  for (const text of [
+    'The search docs show the message “No results found” as an example.',
+    'The search docs describe the “login required” error and its HTTP response.',
+  ]) {
+    const result = verifyBackgroundSnapshot({ ...snapshot, text }, req)
+    assert.equal(result.status, 'matched', text)
+    assert.equal(result.sources[0].url, req.entryUrl)
+  }
+  const doc = 'The search docs describe the “login required” error.'
+  for (const override of [
+    { title: 'Login required' }, { headings: ['Sign in to continue'] },
+    { text: doc + '\nPlease sign in to continue' }, { signals: { hasPasswordInput: true } },
+    { signals: { hasCaptcha: true } },
+  ]) {
+    assert.equal(verifyBackgroundSnapshot({ ...snapshot, text: doc, ...override }, req).status, 'blocked')
+  }
+})
+
+test('an explanatory login notice never authorizes another background navigation', async () => {
+  const entry = 'https://docs.example.com/guide'
+  for (const [query, status] of [['documentation', 'matched'], ['potatoes', 'unrelated']]) {
+    const loads = []
+    const session = Object.assign(new EventEmitter(), {
+      webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {}, onBeforeRedirect() {}, onHeadersReceived() {} },
+      setPermissionCheckHandler() {}, setPermissionRequestHandler() {},
+    })
+    class MockWindow {
+      webContents = Object.assign(new EventEmitter(), {
+        setWindowOpenHandler() {}, stop() {}, getURL: () => entry,
+        async loadURL(url) { loads.push(url); this.emit('did-finish-load') },
+        async executeJavaScript() {
+          return {
+            url: entry, text: 'The documentation explains the “login required” error.',
+            getSearchForm: { inputName: 'q', actionUrl: entry + '/search' },
+            links: [{ text: query, href: entry + '/detail' }], signals: {},
+          }
+        },
+      })
+      destroyed = false
+      isDestroyed() { return this.destroyed }
+      destroy() { this.destroyed = true }
+    }
+    const browser = createBackgroundBrowser({
+      BrowserWindow: MockWindow, session: { fromPartition: () => session },
+    }, { settleMs: 0 })
+    const result = await browser.run({ url: entry, query, maxResultOpens: 1 })
+    assert.equal(result.status, status)
+    assert.deepEqual(loads, [entry])
   }
 })
