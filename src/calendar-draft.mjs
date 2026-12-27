@@ -699,8 +699,10 @@ function extractPtEsTimes(text, durationMinutes) {
   const rangeRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])(${PT_ES_CLOCK})\s*(?:às|as|a las|a la|até(?: às| as)?|hasta(?: las)?|a|-|–|—|~)\s*(${PT_ES_CLOCK})(?![\p{L}\p{N}:/])`, 'giu')
   // "das 2 às 4h" is a range, but "dia 5 às 15h" and "sala 2 às 15h" are not.
   const opensRange = (r) => /(?<!\p{L})(?:das?|de|de las?|entre|desde)\s+$/iu.test(text.slice(0, r.index))
-  const range = [...text.matchAll(rangeRe)].find((r) => marked(r[1]) || (opensRange(r) &&
-    (marked(r[6]) || /(?<!\p{L})(?:das|de las)\s+$/iu.test(text.slice(0, r.index)))))
+  const range = [...text.matchAll(rangeRe)].find((r) =>
+    !/(?<!\p{L})(?:por|durante|dura)\s+$/iu.test(text.slice(0, r.index)) &&
+    (marked(r[1]) || (opensRange(r) &&
+      (marked(r[6]) || /(?<!\p{L})(?:das|de las)\s+$/iu.test(text.slice(0, r.index))))))
   if (range) {
     // "de 2 a 4 de la tarde": the period applies to both ends.
     const inherited = !range[5] && Number(range[2]) <= Number(range[7]) ? range[10] : range[5]

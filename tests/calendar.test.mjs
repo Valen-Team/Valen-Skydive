@@ -937,6 +937,9 @@ test('an explicit Portuguese or Spanish hour duration retains its hours', () => 
   for (const [text, startTime, endTime] of [
     ['Reunião amanhã às 14h por 1h30min', '14:00', '15:30'],
     ['Cita mañana a las 14h por 2h', '14:00', '16:00'],
+    ['Reunião amanhã por 2h às 14h', '14:00', '16:00'],
+    ['Cita mañana durante 1h30min a las 14h', '14:00', '15:30'],
+    ['Reunião amanhã de 14h às 16h', '14:00', '16:00'],
     ['Reunião amanhã às 14h30min durante 1h30min', '14:30', '16:00'],
     ['Cita mañana a las 14h30min por 1h 30 minutos', '14:30', '16:00'],
     ['Reunião amanhã às 14h por 1h e 30min', '14:00', '15:30'],
