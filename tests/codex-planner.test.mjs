@@ -1183,6 +1183,27 @@ test('Codex status and login identify failed isolation checks without exposing t
   }
 })
 
+test('a blocked Codex profile falls back to an app-owned home for status, sign-in and planning, but not handoff', async (t) => {
+  const userDataDir = fs.mkdtempSync(join(tmpdir(), 'skydive-codex-home-'))
+  t.after(() => fs.rmSync(userDataDir, { recursive: true, force: true }))
+  const home = join(userDataDir, 'codex-home')
+  const clean = defaultRpcHandler()
+  for (const blocked of [
+    defaultRpcHandler({ config: { model_provider: 'proxy' } }),
+    defaultRpcHandler({ mcpServers: { 'my.server': { enabled: true } } }),
+    defaultRpcHandler({ onInitialize: (msg, ctx) => ctx.send({ id: msg.id, error: { message: 'bad profile' } }) }),
+  ]) {
+    const fake = createFakeCodexSpawn((msg, ctx) => (ctx.env.CODEX_HOME === home ? clean : blocked)(msg, ctx))
+    const options = { binary: 'mock', userDataDir, spawn: fake.spawn, env: { CODEX_HOME: 'mine', PATH: 'bin' }, execFile: async () => ({ stdout: 'codex-cli 0.179.0' }) }
+    assert.equal((await readCodexStatus(options)).isolated, true)
+    assert.deepEqual(fake.spawns.map(({ env }) => env.CODEX_HOME), ['mine', home])
+    assert.equal(await probeCodex({ ...options, image: BLUE_PNG }), 'vision')
+    await assert.rejects(handoffToCodex('/tmp/project', 'Triage', BLUE_PNG, new AbortController().signal, options))
+    assert.equal(fake.spawns.at(-1).env.CODEX_HOME, 'mine')
+  }
+  assert.equal(fs.statSync(home).isDirectory(), true)
+})
+
 test('Codex login checks the OAuth host and confirms the account after a success notification', async () => {
   for (const [authUrl, account, code] of [
     ['https://auth.openai.com.example.invalid/', null, 'invalid'],

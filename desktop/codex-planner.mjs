@@ -1,5 +1,5 @@
 import { execFile as execFileCb, spawn as spawnChild } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { promisify } from 'node:util'
@@ -754,7 +754,21 @@ export function closeAllCodexServers() {
   for (const server of [...activeServers]) server.close()
 }
 
-async function openIsolatedServer({ binary, project, spawn = spawnChild, env = process.env, platform, signal, timeoutMs = 12000 } = {}) {
+// Custom providers, profiles or MCP names in the user's Codex config can fail the
+// checks. Retry with an app-owned CODEX_HOME, which keeps its own sign-in.
+async function openIsolatedServer({ userDataDir, ...options }) {
+  try {
+    return await openCodexServer(options)
+  } catch (err) {
+    // A handoff thread must stay in the user's own Codex history.
+    if (!userDataDir || options.project || !(err.code === 'codexIsolation' || err.detail === 'app-server')) throw err
+    const home = join(userDataDir, 'codex-home')
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    return openCodexServer({ ...options, env: { ...options.env, CODEX_HOME: home } })
+  }
+}
+
+async function openCodexServer({ binary, project, spawn = spawnChild, env = process.env, platform, signal, timeoutMs = 12000 } = {}) {
   const initParams = {
     clientInfo: { name: 'open-skydive', title: 'Open Skydive', version: manifest.version },
     capabilities: { experimentalApi: false },
@@ -838,7 +852,7 @@ async function bootstrapCodexSession({
 } = {}) {
   const cli = binary ? { binary, version: 'custom', source: 'custom' } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
   if (!cli) throw codedError('codexMissing')
-  const server = await openIsolatedServer({ binary: cli.binary, project, spawn, env, platform, signal, timeoutMs })
+  const server = await openIsolatedServer({ binary: cli.binary, userDataDir, project, spawn, env, platform, signal, timeoutMs })
   try {
     const account = await readChatGptAccount(server, { signal, timeoutMs })
     const loggedIn = Boolean(account)
@@ -1345,7 +1359,7 @@ export async function startCodexLogin({
     const cli = binary ? { binary } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
     combined.throwIfAborted()
     if (!cli) return { ok: false, code: 'codexMissing' }
-    server = await openIsolatedServer({ binary: cli.binary, spawn, env, platform, signal: combined, timeoutMs: 12000 })
+    server = await openIsolatedServer({ binary: cli.binary, userDataDir, spawn, env, platform, signal: combined, timeoutMs: 12000 })
     const outcome = await new Promise((resolve, reject) => {
       const finish = (fn, value) => {
         if (settled) return

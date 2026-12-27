@@ -95,7 +95,7 @@ export function formatCodexProgress(progress, isEn = en) {
 }
 
 export function confirmCodexLogin() {
-  return window.confirm(t('登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？'))
+  return window.confirm(t('登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。如果原有 Codex 配置无法使用，则只登录本应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？'))
 }
 
 export function codexConnectionError(info) {
