@@ -301,6 +301,11 @@ export async function queryValen(provider, { image, text, questions }, signal, s
 //   never loops or repeats clicks after an action lands.
 export async function planValen(provider, task, image, signal, send = fetch) {
   signal?.throwIfAborted()
+  // Valen's first round is a single gesture, not a checkpoint-aware planner.
+  // An empty live history with restored action kinds is NOT a new task. Even
+  // an empty restored list must not fall through to the initial action path.
+  if (task?.restoredHistory != null)
+    throw Error('Valen-Decision cannot resume a saved checkpoint. Select a supported model.')
   if (typeof image !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)) {
     throw Error('Valen-Decision 截图无效')
   }

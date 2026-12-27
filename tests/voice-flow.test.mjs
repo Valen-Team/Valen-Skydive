@@ -689,6 +689,18 @@ test('literal navigation is limited to complete, low-risk explicit click clauses
     assert.equal(steps(request, overrides), undefined)
 })
 
+test('restored tasks never use literal click shortcuts even with no executable history', () => {
+  const goal = 'Click Reports then click Details'
+  const task = { goal, config: { ...dual, desktop: true, fastDecision: true }, history: [] }
+  assert.deepEqual(literalClicks(task).map(({ label }) => label), ['Reports', 'Details'])
+  for (const restoredHistory of [[], [{ name: 'click' }]]) {
+    // The planner receives name-only progress separately from executable history.
+    // Numbered landmarks cannot know which clause was completed before restart.
+    assert.equal(literalClicks({ ...task, restoredHistory }), undefined)
+    assert.equal(literalClicks({ ...task, restoredHistory, history: [click()] }), undefined)
+  }
+})
+
 test('an in-flight location waits for the end-of-speech verdict and cannot outlive its clause', async (t) => {
   const { flow, tick } = setup(t, { ...dual, desktop: true, fastDecision: true })
   flow.update(two)

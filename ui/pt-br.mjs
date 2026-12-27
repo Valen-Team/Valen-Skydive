@@ -2,6 +2,8 @@
 // {n} matches a number and any other {name} matches the text formatted at that position.
 // Practice canvas commands are left out because the local parser does not read Portuguese yet.
 export const ptBR = {
+  "Checkpoint recovery is not supported with Valen. Select a supported model before resuming.": "O Valen não oferece recuperação de pontos de retomada. Escolha um modelo compatível antes de retomar.",
+  "Checkpoint recovery is not supported with Valen. Select a supported model to save or restore a checkpoint.": "O Valen não oferece recuperação de pontos de retomada. Escolha um modelo compatível para salvar ou restaurar um ponto de retomada.",
   "Current target or privacy authorization is unavailable.": "O alvo atual ou a autorização de privacidade está indisponível.",
   "Saved task requires a fresh observation before continuing.": "É preciso verificar a tela atual antes de continuar a tarefa salva.",
   "Saved task restored. Review the current target and choose Resume or Stop.": "Tarefa recuperada. Confira o alvo atual e escolha Retomar ou Parar.",

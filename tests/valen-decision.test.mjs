@@ -862,3 +862,143 @@ test('planValen adds Windows hints only to the target prompt and preserves the o
   assert.doesNotMatch(revised, /画板→画图/)
   assert.equal(revised.includes('黑窗口→命令提示符'), process.platform === 'win32')
 })
+
+test('recovered historical action names never reach Valen as a fresh gesture', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  for (const restoredHistory of [[{ name: 'click' }], []]) {
+    let requests = 0
+    const task = {
+      goal: 'Toggle the sidebar',
+      config: { desktop: true },
+      history: [],
+      restoredHistory,
+    }
+    const send = async (_url, init) => {
+      requests++
+      const body = JSON.parse(init.body)
+      // This valid first-gesture response would toggle the sidebar a second time.
+      assert.equal(body.questions[0].name, 'target')
+      return Response.json({
+        answers: [
+          { name: 'target', type: 'bbox', bbox: [0.1, 0.1, 0.2, 0.2], point: [0.15, 0.15], confidence: 0.98 },
+          { name: 'intent', type: 'choice', choice: 'click' },
+          { name: 'risky', type: 'predicate', probability: 0.01 },
+        ],
+      })
+    }
+    await assert.rejects(
+      planValen(provider, task, IMAGE, new AbortController().signal, send),
+      /Valen-Decision cannot resume a saved checkpoint/,
+    )
+    assert.equal(requests, 0)
+  }
+})
+
+test('Valen selection preserves a waiting checkpoint; a supported planner can restore it later', async () => {
+  const checkpoint = {
+    version: 1,
+    checkpoint: {
+      scope: 'canvas',
+      goal: 'Toggle the sidebar',
+      revisions: [],
+      historyLabel: null,
+      history: [{ name: 'click' }],
+      rounds: 1,
+      spentRounds: 1,
+      spentSteps: 1,
+      roundLimit: 2,
+      stepLimit: 5,
+      checkpoint: null,
+      savedAt: Date.now(),
+    },
+  }
+  let saved = structuredClone(checkpoint)
+  const store = {
+    load: () => structuredClone(saved),
+    save: (value) => {
+      saved = structuredClone(value)
+      return structuredClone(saved)
+    },
+    clear: () => {
+      saved = { version: 1, checkpoint: null }
+      return true
+    },
+  }
+  let plans = 0
+  const acted = []
+  const session = new Session(
+    {
+      canPersistMemory: () => true,
+      plan(task) {
+        plans++
+        assert.deepEqual(task.history, [])
+        assert.deepEqual(task.restoredHistory, [{ name: 'click' }])
+        task.observe({ hash: 'fresh-already-shown' })
+        return [{ name: 'done', text: 'The sidebar is already open' }]
+      },
+      perform(a) {
+        acted.push(a)
+      },
+    },
+    () => {},
+    { maxRounds: 5, maxSteps: 10 },
+  )
+  session.config = { ...session.config, mode: 'vision', modelSlot: 'valen', desktop: false, quick: false }
+  session.setMemoryStore(store)
+  assert.equal(session.hasStoredCheckpoint, true)
+  assert.equal(Boolean(session.task), false)
+  assert.equal(session.restoreMemoryCheckpoint(), false)
+  await session.resume()
+  assert.deepEqual(saved, checkpoint)
+  assert.equal(plans, 0)
+  assert.deepEqual(acted, [])
+
+  session.config = { ...session.config, modelSlot: 'primary' }
+  assert.equal(session.restoreMemoryCheckpoint(), true)
+  assert.equal(session.state.phase, 'paused')
+  // A switch to Valen even after hydration continues to block Resume.
+  session.config = { ...session.config, modelSlot: 'valen' }
+  await session.resume()
+  assert.deepEqual(saved, checkpoint)
+  assert.equal(plans, 0)
+  assert.equal(session.state.phase, 'paused')
+
+  session.config = { ...session.config, modelSlot: 'primary' }
+  await session.resume()
+  assert.equal(session.state.phase, 'done')
+  assert.equal(plans, 1)
+  assert.deepEqual(acted, [])
+  assert.equal(saved.checkpoint, null)
+})
+
+test('a paused Valen task is not eligible for a persistent checkpoint', async () => {
+  let saved = { version: 1, checkpoint: null }
+  const store = {
+    load: () => structuredClone(saved),
+    save: (value) => {
+      saved = structuredClone(value)
+      return structuredClone(saved)
+    },
+    clear: () => {
+      saved = { version: 1, checkpoint: null }
+      return true
+    },
+  }
+  const session = new Session(
+    {
+      canPersistMemory: () => true,
+      plan(task) {
+        task.observe({ hash: 'original' })
+        return [{ name: 'mark', x: 1, y: 1 }]
+      },
+      perform() {},
+    },
+    () => {},
+    { roundsPerCheckpoint: 1, maxRounds: 5, maxSteps: 10 },
+  )
+  session.config = { ...session.config, mode: 'vision', modelSlot: 'valen', desktop: false, quick: false }
+  session.setMemoryStore(store)
+  await session.submit('Mark a fixture button')
+  assert.equal(session.state.phase, 'paused')
+  assert.equal(saved.checkpoint, null)
+})

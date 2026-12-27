@@ -1064,7 +1064,7 @@ export class Session {
   }
 
   #memoryScopeMatches(scope, config = this.config) {
-    return config.mode === 'vision' && !config.guide && !config.dryRun &&
+    return config.mode === 'vision' && config.modelSlot !== 'valen' && !config.guide && !config.dryRun &&
       !config.region && scope === (config.desktop ? 'desktop' : 'canvas')
   }
 
@@ -1122,6 +1122,23 @@ export class Session {
       text: 'The saved task expired, changed, or is unavailable. Stop and start a new task.' }
     this.publish(this.state)
     return false
+  }
+
+  #validateRestoredCheckpoint(task) {
+    const authorized = this.#memoryScopeMatches(task.restoredScope) &&
+      this.#memoryPolicyAllowed(task, this.config, { restoring: true })
+    if (!this.#canUseRestoredCheckpoint(task)) return false
+    if (!authorized) {
+      const valen = this.config.modelSlot === 'valen'
+      this.state = { ...this.state, text: valen
+        ? 'Checkpoint recovery is not supported with Valen. Select a supported model before resuming.'
+        : 'Current target or privacy authorization is unavailable. Review the target before resuming.' }
+      if (valen) this.state.checkpointStatus = 'valen_unsupported'
+      else delete this.state.checkpointStatus
+      this.publish(this.state)
+      return false
+    }
+    return true
   }
 
   #persistPausedTask(task) {
@@ -1482,15 +1499,12 @@ export class Session {
     if (automatic && this.task.restoredScope) return
     if (this.task.restoredPending) {
       const task = this.task
-      if (!this.#memoryScopeMatches(task.restoredScope) ||
-          !this.#memoryPolicyAllowed(task, this.config, { restoring: true })) {
-        this.state = { ...this.state, text: 'Current target or privacy authorization is unavailable. Review the target before resuming.' }
-        this.publish(this.state)
-        return
-      }
+      if (!this.#validateRestoredCheckpoint(task)) return
       const focus = this.config.desktop ? this.host.focusToken?.() : undefined
       if (this.config.desktop && focus == null) return
-      if (!this.#canUseRestoredCheckpoint(task)) return
+      // Focus sampling can outlive a local storage change. Verify once more
+      // immediately before consuming the source, as on the original path.
+      if (this.config.desktop && !this.#canUseRestoredCheckpoint(task)) return
       if (!this.#invalidateStoredCheckpoint()) return this.#showCheckpointStorageBlocked()
       task.restoredPending = false
       delete task.sourceCheckpoint
@@ -1960,7 +1974,8 @@ export class Session {
     const { displayId, region } = config
     let answer
     try {
-      const provider = canReviseTask(task) && !task.walkthrough && !config.dryRun ? this.host.answerQuestion : undefined
+      const provider = !task.restoredPending && canReviseTask(task) && !task.walkthrough && !config.dryRun
+        ? this.host.answerQuestion : undefined
       answer = await untilAbort(explain(provider, progress, signal, zh), signal)
       signal.throwIfAborted()
     } catch {
@@ -2066,7 +2081,7 @@ export class Session {
             return this.#answerPaused('clarify', text)
           correction = formatFollowUpRevision(prev.goal, decision.choice, text, decision.mergedText)
           if (!correction || (!decision.mergedText && correction === text)) return this.#answerPaused('clarify', text)
-        } else if (!prev.walkthrough && prev.goal && typeof this.host.classifyFollowUp === 'function') {
+        } else if (!prev.restoredPending && !prev.walkthrough && prev.goal && typeof this.host.classifyFollowUp === 'function') {
           return this.#classifyPausedFollowUp(prev, text, options)
         } else return this.#answerPaused('clarify', text)
       }
@@ -2085,19 +2100,30 @@ export class Session {
     const bgRequest = !live && parseBackgroundSearchRequest(bgGoal, {
       allowLoopbackHttp: Boolean(this.config.backgroundBrowserAllowLoopback),
     })
-    if (decision && correction && bgRequest) return this.#answerPaused('clarify', text)
+    if (bgRequest && (decision && correction || prev?.restoredPending && correction !== undefined))
+      return this.#answerPaused('clarify', text)
     let goal = text
     let revisions
     if (correction !== undefined && !bgRequest) {
       const canRevise = canReviseTask(prev)
       if (!correction) {
         if (!canRevise) return this.stop('请在原窗口修改进行中的任务，或输入完整要求')
-        this.interrupt('revise-wait')
+        if (prev.restoredPending) {
+          // No run or input is active in a restored preview. A bare correction
+          // cue is only a local wait for the missing requirements, not
+          // cancellation or a new checkpoint. Revalidate the original source.
+          if (!this.#validateRestoredCheckpoint(prev)) return
+          this.cancelAnswer()
+          this.#clearRevisionTimer()
+        } else this.interrupt('revise-wait')
         prev.pending = []
         prev.voiceBargeIn = false
         prev.awaitingRevision = true
         this.task = prev
-        this.update('paused', '请说出修改后的要求，或说“取消”停止', { awaitingRevision: true })
+        this.update('paused', '请说出修改后的要求，或说“取消”停止', {
+          awaitingRevision: true,
+          ...(prev.restoredPending ? { restoredCheckpoint: true } : {}),
+        })
         if (this.revisionWaitMs > 0) {
           this.#revisionTimer = setTimeout(() => {
             if (this.task === prev && prev.awaitingRevision) {
@@ -2116,12 +2142,17 @@ export class Session {
         return this.stop('改口后的任务太长，请重新输入完整要求')
       if (prev.restoredPending) {
         // Revising a restored checkpoint is not consent to send input.
-        if (!this.#canUseRestoredCheckpoint(prev)) return
+        this.#clearRevisionTimer()
+        const { awaitingRevision: _awaitingRevision, checkpointStatus: _checkpointStatus, ...state } = this.state
+        this.state = state
+        if (!this.#validateRestoredCheckpoint(prev)) return
         const checkpoint = projectCheckpoint(this.#memoryTask({ ...prev, revisions }), {
           scope: prev.restoredScope, now: prev.sourceCheckpoint.savedAt,
-          policyAllowed: this.#memoryPolicyAllowed(prev, this.config, { restoring: true }),
+          // The synchronous validation above already checked live policy and
+          // re-read the exact source; projection itself does not acquire authority.
+          policyAllowed: true,
         })
-        if (!checkpoint || !this.#saveCheckpoint(checkpoint)) {
+        if (!checkpoint || !this.#saveCheckpoint(checkpoint) || !this.hasStoredCheckpoint) {
           this.state = { ...this.state, text: 'This revision cannot be safely saved. Start a new task or stop.' }
         } else {
           prev.sourceCheckpoint = this.persistedMemory.checkpoint

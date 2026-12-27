@@ -3456,6 +3456,8 @@ function runtimeMessage(text) {
 
 // Checkpoint status text is emitted by the session in English.
 const checkpointStatus = {
+  "Checkpoint recovery is not supported with Valen. Select a supported model before resuming.": ["Valen 不支持检查点恢复。请先切换到受支持的模型再继续。", "Valen no admite la recuperación de puntos de control. Selecciona un modelo compatible antes de reanudar."],
+  "Checkpoint recovery is not supported with Valen. Select a supported model to save or restore a checkpoint.": ["Valen 不支持检查点恢复。请切换到受支持的模型以保存或恢复检查点。", "Valen no admite la recuperación de puntos de control. Selecciona un modelo compatible para guardar o restaurar un punto de control."],
   "Current target or privacy authorization is unavailable.": ["当前目标或隐私授权不可用。", "El objetivo actual o la autorización de privacidad no están disponibles."],
   "Saved task requires a fresh observation before continuing.": ["继续已保存的任务前必须重新观察当前画面。", "La tarea guardada requiere una observación nueva antes de continuar."],
   "Saved task restored. Review the current target and choose Resume or Stop.": ["已恢复暂停任务。请检查当前目标，然后选择继续或停止。", "Tarea recuperada. Revisa el objetivo actual y elige Reanudar o Detener."],

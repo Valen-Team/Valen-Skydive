@@ -151,6 +151,9 @@ const consequential =
 // Keep open-ended tails, edits, goals and mixed gestures on the full planner.
 export function literalClicks(task) {
   const { config, goal, history } = task
+  // A recovered task's history contains only new, executable actions. Its
+  // older name-only progress cannot justify indexing literal clauses.
+  if (Array.isArray(task.restoredHistory)) return
   if (task.voice || task.flow || typeof goal !== 'string' || !config.desktop || !config.fastDecision ||
       config.speed !== 'fast' || config.modelSlot !== 'deepseek' || config.guide || config.instructions ||
       config.quick === false || history.some(a => a.name !== 'click')) return

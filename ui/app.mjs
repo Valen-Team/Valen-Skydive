@@ -1118,6 +1118,7 @@ function configure(settings) {
   if (!cfg.desktop && settings.desktop) desktopFromLaunch = !$('launch').hidden
   const leaving = cfg.desktop && !settings.desktop
   cfg = settings
+  refreshSessionMemoryUi()
   clearVoiceHints()
   clearAxDockReservation()
   document.body.classList.toggle('desktop', cfg.desktop)
@@ -2602,11 +2603,12 @@ function refreshSessionMemoryUi(value) {
   if (value !== undefined) caps.sessionMemory = value
   const state = caps.sessionMemory
   box.hidden = false
+  const valen = cfg.modelSlot === 'valen'
   $('sessionMemoryEnabled').checked = state?.enabled === true
   $('sessionMemoryEnabled').disabled = !state || sessionMemoryBusy
   $('sessionMemoryClear').disabled = !state || sessionMemoryBusy
   $('sessionMemoryRestore').hidden = !state?.checkpointWaiting
-  $('sessionMemoryRestore').disabled = sessionMemoryBusy
+  $('sessionMemoryRestore').disabled = sessionMemoryBusy || valen
   const messages = {
     busy: '停止当前任务后再启用检查点恢复。',
     'disable-failed': '本次运行已关闭恢复，但无法保存关闭状态。重启前请检查本地存储权限。',
@@ -2614,9 +2616,11 @@ function refreshSessionMemoryUi(value) {
     unavailable: '检查点存储不可用，请检查本地存储与应用隐私设置。',
   }
   $('sessionMemoryStatus').textContent = t(!state ? messages.unavailable :
-    messages[state.warning] || (state.checkpointWaiting
-      ? '已保存的任务等待兼容模式和重新授权，继续之前请检查当前目标。'
-      : state.enabled ? '检查点恢复已启用。' : '检查点恢复已关闭。'))
+    messages[state.warning] || (state.enabled && valen
+      ? 'Checkpoint recovery is not supported with Valen. Select a supported model to save or restore a checkpoint.'
+      : state.checkpointWaiting
+        ? '已保存的任务等待兼容模式和重新授权，继续之前请检查当前目标。'
+        : state.enabled ? '检查点恢复已启用。' : '检查点恢复已关闭。'))
 }
 async function changeSessionMemory(data) {
   if (!native || sessionMemoryBusy || !caps.sessionMemory) return
