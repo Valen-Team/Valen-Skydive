@@ -21,6 +21,17 @@ test('a clear Portuguese or Spanish request is accepted after an interruption', 
   ]) assert.equal(readOnlyAfterInterruption(text), false, text)
 })
 
+test('Portuguese trocar accepts the imperative and a polite request after an interruption', () => {
+  for (const text of ['Troca para a agenda', 'Troque para a agenda', 'Pode trocar para a agenda?'])
+    assert.equal(readOnlyAfterInterruption(text), false, text)
+})
+
+test('Portuguese trocar does not release an interruption for a question or withdrawal', () => {
+  for (const text of ['Troca para a agenda?', 'Não troca para a agenda', 'Troca para a agenda, não',
+    'Troca para a agenda se der', 'Troca para a agenda deu certo', 'Troca para'])
+    assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
 test('Portuguese and Spanish questions, reports and withdrawals stay read-only', () => {
   for (const text of [
     'Abriu a calculadora?', 'Qual botão você clicou', 'O que você abriu', 'Abre a calculadora?', 'Abra', 'Abra a', 'Clique em',

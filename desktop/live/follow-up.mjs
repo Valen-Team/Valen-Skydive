@@ -15,7 +15,7 @@ const goalVerbsZh = ['点击', '点一下', '单击', '双击', '选择', '选�
 // "Abre" is also "it opens" and "no" is also "in the", so accept only a leading
 // verb with an object, and nothing that asks, reports, adds a condition or withdraws.
 const goalPtEs = new RegExp('^(?:' + [
-  'abr(?:a|e|í|ir)|fech(?:a|e|ar)|cierr[ae]|cerr(?:á|ar)|us(?:a|á|e|ar)|troqu?(?:e|a|ar)|cambi(?:a|á|e|ar)|mud(?:a|e|ar)',
+  'abr(?:a|e|í|ir)|fech(?:a|e|ar)|cierr[ae]|cerr(?:á|ar)|us(?:a|á|e|ar)|tro(?:que|ca|car)|cambi(?:a|á|e|ar)|mud(?:a|e|ar)',
   '(?:clique|clica|clicar|toque|toca|tocá|tocar)(?: em| no| na| en)?|(?:(?:haz|hac[eé]|haga|dê|dá) )?(?:um |un )?clic en|puls(?:a|á|e|ar)',
   'selecion(?:a|e|ar)|seleccion(?:a|á|e|ar)|escolh(?:a|e|er)|elige|eleg(?:í|ir)|elija|arrast(?:a|e|ar|ra|rá|re|rar)',
   '(?:rol(?:a|e|ar)|desplaz(?:a|á|ar)|desliz(?:a|á|e|ar)|baj(?:a|á|ar)|sub(?:e|í|ir)) (?:para|a|hacia)',
