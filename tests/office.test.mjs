@@ -1033,6 +1033,15 @@ function syntheticRuntimeInstall(t, { previous = true, failure = null, controlle
         assert.equal(file, pythonPath, 'probe must test the final installed path')
         probeBackups.push(backupPaths().map(path => readFileSync(join(path, 'old-marker'), 'utf8')))
         if (failure === 'probe') throw Error('fixture import failure')
+        if (failure?.startsWith('backup-')) {
+          const [backup] = backupPaths()
+          renameSync(backup, join(dirname(backup), 'old-relocated'))
+          if (failure.includes('replaced')) {
+            mkdirSync(backup)
+            writeFileSync(join(backup, 'unrelated-marker'), 'independent backup-path content')
+          }
+          if (failure.endsWith('-failure')) throw Error('fixture probe failed')
+        }
         if (failure === 'replaced') {
           renameSync(home, join(dir, 'concurrently-moved'))
           mkdirSync(home)
@@ -1114,6 +1123,26 @@ test('runtime installation refuses to overwrite a different directory after the 
   await assert.rejects(installDocumentRuntime(f.options), { code: 'ROLLBACK_FAILED' })
   assert.equal(readFileSync(join(f.home, 'other-marker'), 'utf8'), 'independent runtime')
   assert.equal(readFileSync(join(f.backupPaths()[0], 'old-marker'), 'utf8'), 'old runtime bytes')
+})
+
+test('runtime installation retains changed or missing backups for manual recovery', async (t) => {
+  for (const change of ['replaced', 'missing']) {
+    for (const probe of ['success', 'failure']) {
+      await t.test(`${change} backup, ${probe === 'success' ? 'successful' : 'failing'} probe`, async (t) => {
+        const f = syntheticRuntimeInstall(t, { failure: `backup-${change}-${probe}` })
+        await assert.rejects(installDocumentRuntime(f.options), error =>
+          error.code === 'ROLLBACK_FAILED' && /备份已更改或丢失/.test(error.message))
+        const stage = readdirSync(f.dir).find(name => name.startsWith('doc-runtime-stage-'))
+        assert.ok(stage, 'do not delete staging when the original backup moved')
+        const staged = join(f.dir, stage)
+        assert.equal(readFileSync(join(staged, 'old-relocated/old-marker'), 'utf8'), 'old runtime bytes')
+        assert.equal(readFileSync(f.pythonPath, 'utf8'), 'new python')
+        if (change === 'replaced') {
+          assert.equal(readFileSync(join(staged, 'backup/unrelated-marker'), 'utf8'), 'independent backup-path content')
+        } else assert.equal(existsSync(join(staged, 'backup')), false)
+      })
+    }
+  }
 })
 
 test('runtime installation restores the previous directory if the initial swap fails', async (t) => {

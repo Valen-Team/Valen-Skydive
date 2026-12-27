@@ -558,17 +558,35 @@ async function extractArchiveSafe(archiveFile, destDir, { python, exec = execFil
 
 function atomicSwapDirectory(stagedDir, targetDir, backupDir, swap = renameSync) {
   const staged = lstatSync(stagedDir)
-  const hasBackup = Boolean(lstatSync(targetDir, { throwIfNoEntry: false }))
+  const previous = lstatSync(targetDir, { throwIfNoEntry: false })
+  const hasBackup = Boolean(previous)
   const restoreError = (cause) => new DocumentServiceError(
     'ROLLBACK_FAILED',
     hasBackup ? `无法恢复旧运行环境，备份位于 ${backupDir}` : '无法清理未通过验证的新运行环境',
     { cause: String(cause) },
   )
+  function assertBackup() {
+    if (!hasBackup) return
+    try {
+      const current = lstatSync(backupDir, { throwIfNoEntry: false })
+      if (!current || current.dev !== previous.dev || current.ino !== previous.ino) {
+        throw Error('运行环境备份已更改或丢失')
+      }
+    } catch (cause) {
+      throw new DocumentServiceError(
+        'ROLLBACK_FAILED',
+        `运行环境备份已更改或丢失，暂存目录保留在 ${dirname(backupDir)}，请手动恢复`,
+        { cause: String(cause) },
+      )
+    }
+  }
+
   if (hasBackup) swap(targetDir, backupDir)
   try {
     swap(stagedDir, targetDir)
   } catch (error) {
     if (hasBackup) {
+      assertBackup()
       try {
         if (lstatSync(targetDir, { throwIfNoEntry: false })) throw error
         swap(backupDir, targetDir)
@@ -594,15 +612,19 @@ function atomicSwapDirectory(stagedDir, targetDir, backupDir, swap = renameSync)
 
   return {
     commit() {
+      assertBackup()
       assertCandidate()
       if (hasBackup) rmSync(backupDir, { recursive: true, force: true })
     },
     rollback() {
+      assertBackup()
       assertCandidate()
       try {
         swap(targetDir, stagedDir)
+        assertBackup()
         if (hasBackup) swap(backupDir, targetDir)
       } catch (cause) {
+        if (cause?.code === 'ROLLBACK_FAILED') throw cause
         throw restoreError(cause)
       }
     },
@@ -656,6 +678,7 @@ export async function installDocumentRuntime({
   const stagedRoot = join(tempRoot, 'runtime')
   const backupRoot = join(tempRoot, 'backup')
   mkdirSync(stagedRoot, { recursive: true })
+  let preserveStaging = false
 
   try {
     let sourceKind = 'online'
@@ -783,8 +806,13 @@ export async function installDocumentRuntime({
     }
     replacement.commit()
     return { installed: true, dir: paths.rootDir, source: sourceKind, archiveSha256, status }
+  } catch (error) {
+    // A missing backup may have been moved elsewhere within the staging dir.
+    // Do not clean up potential recovery data after an unsafe/failed rollback.
+    preserveStaging = error?.code === 'ROLLBACK_FAILED'
+    throw error
   } finally {
-    if (!lstatSync(backupRoot, { throwIfNoEntry: false })) {
+    if (!preserveStaging && !lstatSync(backupRoot, { throwIfNoEntry: false })) {
       rmSync(tempRoot, { recursive: true, force: true })
     }
   }
