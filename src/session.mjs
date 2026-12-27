@@ -16,6 +16,7 @@ import {
   isModelOutputError,
   lowRiskClick,
   observedLabel,
+  modelText,
   ocrTarget,
   resolveAxBinding,
   toPoint,
@@ -2797,13 +2798,17 @@ export class Session {
           const message = previewed.length && !a.controlPreview
             ? '预演完成（未执行真实输入）：' + previewed.join(' → ')
             : cleanDone
-          this.update('done', message, { dryRun: true, executed: false, previewed })
+          this.update('done', message, {
+            dryRun: true, executed: false, previewed,
+            ...(a[modelText] && message === cleanDone ? { fromModel: true } : {}),
+          })
         } else {
           const suggest = canSaveWorkflow && task.turn && task.verifiedTurn === task.turn &&
             !task.revisions && !task.live && !task.flow && !task.external && !cfg.guide &&
             (!cfg.desktop || (task.recordingApp && task.recordingApp === this.lastCompletedTask.appHint)) &&
             suggestWorkflow(this.workflowPatterns, this.lastCompletedTask)
           this.update('done', cleanDone, {
+            ...(a[modelText] ? { fromModel: true } : {}),
             ...(canSaveWorkflow ? { canSaveWorkflow: true } : {}),
             ...(suggest ? { suggestWorkflow: true } : {}),
           })

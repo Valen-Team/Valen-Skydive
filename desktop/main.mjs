@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { createHash, randomUUID } from 'node:crypto'
 import { maintainWindowsPanel, raiseWindowsPanel } from './windows.mjs'
 import { createWindowsInputVerifier } from './windows-input-verifier.mjs'
-import { delay, isAxClick, visibleOnly } from '../src/actions.mjs'
+import { delay, isAxClick, modelText, visibleOnly } from '../src/actions.mjs'
 import { checkReplan, confirmListSelection, createActionAssessor, createLabelObserver, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -100,6 +100,7 @@ import { viewport } from '../src/viewport.mjs'
 import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
+import { actionLabel } from '../src/task-progress.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
 import {
@@ -2038,6 +2039,10 @@ const host = {
         verifyAx = { ...verifyAx, insertVerified: text =>
           inputVerifier.insertSuffix(interrupted, text, inputRecoveryScope(), signal) }
       }
+      // preview: hidden during captures and removed with the other previews on stop.
+      // Short, because planning the next step starts capturing the screen again.
+      if (!cfg.dryRun && !cfg.guide)
+        mark({ name: 'caption', action: a.name, target: actionLabel(a), ms: 1200, preview: true })
       const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
         if (task?.policyTicket && actionPolicyGuard) {
           actionPolicyGuard.assertBeforeInput(task.policyTicket, {
@@ -2201,6 +2206,38 @@ function activeLive() {
   return sharedLive || openaiRealtime
 }
 
+// Gemini sends the reply in pieces; OpenAI already sends it whole so far.
+let liveReply = {}
+function liveReplyText({ sessionId, turnId, text, delta }) {
+  if (delta == null) return text
+  const key = liveTurn({ sessionId, turnId })
+  if (liveReply.key !== key) liveReply = { key, text: '' }
+  liveReply.text += delta
+  return liveReply.text
+}
+
+// What the assistant answers, on screen near the top. Stays longer the longer it is.
+function showReply(text, streaming = false, literal = streaming) {
+  if (!control || !text) return
+  const ms = Math.min(8000, 2500 + String(text).length * 45)
+  mark({ name: 'caption', action: 'reply', text, ms, streaming, literal, preview: true })
+}
+
+const liveTurn = ({ sessionId, turnId }) => sessionId + ':' + turnId
+let drawnTurn = null
+// Text and drawings of a live answer. The ones of the previous answer make room for them.
+function showLiveMarks({ marks, ...entry }) {
+  const turn = liveTurn(entry)
+  if (drawnTurn !== turn) mark({ name: 'clearLive' })
+  drawnTurn = turn
+  for (const a of marks) mark({ ...a, live: true, literal: true, beside: a.shape === 'label' })
+}
+
+// Only the caption: a review still open keeps its own marks.
+function dropReply() {
+  mark({ name: 'caption', action: 'reply', text: '', ms: 0, preview: true })
+}
+
 function speakState(state) {
   // A review can arrive while the user is already speaking. Playing it
   // would flush the decoder and release the pending guard on TTS start.
@@ -2276,6 +2313,13 @@ const session = new Session(host, (state) => {
   if (state.checkingTarget || !['thinking', 'running'].includes(state.phase)) stream.stop()
   else if (state.phase === 'thinking' && session.task?.flow && typeof session.task.flow === 'object') startStream(turns.current)
   speakState(state)
+  // A dry run summary quotes the typed text and keys, so it stays in the panel.
+  if (control && !activeLive() && ['done', 'error'].includes(state.phase) && !state.previewed?.length) {
+    // The session ends the text with the budget. The panel already shows it.
+    const budget = state.phase === 'done' && state.report?.budget ? ' · ' + state.report.budget : ''
+    const text = budget && state.text.endsWith(budget) ? state.text.slice(0, -budget.length) : state.text
+    showReply(text, false, state.fromModel === true)
+  }
   // Growing the panel before the fresh screenshot would invalidate a valid
   // draft by changing the mask. Only the first planning status stays inline.
   const draft = control && state.phase === 'thinking' && session.task && currentDraft(session.task)
@@ -2562,6 +2606,7 @@ async function routeFinalUtterance(commandText, { voice = false, draft = null, f
 
 const overlayCaptureGuard = createOverlayCaptureGuard({
   isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
+  onExposureEnd: flushOverlayMarks,
   clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
   hideWindow() {
     return setOverlayCaptureVisibility(overlay, true, control?.capabilities?.backend)
@@ -2572,23 +2617,71 @@ const overlayCaptureGuard = createOverlayCaptureGuard({
   },
 })
 
+// The label that stays near the top while listening. Polled because the
+// microphone, hold-to-talk, live sessions and tasks each change it on their own.
+let standingSent = {}
+setInterval(() => {
+  if (!control || !overlay || overlay.isDestroyed()) return
+  // Live frames and the planning watch capture the screen up to twice a second.
+  // Each capture hides the overlay, so a standing label would keep blinking.
+  const state = liveFrameTimer || ['thinking', 'running'].includes(session.state.phase)
+    ? null
+    : mic || liveMic || ptt.isActive() ? 'listening' : null
+  if (standingSent.overlay === overlay && standingSent.state === state) return
+  standingSent = { overlay, state }
+  mark({ name: 'caption', action: 'state', state })
+}, 250).unref()
+
 let overlayReady = false
 let pendingOverlayMarks = []
 
+function flushOverlayMarks() {
+  if (!overlayReady || !pendingOverlayMarks.length || overlayCaptureGuard.unguarded()) return
+  const queued = pendingOverlayMarks
+  pendingOverlayMarks = []
+  for (const item of queued) mark(item)
+}
+
+// The part of the overlay under the panel, in the 0..1000 coordinates of the marks.
+function panelOnOverlay() {
+  if (!control || !win || win.isDestroyed() || !win.isVisible()) return null
+  const { area } = control, panel = win.getBounds()
+  const scale = (value, size) => (value / size) * 1000
+  return {
+    x: scale(panel.x - area.x, area.width), y: scale(panel.y - area.y, area.height),
+    width: scale(panel.width, area.width), height: scale(panel.height, area.height),
+  }
+}
+
 function mark(a) {
   if (!a || typeof a !== 'object') return
-  overlayCaptureGuard.noteMark(a)
   if (!overlay || overlay.isDestroyed()) return
-  if (overlayReady) {
-    overlay.webContents.send('mark', a)
-  } else {
-    if (a.name === 'clear') pendingOverlayMarks = [a]
-    else if (a.name === 'clearPreview')
-      pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.preview && item.name !== 'pointer')
-    else if (a.name === 'clearControlNumbers')
-      pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'controlNumbers')
-    else pendingOverlayMarks.push(a)
+  // A clear also invalidates marks waiting for the renderer or an in-flight screenshot.
+  if (a.name === 'clear') pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.action === 'state')
+  else if (a.name === 'clearLive') pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.live)
+  else if (a.name === 'clearPreview')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.preview && item.name !== 'pointer')
+  else if (a.name === 'pointer')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'pointer')
+  else if (a.name === 'clearControlNumbers' || a.name === 'controlNumbers')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'controlNumbers')
+
+  const clearing = ['clear', 'clearLive', 'clearPreview', 'clearControlNumbers'].includes(a.name) ||
+    (a.name === 'pointer' && a.state === 'clear')
+  if (!overlayReady || (!clearing && overlayCaptureGuard.unguarded())) {
+    if (clearing) return
+    if (a.name === 'caption') {
+      const standing = a.action === 'state'
+      pendingOverlayMarks = pendingOverlayMarks.filter((item) =>
+        item.name !== 'caption' || (item.action === 'state') !== standing)
+    }
+    pendingOverlayMarks.push(a)
+    return
   }
+  if (a.name === 'mark' && a.shape === 'label' && (a.beside || a[modelText]))
+    a = { ...a, literal: true, beside: true, avoid: panelOnOverlay() }
+  overlayCaptureGuard.noteMark(a)
+  overlay.webContents.send('mark', a)
 }
 
 let demonstration
@@ -3053,7 +3146,11 @@ function stopLive(reason = 'closed') {
   audio.releaseInput('openai-realtime')
   audio.stopOutput(reason)
   send('liveAudioStop', { reason })
-  if (live) live.close(reason)
+  if (live) {
+    live.close(reason)
+    mark({ name: 'clearPreview' })
+    mark({ name: 'clearLive' })
+  }
   if (session.task?.live) session.stop(undefined, reason)
   if (hadLiveMic) send('endMic')
   send('liveState', {
@@ -3121,10 +3218,14 @@ async function startLive(options = {}) {
           else send('liveAudioStop', { reason })
         },
         onTranscript(entry) {
-          if (openaiRealtime === live) send('liveTranscript', { provider: 'openai', ...entry })
+          if (openaiRealtime !== live) return
+          send('liveTranscript', { provider: 'openai', ...entry })
+          if (entry.role === 'model') showReply(entry.text, true)
         },
         onText(entry) {
-          if (openaiRealtime === live) send('liveTranscript', { provider: 'openai', role: 'model', ...entry })
+          if (openaiRealtime !== live) return
+          send('liveTranscript', { provider: 'openai', role: 'model', ...entry })
+          showReply(entry.text, true)
         },
         onFreshFrame: () => captureLiveFrame(true),
         onProposeActions(entry) {
@@ -3133,12 +3234,17 @@ async function startLive(options = {}) {
           }
           return submitRealtimeProposal(session, entry)
         },
+        onAnnotate(entry) {
+          if (openaiRealtime === live) showLiveMarks(entry)
+        },
         onError(reason) {
           if (openaiRealtime === live) send('error', reason)
         },
         onClose() {
           if (openaiRealtime !== live) return
           openaiRealtime = null
+          dropReply()
+          mark({ name: 'clearLive' })
           stopLiveFrameLoop()
           const hadMic = liveMic
           liveMic = false
@@ -3192,10 +3298,14 @@ async function startLive(options = {}) {
         else send('liveAudioStop', { reason })
       },
       onTranscript(entry) {
-        if (sharedLive === live) send('liveTranscript', { provider, ...entry })
+        if (sharedLive !== live) return
+        send('liveTranscript', { provider, ...entry })
+        if (entry.role === 'model') showReply(liveReplyText(entry), true)
       },
       onText(entry) {
-        if (sharedLive === live) send('liveTranscript', { provider, role: 'model', ...entry })
+        if (sharedLive !== live) return
+        send('liveTranscript', { provider, role: 'model', ...entry })
+        showReply(entry.text, true)
       },
       onFreshFrame: () => captureLiveFrame(true),
       onSelectionFrame: () => captureLiveFrame(true, true),
@@ -3205,12 +3315,17 @@ async function startLive(options = {}) {
         }
         return submitLiveProposal(session, entry)
       },
+      onAnnotate(entry) {
+        if (sharedLive === live) showLiveMarks(entry)
+      },
       onError(reason) {
         if (sharedLive === live) send('error', reason)
       },
       onClose() {
         if (sharedLive !== live) return
         sharedLive = null
+        dropReply()
+        mark({ name: 'clearLive' })
         stopLiveFrameLoop()
         const hadMic = liveMic
         liveMic = false
@@ -3529,9 +3644,7 @@ function makePanel() {
       currentOverlay.showInactive()
       refreshPanelOrder()
       overlayReady = true
-      const queued = pendingOverlayMarks
-      pendingOverlayMarks = []
-      for (const item of queued) currentOverlay.webContents.send('mark', item)
+      flushOverlayMarks()
     }
   }).catch(() => {})
 }

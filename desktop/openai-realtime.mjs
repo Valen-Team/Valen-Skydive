@@ -3,6 +3,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { action, visibleOnly } from '../src/actions.mjs'
 import { inspectApiKey } from '../src/key-detect.mjs'
 import { LiveFollowUpGuard } from './live/follow-up.mjs'
+import { ANNOTATION_POLICY, annotations } from './live/tools.mjs'
 import {
   LIVE_TOOL_NAME,
   formatToolOutcome,
@@ -200,6 +201,7 @@ const REALTIME_SYSTEM_POLICY =
   'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
   'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
+  ANNOTATION_POLICY +
   'Never assume an action succeeded before receiving a function_call_output with status="executed" and executed=true. ' +
   'If a function_call_output reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user; never retry an unknown action automatically.'
 
@@ -362,6 +364,7 @@ export class OpenAiRealtimeSession {
   #heldCall = null
   #followUpRequestId = null
   #readOnlyResponse = false
+  #annotated = false
   #responseSuperseded = false
 
   status() {
@@ -1161,6 +1164,7 @@ export class OpenAiRealtimeSession {
 
     // arguments.done also fires for cancelled or incomplete generations.
     // Only the matching final response can authorize an action.
+    this.#annotated = false
     if (response.status === 'completed' && this.ready && Array.isArray(response.output)) {
       for (const item of response.output) {
         if (item?.type !== 'function_call' || (item.status != null && item.status !== 'completed')) continue
@@ -1190,6 +1194,13 @@ export class OpenAiRealtimeSession {
       return
     }
 
+    // The answer is on screen but was not said. Ask once for speech, with no tools.
+    if (this.#annotated && response.metadata?.skydive_follow_up == null &&
+        !response.output.some((item) => item?.type === 'message') && this.#requestFollowUpResponse(true)) {
+      this.#emitState()
+      return
+    }
+
     // If a synchronous tool rejection queued a follow-up response, trigger it now.
     if (this.needsToolResponseCreate) {
       this.needsToolResponseCreate = false
@@ -1214,16 +1225,17 @@ export class OpenAiRealtimeSession {
     return id != null && id !== this.#followUpRequestId
   }
 
-  #requestFollowUpResponse() {
+  #requestFollowUpResponse(speechOnly = false) {
     // Do not start an automatic tool retry loop while answering a question.
-    if (this.#readOnlyResponse || this.#followUp.readOnly) return
+    if (!speechOnly && (this.#readOnlyResponse || this.#followUp.readOnly)) return
     if (this.closed || !this.ready || this.awaitingUserInput || this.pendingCalls.size > 0) return
     if (this.responseActive) {
       this.needsToolResponseCreate = true
       return
     }
     const id = randomUUID()
-    if (this.#sendJson({ type: 'response.create', response: { metadata: { skydive_follow_up: id } } })) {
+    const response = { metadata: { skydive_follow_up: id }, ...(speechOnly && { tool_choice: 'none' }) }
+    if (this.#sendJson({ type: 'response.create', response })) {
       this.#followUpRequestId = id
       return true
     }
@@ -1348,6 +1360,14 @@ export class OpenAiRealtimeSession {
         executed: false,
       })
       this.#requestFollowUpResponse()
+      return
+    }
+
+    const marks = this.handlers.onAnnotate && annotations(validated)
+    if (marks) {
+      this.handlers.onAnnotate({ marks, sessionId, turnId: currentTurn })
+      this.#sendFunctionOutput(callId, { status: 'executed', executed: true, executedActions: marks })
+      this.#annotated = true
       return
     }
 

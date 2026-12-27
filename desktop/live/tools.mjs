@@ -22,12 +22,19 @@ export function isSingleLiveInteraction(actions) {
   return end === actions.length
 }
 
+// Text and drawings only go on the overlay. They never become a task, so they are
+// also shown after a question, when proposals for the desktop are refused.
+export function annotations(actions) {
+  const marks = actions.filter((a) => a.name !== 'done')
+  return marks.length && marks.every((a) => ['mark', 'arrow', 'draw'].includes(a.name)) ? marks : null
+}
+
 export function liveToolDeclarations({ blocking = false } = {}) {
   const actionProps = {
     name: {
       type: 'STRING',
       description:
-        'Action name: click, doubleClick, rightClick, type, key, drag, scroll, move, mark, clear, wait, done.',
+        'Action name: click, doubleClick, rightClick, type, key, drag, scroll, move, mark, arrow, draw, clear, wait, done.',
     },
     points: { type: 'ARRAY', items: { type: 'ARRAY', items: { type: 'INTEGER' } } },
   }
@@ -66,6 +73,12 @@ export function liveToolDeclarations({ blocking = false } = {}) {
   ]
 }
 
+export const ANNOTATION_POLICY =
+  'While screen sharing is on you can also write and draw on the screen with propose_desktop_actions: mark with shape "circle" or "box", arrow, draw, and mark with shape "label" for short text. ' +
+  'When a spoken answer is about something visible there, add one label with the answer in at most 60 characters, in the user’s language. Its x, y, width and height are those of the thing it is about; the app puts the text beside it. ' +
+  'You decide when to draw. A circle, an arrow or a stroke is optional: use one only when it makes the answer clearer, and often the label alone is enough. ' +
+  'Never mix drawings with clicks or typing in one call. Still say the answer aloud. '
+
 export const LIVE_SYSTEM_POLICY =
   'You are Open Skydive Live, a real-time voice and screen assistant. ' +
   'Respond concisely by voice. ' +
@@ -73,6 +86,7 @@ export const LIVE_SYSTEM_POLICY =
   'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
   'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
+  ANNOTATION_POLICY +
   'Never assume an action succeeded before receiving a toolResponse with status="executed" and executed=true. ' +
   'If a toolResponse reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user.'
 

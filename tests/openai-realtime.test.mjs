@@ -2151,3 +2151,43 @@ test('desktop/main.mjs and tools/stage-app.mjs register OpenAI Realtime and enfo
   assert.match(mainSrc, /if \(hasInput && task\.config\.mode === 'local'\)/)
   assert.match(mainSrc, /if \(session\.config\.mode === 'local' && !session\.config\.guide\)/)
 })
+
+test('after a question OpenAI may put a label on screen, but still not act', async (t) => {
+  const { live, conn, result, click, proposals } = await followUpSession(t)
+  const labels = []
+  live.handlers.onAnnotate = ({ marks }) => labels.push(marks[0].label)
+  live.interrupt('superseded')
+  transcribe(conn, 'question', 'Which button did you just click')
+  const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
+  const actions = [{ name: 'mark', shape: 'label', label: 'Save', x: 300, y: 400 }]
+  conn.sendTool({ call_id: 'label', name: LIVE_TOOL_NAME, arguments: JSON.stringify({ frameId, goal: 'Answer', actions }) })
+  assert.equal((await result('label')).status, 'executed')
+  assert.deepEqual(labels, ['Save'])
+  click('fresh')
+  assert.equal((await result('fresh')).reason, 'read_only_follow_up')
+  assert.deepEqual(proposals, [])
+})
+
+test('OpenAI says an answer aloud once when it only sent the label, without tools', async (t) => {
+  const { live, conn, result, transcripts } = await followUpSession(t)
+  live.handlers.onAnnotate = () => {}
+  live.interrupt('superseded')
+  transcribe(conn, 'question', 'Which button did you just click')
+  const label = { name: 'mark', shape: 'label', label: 'Save', x: 300, y: 400 }
+  const send = async (id, metadata, spoken = []) => {
+    const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
+    const item = { type: 'function_call', status: 'completed', call_id: id, name: LIVE_TOOL_NAME,
+      arguments: JSON.stringify({ frameId, goal: 'Answer', actions: [label] }) }
+    conn.sendJson({ type: 'response.created', response: { id, status: 'in_progress', metadata } })
+    conn.sendJson({ type: 'response.done', response: { id, status: 'completed', metadata, output: [...spoken, item] } })
+    assert.equal((await result(id)).status, 'executed')
+    // The next message is a barrier, without a timing-dependent sleep.
+    conn.sendJson({ type: 'response.output_audio_transcript.done', transcript: 'after ' + id })
+    await waitUntil(() => transcripts.includes('after ' + id))
+    return conn.received.filter((m) => m.type === 'response.create')
+  }
+  assert.equal((await send('spoken', undefined, [{ type: 'message', status: 'completed' }])).length, 0)
+  const [request] = await send('silent')
+  assert.equal(request.response.tool_choice, 'none')
+  assert.equal((await send('again', request.response.metadata)).length, 1)
+})

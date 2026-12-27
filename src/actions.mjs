@@ -41,6 +41,8 @@ export const keys = new Set([
 export const ocrTarget = Symbol('OCR target')
 export const observedLabel = Symbol('observed label')
 export const axTarget = Symbol('AX target')
+// Set on an answer that a model wrote, so it is not taken for a text of the app.
+export const modelText = Symbol('model text')
 // Only the local decision provider binding can grant these to a proposal.
 export const lowRiskClick = Symbol('Low-risk click')
 export const actionRisk = Symbol('Action risk')
@@ -525,8 +527,10 @@ export function action(input) {
   if (input[ocrTarget]) a[ocrTarget] = input[ocrTarget]
   if (input[observedLabel]) a[observedLabel] = input[observedLabel]
   if (input[axTarget]) attachAxRef(a, input[axTarget])
-  return a
+  return input[modelText] ? markModelText(a) : a
 }
+
+const markModelText = (a) => Object.defineProperty(a, modelText, { value: true })
 
 // Resolve both the streamed proposal and the final plan against the same
 // local observation. Canvas `controls` and desktop `axContext` stay isolated.
@@ -590,7 +594,8 @@ export function modelAction(input, controls, axContext, mapCanvas) {
     }
     throw Error('动作包含不支持或未解析的目标标识')
   }
-  return action(input)
+  const written = input.name === 'done' ? input.text : input.shape === 'label' && input.label
+  return written ? markModelText(action(input)) : action(input)
 }
 
 export function parseResult(response, controls, axContext, mapCanvas) {
