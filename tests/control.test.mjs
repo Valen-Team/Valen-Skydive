@@ -2067,3 +2067,29 @@ test('portal positioned scroll honors a final input check before emitting wheel 
   assert.equal(checked, 1)
   assert.deepEqual(state.events.filter(([kind]) => kind === 'wheel'), [])
 })
+
+test('restoring focus ignores a transient gap but reports other windows and resumes after failure', async (t) => {
+  const seen = []
+  const { control, state } = harness(t, {
+    callbacks: { focus: (id) => seen.push(id) },
+    driver: { activate(id) {
+      state.foreground = null
+      control.observe()
+      state.foreground = id
+    } },
+  })
+  state.panelFocused = true
+  await control.restore(new AbortController().signal)
+  assert(!seen.includes(null))
+  state.panelFocused = true
+  control.driver.activate = () => {
+    state.foreground = 11
+    control.observe()
+    state.foreground = 10
+  }
+  await assert.rejects(control.restore(new AbortController().signal), /无法确认目标窗口/)
+  assert(seen.includes(11))
+  state.foreground = null
+  control.observe()
+  assert.equal(seen.at(-1), null)
+})

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { parseResult } from '../src/actions.mjs'
-import { createGuideEscape } from '../desktop/window-policy.mjs'
+import { createGuideEscape, needsGuideEscape } from '../desktop/window-policy.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { Control, createGuideOnlyDriver } from '../desktop/control.mjs'
 import { snapshotWithMeta } from '../desktop/capture.mjs'
@@ -1307,4 +1307,26 @@ test('sanitizeWalkthroughProposal normalizes case and whitespace when matching v
   )
   assert.equal(mismatch.verifiedStep, undefined)
   assert.equal(mismatch.stepEvidence, undefined)
+})
+
+test('guide-only desktop keeps Escape after the first stop and releases it on exit', () => {
+  const keys = new Map()
+  const control = { capabilities: { keyState: false } }
+  let exited = false
+  const bind = createGuideEscape({
+    register: (key, handler) => Boolean(keys.set(key, handler)),
+    unregister: (key) => keys.delete(key),
+  }, () => session.escape(1000))
+  const session = new Session({ exit: () => { exited = true } }, (state) => {
+    bind(needsGuideEscape(control, session.config, state.walkthrough))
+  })
+  session.config.guide = true
+  session.update('idle', '')
+  keys.get('Escape')()
+  assert(!exited)
+  keys.get('Escape')()
+  assert(exited)
+  bind(needsGuideEscape(null, session.config))
+  assert.equal(keys.size, 0)
+  assert(!needsGuideEscape({ capabilities: { keyState: true } }, session.config))
 })
