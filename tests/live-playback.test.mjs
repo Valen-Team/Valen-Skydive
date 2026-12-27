@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { setImmediate as tick } from 'node:timers/promises'
+import { OpenAiRealtimeSession } from '../desktop/openai-realtime.mjs'
 import { LiveSession } from '../desktop/live/session.mjs'
 import { QwenRealtime } from '../desktop/live/providers/qwen.mjs'
 import { LIVE_TOOL_NAME } from '../desktop/live/tools.mjs'
@@ -48,6 +49,11 @@ const handlersStart = mainSource.indexOf('onAudioChunk(chunk) {', sharedStart)
 const handlersEnd = mainSource.indexOf('onTranscript(entry) {', handlersStart)
 const sharedPlaybackHandlers = new Function('audio', 'send', 'live',
   'const sharedLive = live; return {' + mainSource.slice(handlersStart, handlersEnd) + '}')
+const openaiStart = mainSource.indexOf('const live = (openaiRealtime = new OpenAiRealtimeSession(')
+const openaiHandlersStart = mainSource.indexOf('onAudioChunk(chunk) {', openaiStart)
+const openaiHandlersEnd = mainSource.indexOf('onTranscript(entry) {', openaiHandlersStart)
+const openaiPlaybackHandlers = new Function('audio', 'send', 'live', 'request',
+  'const openaiRealtime = live; return {' + mainSource.slice(openaiHandlersStart, openaiHandlersEnd) + '}')
 const appSource = readFileSync(new URL('../ui/app.mjs', import.meta.url), 'utf8')
 const uiStart = appSource.indexOf("case 'liveState':")
 const uiEnd = appSource.indexOf("case 'liveTranscript':", uiStart)
@@ -334,3 +340,97 @@ test('LiveSession without a renderer retains its bounded playback fallback', asy
   t.mock.timers.tick(200)
   assert.equal(f.live.speaking, false)
 })
+
+for (const when of [
+  'during generation', 'after generation', 'before server cancellation',
+  'after server cancellation', 'before barge-in',
+  'drain before server cancellation', 'drain after server cancellation',
+]) {
+  test(`openai output stop ${when} retires the queue without blocking the next turn`, async (t) => {
+    const audio = new AudioCoordinator()
+    const chunks = [], receipts = []
+    const player = new LiveAudioPlayer(FakeAudioContext, { onIdle: receipt => receipts.push(receipt) })
+    let liveState = {}, blockedAudioTurn = '', handlers
+    const send = (event, data) => {
+      ;({ liveState, blockedAudioTurn } = dispatchPlayback(event, data, liveState, player, blockedAudioTurn,
+        () => assert.fail('Unexpected fallback receipt')))
+    }
+    const live = new OpenAiRealtimeSession({ apiKey: 'test-only', Socket: FakeSocket }, {
+      onState: status => send('liveState', status),
+      onAudioChunk(chunk) { chunks.push(chunk); handlers.onAudioChunk(chunk) },
+      onStopAudio: (...args) => handlers.onStopAudio(...args),
+    })
+    handlers = openaiPlaybackHandlers(audio, send, live, async (method, playback) => {
+      assert.equal(method, 'stopLiveAudio')
+      return player.stopPlayback(playback)
+    })
+    t.after(() => { live.close(); player.close() })
+    const ready = live.connect()
+    const socket = live.socket
+    socket.emit('open')
+    await socket.deliver({ type: 'session.updated' })
+    await ready
+    const start = id => socket.deliver({ type: 'response.created', response: { id } })
+    const chunk = id => socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: id, delta: pcm })
+    const done = id => socket.deliver({ type: 'response.done', response: { id, status: 'completed', output: [] } })
+    const cancel = () => socket.deliver({ type: 'response.cancelled', response_id: 'a' })
+    const naturalDrain = () => {
+      for (const source of player.context.sources) source.onended?.()
+      return live.notifyPlaybackEnded(receipts.at(-1))
+    }
+
+    await start('a')
+    await chunk('a')
+    const stale = audio.outputOwner
+    await chunk('a')
+    assert.equal(player.playing, true)
+    if (when.startsWith('drain')) {
+      if (when === 'drain before server cancellation') {
+        assert.equal(naturalDrain(), false, 'Still generating')
+        await cancel()
+      } else {
+        await cancel()
+        assert.equal(live.speaking, true, 'Cancelled generation can have a queued tail')
+        assert.equal(naturalDrain(), true)
+      }
+      assert.equal(receipts.length, 1)
+    } else {
+      if (when === 'after generation') await done('a')
+      if (when === 'after server cancellation') await cancel()
+      assert.equal(audio.stopOutput('review'), true)
+      assert.equal(player.playing, false)
+      assert.equal(audio.outputOwner, null)
+      if (when !== 'after generation' && when !== 'after server cancellation') {
+        assert.equal(live.responseActive, true)
+        assert.equal(live.speaking, true, 'Generation remains interruptible')
+        assert.equal(live.notifyPlaybackEnded(chunks.at(-1)), false)
+        await chunk('a')
+        assert.equal(audio.outputOwner, null, 'Late audio must not reclaim the output')
+        if (when === 'before server cancellation') await cancel()
+        else if (when === 'before barge-in') await socket.deliver({ type: 'input_audio_buffer.speech_started', item_id: 'user' })
+        else await done('a')
+      }
+      assert.deepEqual(receipts, [], 'Stopping a queue is not a natural drain')
+    }
+    assert.equal(live.speaking, false)
+    await start('b')
+    await chunk('b')
+    assert.equal(player.playing, true)
+    assert.equal(stale.stop('obsolete'), false)
+    const current = chunks.at(-1)
+    for (const staleReceipt of [{ ...current, sessionId: 'old' }, { ...current, turnId: 'old' }, { ...current, playbackSeq: 0 }]) {
+      assert.equal(live.notifyPlaybackStopped(staleReceipt), false)
+    }
+    const count = chunks.length
+    await cancel()
+    assert.equal(live.responseActive, true, 'An obsolete cancellation cannot stop the next response')
+    assert.equal(live.speaking, true)
+    await chunk('a')
+    assert.equal(chunks.length, count, 'Late audio must not be attributed to a different response')
+    assert.equal(live.notifyPlaybackEnded(chunks[0]), false)
+    await done('b')
+    player.context.sources.at(-1).onended()
+    assert.equal(live.notifyPlaybackEnded(receipts.at(-1)), true)
+    assert.equal(live.speaking, false)
+  })
+}

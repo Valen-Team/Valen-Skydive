@@ -365,6 +365,7 @@ export class OpenAiRealtimeSession {
   #followUpRequestId = null
   #readOnlyResponse = false
   #annotated = false
+  #stoppedPlaybackTurnId = ''
   #responseSuperseded = false
 
   status() {
@@ -768,19 +769,34 @@ export class OpenAiRealtimeSession {
     return this.frameContext
   }
 
-  notifyPlaybackEnded({ sessionId, turnId, playbackSeq } = {}) {
-    if (this.closed || !this.speaking) return false
-    if (sessionId && sessionId !== this.sessionId) return false
-    if (turnId && turnId !== this.playbackTurnId) return false
-    if (playbackSeq !== this.playbackSeq) return false
+  #ownsPlayback({ sessionId, turnId, playbackSeq } = {}) {
+    return !this.closed && this.speaking && turnId !== this.#stoppedPlaybackTurnId &&
+      sessionId === this.sessionId && turnId === this.playbackTurnId && playbackSeq === this.playbackSeq
+  }
+
+  notifyPlaybackEnded(playback) {
+    if (!this.#ownsPlayback(playback)) return false
     this.playbackDrained = true
     if (!this.turnGenerationComplete) return false
+    this.#finishPlayback()
+    return true
+  }
+
+  notifyPlaybackStopped(playback) {
+    if (!this.#ownsPlayback(playback)) return false
+    // Nothing more from this turn will be played. The response itself can
+    // still be generating and must remain interruptible until it finishes.
+    this.#stoppedPlaybackTurnId = playback.turnId
+    if (this.turnGenerationComplete) this.#finishPlayback()
+    return true
+  }
+
+  #finishPlayback() {
     this.playbackEndAt = 0
     this.speaking = false
     this.activeAudioItemId = null
     this.audioBufferedSamples = 0
     this.#emitState()
-    return true
   }
 
   stopAudio(reason = 'manual', playback) {
@@ -1087,9 +1103,18 @@ export class OpenAiRealtimeSession {
       const responseId = event.response?.id || event.response_id || null
       if (responseId) this.#rememberCancelledResponse(responseId)
       this.#ignoredFollowUpIds.delete(responseId)
-      if (!responseId || responseId === this.activeResponseId) {
+      if (this.responseActive && (!responseId || responseId === this.activeResponseId)) {
         this.responseActive = false
         this.activeResponseId = null
+        // Cancellation can arrive before or after a renderer drain or an
+        // explicit playback stop. It is itself a terminal generation event.
+        this.turnGenerationComplete = true
+        if (this.speaking && (this.playbackDrained || this.#stoppedPlaybackTurnId === this.playbackTurnId)) {
+          this.#finishPlayback()
+        }
+        // Preserve a proposal's turn binding while it awaits review.
+        if (this.pendingCalls.size) this.#emitState()
+        else this.#completeTurn(sessionId)
       }
       return
     }
@@ -1105,6 +1130,9 @@ export class OpenAiRealtimeSession {
     const data = typeof event.delta === 'string' ? event.delta : ''
     if (!data) return
     const activeTurn = this.turnId
+    if (this.#stoppedPlaybackTurnId === activeTurn) return
+    // A delayed delta from a finished response cannot claim a new turn's queue.
+    if (event.response_id && this.#seenResponseIds.has(event.response_id) && event.response_id !== this.activeResponseId) return
     const byteLen = Buffer.from(data, 'base64').length
     const sampleCount = Math.floor(byteLen / 2)
     if (sampleCount < 1) return
@@ -1185,7 +1213,9 @@ export class OpenAiRealtimeSession {
     this.turnGenerationComplete = true
     // Generation and WebAudio can finish in either order. The network clock
     // cannot establish that the user has heard the queued samples.
-    if (this.playbackDrained) this.notifyPlaybackEnded({ playbackSeq: this.playbackSeq })
+    if (this.speaking && (this.playbackDrained || this.#stoppedPlaybackTurnId === this.playbackTurnId)) {
+      this.#finishPlayback()
+    }
 
     // If a tool call is still awaiting approval/execution, keep the current turn open.
     if (this.pendingCalls.size > 0) {

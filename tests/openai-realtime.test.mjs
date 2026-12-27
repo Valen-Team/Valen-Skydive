@@ -2222,3 +2222,27 @@ test('OpenAI says an answer aloud once when it only sent the label, without tool
   assert.equal(request.response.tool_choice, 'none')
   assert.equal((await send('again', request.response.metadata)).length, 1)
 })
+
+test('cancelling generation after a playback stop preserves a pending action review', async (t) => {
+  const held = Promise.withResolvers()
+  const { live, conn, result, click, proposals } = await followUpSession(t, held)
+  const chunks = []
+  live.handlers.onAudioChunk = chunk => chunks.push(chunk)
+  click('original')
+  await waitUntil(() => proposals.length === 1)
+  const proposal = live.pendingCalls.get('original')
+  assert.ok(live.isCallCurrent(proposal))
+  conn.sendJson({ type: 'response.created', response: { id: 'parallel-audio' } })
+  conn.sendJson({ type: 'response.output_audio.delta', response_id: 'parallel-audio',
+    item_id: 'audio', delta: Buffer.alloc(4800).toString('base64') })
+  await waitUntil(() => chunks.length === 1)
+  assert.equal(live.notifyPlaybackStopped(chunks[0]), true)
+  conn.sendJson({ type: 'response.cancelled', response_id: 'parallel-audio' })
+  await waitUntil(() => !live.responseActive)
+  assert.equal(live.speaking, false)
+  assert.equal(live.isCallCurrent(proposal), true)
+  assert.equal(proposal.abortController.signal.aborted, false)
+  assert.equal(findToolOutput(conn, 'original'), null)
+  held.resolve({ status: 'rejected', reason: 'mock_review', executed: false })
+  assert.equal((await result('original')).reason, 'mock_review')
+})

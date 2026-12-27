@@ -3212,19 +3212,25 @@ async function startLive(options = {}) {
         },
         onAudioChunk(chunk) {
           if (openaiRealtime !== live) return
+          const { sessionId, turnId, playbackSeq } = chunk
           audio.claimOutput({
             id: 'openai-realtime-audio',
-            stop: (reason) => send('liveAudioStop', { reason }),
+            stop: (reason) => {
+              const playback = { sessionId, turnId, playbackSeq }
+              if (openaiRealtime !== live || !live.notifyPlaybackStopped(playback)) return false
+              send('liveAudioStop', { reason, ...playback })
+              return true
+            },
           })
           send('liveAudioChunk', chunk)
         },
         onStopAudio(reason, playback) {
+          if (openaiRealtime !== live) return
+          audio.releaseOutput('openai-realtime-audio')
           if (playback) {
-            audio.releaseOutput('openai-realtime-audio')
             return request('stopLiveAudio', playback, AbortSignal.timeout(500))
           }
-          if (audio.outputOwner?.id === 'openai-realtime-audio') audio.stopOutput(reason)
-          else send('liveAudioStop', { reason })
+          send('liveAudioStop', { reason })
         },
         onTranscript(entry) {
           if (openaiRealtime !== live) return
