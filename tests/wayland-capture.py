@@ -3,7 +3,9 @@
 import base64
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 try:
   import gi
@@ -149,6 +151,38 @@ class CaptureLayoutTest(unittest.TestCase):
     _, available, error = portal._load_gst(MissingGstVideo())
     self.assertFalse(available)
     self.assertIn('GstVideo', error)
+
+  def test_legacy_video_info_parser(self):
+    sample = Gst.Sample.new(buffer_with_layout(0, 8, 24, metadata=False), CAPS, None, None)
+    native_info = GstVideo.VideoInfo
+    if not hasattr(native_info, 'new_from_caps'):
+      self.assert_pixels(sample)
+      return
+
+    # Before GStreamer 1.20, from_caps was an instance method returning bool.
+    class LegacyVideoInfo:
+      def from_caps(self, caps):
+        self.info = native_info.new_from_caps(caps)
+        return self.info is not None
+
+      def __getattr__(self, name):
+        return getattr(self.info, name)
+
+    # Do not replace a registered GI type: GStreamer itself needs its native class.
+    legacy_video = SimpleNamespace(
+      VideoInfo=LegacyVideoInfo,
+      VideoFormat=GstVideo.VideoFormat,
+      buffer_get_video_meta=GstVideo.buffer_get_video_meta,
+    )
+    real_import = __import__
+
+    def import_legacy_video(name, globals=None, locals=None, fromlist=(), level=0):
+      if name == 'gi.repository' and fromlist == ('GstVideo',):
+        return SimpleNamespace(GstVideo=legacy_video)
+      return real_import(name, globals, locals, fromlist, level)
+
+    with patch('builtins.__import__', import_legacy_video):
+      self.assert_pixels(sample)
 
   def test_rejects_non_bgra_caps(self):
     caps = Gst.Caps.from_string('video/x-raw,format=RGBA,width=2,height=2,framerate=30/1')

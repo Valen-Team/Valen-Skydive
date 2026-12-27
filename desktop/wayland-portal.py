@@ -263,9 +263,9 @@ class PipeWireGrabber:
         if hasattr(GstVideo.VideoInfo, 'new_from_caps'):
           info = GstVideo.VideoInfo.new_from_caps(caps)
         else:
-          # GStreamer before 1.20 exposes the older caps parser.
-          ok_info, info = GstVideo.VideoInfo.from_caps(caps)
-          if not ok_info:
+          # Before 1.20, from_caps updates an existing VideoInfo.
+          info = GstVideo.VideoInfo()
+          if not info.from_caps(caps):
             info = None
       except (TypeError, ValueError):
         info = None
