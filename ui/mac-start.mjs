@@ -168,7 +168,6 @@ export function createMacStart({ call, show, getCaps, listen, practice }) {
   $('macMenu').onclick = () => show(true, 'tools')
   $('macPractice').onclick = $('macExample').onclick = (e) => {
     show(false)
-    void call('macSurface', 'studio')
     practice(e.currentTarget === $('macExample'))
   }
   $('macTrial').onclick = () => show(true, 'trial')

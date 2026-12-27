@@ -5754,7 +5754,10 @@ else app.whenReady().then(async () => {
         hasSelection: canDictate(),
       }
     },
-    observe: (signal) => walkthroughEngine.observe(signal),
+    observe: (signal) => {
+      if (session.config.mode !== 'vision') throw Error('桌面多步引导教学需要视觉模型，请先在设置中连接视觉模型')
+      return walkthroughEngine.observe(signal)
+    },
     inspect: (ctx, obs, signal) => walkthroughEngine.inspect(ctx, obs, signal),
     overlay: (a) => (control ? mark(a) : send('walkthroughMark', a)),
     movePanel: (a, signal) => (control ? control.dodgePanelFor(a, signal) : undefined),

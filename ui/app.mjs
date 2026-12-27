@@ -66,6 +66,7 @@ import {
 } from './companion.mjs'
 import { mountDocumentTools, openDocumentToolsDialog } from './document-tools.mjs'
 import { mountModelEffort } from './model-effort.mjs'
+import { isStarterTemplate, planQuickActionExecution, renderQuickActionTemplate } from '../src/quick-actions.mjs'
 import { mountOneShotGuide } from './one-shot-guide.mjs'
 import { mountPreferences } from './preferences.mjs'
 import { mountProgressBubble } from './progress-bubble.mjs'
@@ -2523,6 +2524,7 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot', lang)
+  setupJourneyUi?.update({ platform: caps.platform })
   speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
   if (caps.speechPack) speechPack = caps.speechPack
   if (caps.speechLanguage) speechLanguage = caps.speechLanguage
@@ -3637,12 +3639,19 @@ if (native) {
         }
       }
     },
-    practice(demo) {
-      // The first local command can arrive before ResizeObserver delivers the new layout.
-      const points = anchors()
-      if (points) call('anchors', points).catch(report)
-      field.focus({ preventScroll: true })
-      if (demo) $('runDemo').click()
+    async practice(demo) {
+      try {
+        if (caps.macOnboarding) {
+          await call('macSurface', 'studio')
+          await new Promise(requestAnimationFrame)
+        }
+        const points = anchors()
+        if (points) await call('anchors', points)
+        field.focus({ preventScroll: true })
+        if (demo) $('runDemo').click()
+      } catch (error) {
+        report(error)
+      }
     },
   })
   $('home').onclick = async () => {
@@ -5631,17 +5640,9 @@ async function triggerQuickActionById(id) {
   }
   const item = cachedQuickActions.find((a) => a.id === id)
   if (!item) return null
-  const slots = Array.isArray(item.slots) ? item.slots : []
-  const placeholders =
-    slots.length > 0
-      ? slots
-      : [...String(item.template || '').matchAll(/\{\{\s*([^}\s]+)\s*\}\}/g)].map((m) => ({
-          name: m[1],
-          label: m[1],
-          required: true,
-        }))
-  if (placeholders.length > 0) {
-    qaFillCardUi?.open({ token: `local:${item.id}`, action: item, slots: placeholders, values: {}, source: 'ui' })
+  const plan = planQuickActionExecution(item)
+  if (plan.status === 'needs_input') {
+    qaFillCardUi?.open({ ...plan, token: `local:${item.id}`, source: 'ui' })
     return { status: 'needs_form' }
   }
   const text = String(item.template || item.name || '')
@@ -6077,31 +6078,29 @@ function initIntegratedWidgets() {
           ? call('quickActionReadClipboard')
           : navigator.clipboard?.readText?.().then((text) => ({ text })).catch(() => ({ text: '' })),
       onSubmit: async (payload) => {
+        const action = qaFillCardUi.getState().action
+        if (cfg.mode === 'local' && isStarterTemplate(action)) {
+          throw Error(pick('Connect a model in Settings to run this shortcut. Your entries are still here.',
+            '请先在设置中连接模型，再运行此快捷动作。已保留填写内容。',
+            'Conecta un modelo en Ajustes para ejecutar este atajo. Tus datos siguen aquí.'))
+        }
         if (native) {
           if (payload.kind === 'workflow') {
             await call('workflowRun', { id: payload.workflowId, params: payload.values, voice: payload.voice, fromPending: true })
           } else {
-            await call('quickActionSubmitForm', payload)
+            const result = await call('quickActionSubmitForm', payload)
+            if (result.status !== 'started') throw Error(t(result.message))
           }
-          qaFillCardUi?.close()
           return
         }
-        const rendered = String(payload?.prompt || payload?.renderedText || payload?.text || '')
-        qaFillCardUi?.close()
-        if (rendered) {
-          if (payload?.autoRun === false) {
-            field.value = rendered
-            field.focus({ preventScroll: true })
-            refresh()
-          } else {
-            await submit(rendered)
-          }
-        }
+        const { prompt } = renderQuickActionTemplate(action, { values: payload.values, clipboard: payload.clipboardText })
+        await submit(prompt)
       },
       onCancel: () => {
         if (native) call('quickActionCancelPending', { reason: 'cancel' }).catch(() => {})
       },
     })
+    qaFillCardUi.update({ language: lang })
   }
   if ($('qaPanelMount')) {
     qaPanelUi = mountQuickActionsPanel($('qaPanelMount'), {
@@ -6271,33 +6270,32 @@ function initIntegratedWidgets() {
     oneShotGuideUi = mountOneShotGuide($('oneShotGuideSlot'), {
       language: en ? 'en' : 'zh',
       onTeachNext: ({ goal, entry }) =>
-        native
+        native && cfg.desktop
           ? call('oneShotGuide', { action: 'teachNext', goal, entry })
           : oneShotGuideUi.update({
-              status: 'step',
-              mode: 'teachNext',
-              step: {
-                title: pick('Try switching the poster theme', '试着切换海报配色', 'Prueba cambiar el tema del póster'),
-                detail: pick(
-                  'Click Dusk or Forest below the poster. Guide mode highlights without taking control.',
-                  '点击海报下方的“日落”或“松林”按钮。只教我模式只提示，不代操作。',
-                  'Haz clic en Atardecer o Bosque debajo del póster. El modo guía solo sugiere.',
-                ),
-              },
+              status: 'guiding',
+              suggestions: [],
+              instruction: pick(
+                'Click Dusk or Forest below the poster. Guide mode highlights without taking control.',
+                '点击海报下方的“日落”或“松林”按钮。只教我模式只提示，不代操作。',
+                'Haz clic en Atardecer o Bosque debajo del póster. El modo guía solo sugiere.',
+              ),
               language: en ? 'en' : 'zh',
             }),
-      onSuggestWindow: ({ entry }) =>
-        native
-          ? call('oneShotGuide', { action: 'suggestWindow', entry })
-          : oneShotGuideUi.update({
-              status: 'suggestions',
-              mode: 'suggestWindow',
-              suggestions: [
-                { id: 's1', title: pick('Switch to Dusk theme', '切换为日落配色', 'Cambiar a tema Atardecer'), prompt: t('把配色换成日落') },
-                { id: 's2', title: pick('Circle Favorite button', '圈出收藏按钮', 'Marcar botón Favorito'), prompt: t('圈出收藏按钮') },
-              ],
-              language: en ? 'en' : 'zh',
-            }),
+      onSuggestWindow: ({ entry }) => {
+        if (shellMode === 'capsule') setShellMode('panel')
+        if (native && cfg.desktop) return call('oneShotGuide', { action: 'suggestWindow', entry })
+        oneShotGuideUi.update({
+          status: 'suggestions',
+          mode: 'suggestWindow',
+          message: '',
+          suggestions: [
+            { id: 's1', title: pick('Switch to Dusk theme', '切换为日落配色', 'Cambiar a tema Atardecer'), prompt: t('把配色换成日落') },
+            { id: 's2', title: pick('Circle Favorite button', '圈出收藏按钮', 'Marcar botón Favorito'), prompt: t('圈出收藏按钮') },
+          ],
+          language: en ? 'en' : 'zh',
+        })
+      },
       onFromSelection: ({ entry }) =>
         native
           ? call('oneShotGuide', { action: 'fromSelection', entry })
@@ -6310,11 +6308,12 @@ function initIntegratedWidgets() {
               language: en ? 'en' : 'zh',
             }),
       onSelectSuggestion: (item) => {
-        if (native) return call('oneShotGuide', { action: 'chooseSuggestion', id: item.id })
+        if (native && cfg.desktop) return call('oneShotGuide', { action: 'chooseSuggestion', id: item.id })
         if (item.prompt === 'calendar') openCalendarDraftPreview()
-        else if (item.prompt) void submit(item.prompt)
+        else if (item.prompt) oneShotGuideUi.update({ status: 'guiding', instruction: item.prompt, suggestions: [] })
       },
       onResume: () => (native ? call('oneShotGuide', { action: 'resume' }) : null),
+      onDismiss: () => { $('oneShotGuideSlot').hidden = true },
       onStop: ({ reason } = {}) => {
         if (native) void call('oneShotGuide', { action: 'stop', reason }).catch(() => {})
         $('oneShotGuideSlot').hidden = true
@@ -6332,8 +6331,10 @@ function initIntegratedWidgets() {
             status: 'ready',
             language: en ? 'en' : 'zh',
             compact: shellMode === 'capsule',
-            authorized: Boolean(cfg.desktop || !native),
-            hasSelection: !$('selectionPreview').hidden || Boolean(field.value.trim()),
+            authorized: true,
+            message: '',
+            suggestions: [],
+            hasSelection: (cfg.desktop || !native) && (!$('selectionPreview').hidden || Boolean(field.value.trim())),
           })
         }
       }

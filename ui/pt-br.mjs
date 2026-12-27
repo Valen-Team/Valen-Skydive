@@ -540,6 +540,7 @@ export const ptBR = {
   'The poster title is too long. Shorten it and try again.': 'O título do pôster é longo demais. Encurte e tente de novo.',
   'Please confirm the intended action without conditions.': 'Confirme a ação desejada, sem condições.',
   'Connect model': 'Conectar modelo',
+  'Connect a model in Settings to run this shortcut. Your entries are still here.': 'Conecte um modelo nas configurações para executar este atalho. Os dados preenchidos foram mantidos.',
   'Could not hear the command clearly. Please try again.': 'Não foi possível ouvir bem o comando. Tente de novo.',
   'Run demo': 'Executar demonstração',
   'Annotate desktop': 'Anotar na tela',
