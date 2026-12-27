@@ -1,24 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createUpdatePrompt } from '../desktop/update-prompt.mjs'
-import { createUpdater } from '../desktop/updater.mjs'
+import { createUpdater, detectInstallTarget } from '../desktop/updater.mjs'
 
 function fixture(t, overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), 'skydive-offer-'))
   const targetPath = join(root, 'Open Skydive.app')
-  const body = Buffer.from('macOS update fixture')
+  const body = Buffer.from('desktop update fixture')
+  const key = overrides.installTarget?.assetKey || 'darwin-arm64-dmg'
+  const name = {
+    'darwin-arm64-dmg': 'Open-Skydive-0.7.0-mac-arm64.dmg',
+    'win32-x64-exe': 'Open-Skydive-0.7.0-windows-x64.exe',
+    'linux-x64-tar': 'open-skydive-linux-x64.tar.gz',
+    'linux-x64-deb': 'open-skydive_0.7.0_amd64.deb',
+  }[key]
   const asset = {
-    name: 'Open-Skydive-0.7.0-mac-arm64.dmg',
-    url: 'https://github.com/Valen-Team/open-skydive/releases/download/v0.7.0/Open-Skydive-0.7.0-mac-arm64.dmg',
+    name,
+    url: 'https://github.com/Valen-Team/open-skydive/releases/download/v0.7.0/' + name,
     sha256: createHash('sha256').update(body).digest('hex'),
   }
-  const manifest = { version: '0.7.0', assets: { 'darwin-arm64-dmg': asset } }
+  const manifest = { version: '0.7.0', assets: { [key]: asset } }
   const calls = []
   const options = {
     currentVersion: '0.6.5', directory: join(root, 'profile'), env: {},
@@ -161,6 +169,7 @@ test('prompt waits for an idle foreground window, deduplicates Later and ignores
       if (dialogs.length === 3) state.automaticOffer = false
       return { response: dialogs.length === 1 ? 1 : 0 }
     },
+    dismiss(skip) { assert.equal(skip, false) },
     async apply() { applied++ },
   })
   async function tick() {
@@ -174,9 +183,10 @@ test('prompt waits for an idle foreground window, deduplicates Later and ignores
   await tick()
   await tick()
   assert.equal(dialogs.length, 1)
-  assert.deepEqual(dialogs[0].buttons, ['更新并重启', '稍后'])
+  assert.deepEqual(dialogs[0].buttons, ['更新并重启', '稍后', '不再提醒此版本'])
   assert.equal(dialogs[0].cancelId, 1)
   state.latestVersion = '0.7.1'
+  state.offerId = 'new-version'
   await tick()
   assert.equal(applied, 0)
   await tick()
@@ -188,4 +198,191 @@ test('prompt waits for an idle foreground window, deduplicates Later and ignores
   state.latestVersion = '0.7.2'
   await tick()
   assert.equal(dialogs.length, 4)
+})
+
+const debPath = '/opt/open-skydive/open-skydive'
+function debTarget(overrides = {}) {
+  return detectInstallTarget({
+    platform: 'linux', arch: 'x64', isPackaged: true, execPath: debPath,
+    access: () => {}, stat: () => ({ uid: 0, mode: 0o100755 }), ...overrides,
+  })
+}
+
+for (const [platform, assetKey] of [['win32', 'win32-x64-exe'], ['linux', 'linux-x64-tar'], ['linux', 'linux-x64-deb']]) {
+  test(assetKey + ' checks daily without downloading, respects opt-out and defers a busy restart', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+    const installTarget = assetKey === 'linux-x64-deb' ? debTarget() : { assetKey, canInstallInPlace: true }
+    const { updater, calls, options } = fixture(t, {
+      platform, arch: 'x64', installTarget, canRestart: () => false,
+    })
+    assert.equal(updater.status().autoCheck, true)
+    updater.startSchedule()
+    t.mock.timers.tick(15000)
+    await flush()
+    assert.equal(updater.status().automaticOffer, true)
+    assert.equal(updater.status().canDownload, true)
+    t.mock.timers.tick(86400000)
+    await flush()
+    assert.deepEqual(calls, ['manifest', 'manifest'])
+    assert.deepEqual(await updater.apply(), { action: 'deferred' })
+    assert.deepEqual(calls, ['manifest', 'manifest', 'manifest', 'download'])
+    t.mock.timers.tick(86400000)
+    assert.equal(updater.status().phase, 'ready')
+    updater.setAutoCheck(false)
+    const restored = createUpdater(options)
+    assert.equal(restored.status().autoCheck, false)
+    restored.dispose()
+  })
+}
+
+test('DEB requires the packaged helper and official feed, never substitutes an archive or offline package', async t => {
+  assert.equal(debTarget().assetKey, 'linux-x64-deb')
+  assert.equal(debTarget({ stat: () => ({ uid: 1000, mode: 0o755 }) }).canInstallInPlace, false)
+  assert.equal(debTarget({ access() { throw Error('missing pkexec') } }).canInstallInPlace, false)
+  for (const custom of [true, false]) {
+    const { updater, manifest, calls } = fixture(t, {
+      platform: 'linux', arch: 'x64', installTarget: debTarget(),
+      env: custom ? { SKYDIVE_UPDATE_URL: 'https://mirror.example.org/releases' } : {},
+    })
+    if (custom) {
+      assert.equal(updater.status().autoCheck, false)
+      await assert.rejects(updater.importOfflineUpdate({}), /离线更新/)
+      manifest.assets['linux-x64-deb'].url = 'https://mirror.example.org/releases/package.deb'
+    } else {
+      manifest.assets['linux-x64-deb'].name = 'other.deb'
+    }
+    assert.equal((await updater.check({ notifyOnly: true })).canDownload, false)
+    assert.equal((await updater.apply()).action, 'openExternal')
+    assert.deepEqual(calls, ['manifest'])
+  }
+})
+
+test('DEB approval uses the opened file, permits cancellation and restarts once as the desktop user when idle', async t => {
+  let idle = true
+  const attempts = []
+  const { updater, calls, asset, options } = fixture(t, {
+    platform: 'linux', arch: 'x64', installTarget: debTarget(), canRestart: () => idle,
+    spawnImpl(cmd, args, { stdio }) {
+      attempts.push([cmd, args, readFileSync(stdio[0], 'utf8')])
+      const child = new EventEmitter()
+      if (attempts.length === 2) idle = false
+      queueMicrotask(() => child.emit('exit', attempts.length === 1 ? 126 : 0))
+      return child
+    },
+    relaunch: path => calls.push(path),
+  })
+  const status = await updater.check({ notifyOnly: true })
+  assert.equal(status.requiresAuthorization, true)
+  assert.deepEqual(calls, ['manifest'])
+  assert.equal((await updater.apply()).action, 'cancelled')
+  assert.equal(updater.status().phase, 'ready')
+  assert.equal(existsSync(join(options.directory, 'pending-upgrade.json')), false)
+  assert.deepEqual(attempts[0], ['/usr/bin/pkexec', [
+    '--disable-internal-agent', '/usr/lib/open-skydive/install-update', '0.7.0', asset.sha256,
+  ], 'desktop update fixture'])
+  assert.equal((await updater.apply()).action, 'deferred')
+  assert.equal(updater.status().requiresAuthorization, false)
+  assert.deepEqual(calls, ['manifest', 'manifest', 'download'])
+  idle = true
+  assert.equal((await updater.apply()).action, 'restarting')
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(calls.slice(-2), [debPath, 'quit'])
+  const updated = createUpdater({ ...options, currentVersion: '0.7.0' })
+  assert.equal(updated.status().lastUpgrade.status, 'upgraded')
+  updated.dispose()
+})
+
+test('DEB installer failure offers manual installation without quitting', async t => {
+  const { updater, calls } = fixture(t, {
+    platform: 'linux', arch: 'x64', installTarget: debTarget(),
+    spawnImpl() {
+      const child = new EventEmitter()
+      queueMicrotask(() => child.emit('exit', 127))
+      return child
+    },
+  })
+  await updater.check()
+  await assert.rejects(updater.apply(), /手动安装/)
+  assert.equal((await updater.apply()).action, 'openExternal')
+  assert.deepEqual(calls, ['manifest', 'download'])
+})
+
+test('Later waits 24 hours from dismissal across restarts, skip applies to one version and Settings can still update', async t => {
+  const day = 86400000
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 10 * day })
+  const { updater, options, manifest, calls } = fixture(t)
+  await updater.check({ notifyOnly: true })
+  t.mock.timers.tick(2 * 3600000) // the main window stayed in the background
+  updater.dismissOffer(false)
+  assert.equal(updater.status().automaticOffer, false)
+  updater.dispose()
+  t.mock.timers.tick(day / 2)
+  const reopened = createUpdater(options)
+  t.after(() => reopened.dispose())
+  reopened.startSchedule()
+  t.mock.timers.tick(day / 2 - 1)
+  await flush()
+  assert.deepEqual(calls, ['manifest'])
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(reopened.status().automaticOffer, true)
+  reopened.dismissOffer(false)
+  t.mock.timers.tick(day)
+  await flush()
+  assert.equal(reopened.status().automaticOffer, true)
+  assert.deepEqual(calls, ['manifest', 'manifest', 'manifest'])
+  const prompt = createUpdatePrompt({
+    status: reopened.status, language: () => 'en', available: () => true,
+    show: async () => ({ response: 2 }), dismiss: reopened.dismissOffer, apply: assert.fail,
+  })
+  prompt.schedule()
+  t.mock.timers.tick(1)
+  await flush()
+  prompt.dispose()
+  assert.equal(reopened.status().automaticOffer, false)
+  assert.equal(reopened.status().autoCheck, true)
+  reopened.dispose()
+  const restored = createUpdater(options)
+  t.after(() => restored.dispose())
+  restored.startSchedule()
+  t.mock.timers.tick(day)
+  await flush()
+  assert.equal(restored.status().automaticOffer, false)
+  assert.equal(restored.status().canDownload, true)
+  assert.equal((await restored.check()).phase, 'ready')
+  assert.equal(calls.at(-1), 'download')
+  manifest.version = '0.7.1'
+  assert.equal((await restored.check({ notifyOnly: true })).automaticOffer, true)
+})
+
+test('the Ubuntu helper checks package identity and upgrades a private dpkg database', {
+  skip: process.platform !== 'linux' || process.arch !== 'x64' || !existsSync('/usr/bin/apt-get'),
+}, () => {
+  const result = spawnSync('/usr/bin/python3', ['-I', 'tests/deb-update.py'], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr || result.error?.message)
+})
+
+test('an open prompt keeps its offer when the daily timer fires', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 100000000 })
+  const { updater, calls } = fixture(t, { isPromptOpen: () => prompt.presenting })
+  let answer
+  const prompt = createUpdatePrompt({
+    status: updater.status, available: () => true, language: () => 'en',
+    show: () => new Promise(resolve => { answer = resolve }),
+    dismiss: updater.dismissOffer, apply: assert.fail,
+  })
+  t.after(() => prompt.dispose())
+  updater.startSchedule()
+  t.mock.timers.tick(15000)
+  await flush()
+  prompt.schedule()
+  t.mock.timers.tick(1)
+  const offer = updater.status().offerId
+  t.mock.timers.tick(86400000)
+  await flush()
+  assert.equal(updater.status().offerId, offer)
+  assert.deepEqual(calls, ['manifest'])
+  answer({ response: 1 })
+  await flush()
+  assert.equal(updater.status().automaticOffer, false)
 })

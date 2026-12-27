@@ -1,43 +1,47 @@
 // The main window owns the sheet. Never steal focus from another application.
 const messages = {
   en: {
-    title: 'Open Skydive v', update: 'Update and restart', later: 'Later', view: 'View release',
+    title: 'Open Skydive v', update: 'Update and restart', later: 'Later', view: 'View release', skip: 'Skip this version',
     install: 'Download and verify the update, then restart Open Skydive. Save your work first.',
+    authorize: 'Save your work. Your system will ask for administrator authorization to install the verified update before restarting Open Skydive.',
     manual: 'This installation requires a manual update. Open the release page to download it.',
     deferred: 'Open Skydive is busy. Finish updating from Settings when you’re ready.',
     failed: 'Update failed. Check for updates again in Settings.',
   },
   zh: {
-    title: '发现新版本 Open Skydive v', update: '更新并重启', later: '稍后', view: '查看新版本',
+    title: '发现新版本 Open Skydive v', update: '更新并重启', later: '稍后', view: '查看新版本', skip: '不再提醒此版本',
     install: '请先保存当前工作。下载并校验完成后，Open Skydive 将自动重启。',
+    authorize: '请先保存工作。下载并校验完成后，系统会请求管理员授权。安装成功后将重启 Open Skydive。',
     manual: '当前安装方式需要手动更新。可前往发布页下载安装包。',
     deferred: '应用正在使用中。请稍后在设置中完成更新。',
     failed: '更新失败，请在设置中重新检查更新。',
   },
   pt: {
-    title: 'Nova versão do Open Skydive v', update: 'Atualizar e reiniciar', later: 'Mais tarde', view: 'Ver versão',
+    title: 'Nova versão do Open Skydive v', update: 'Atualizar e reiniciar', later: 'Mais tarde', view: 'Ver versão', skip: 'Ignorar esta versão',
     install: 'Salve seu trabalho. O Open Skydive será reiniciado após baixar e verificar a atualização.',
+    authorize: 'Salve seu trabalho. O sistema pedirá autorização de administrador para instalar a atualização verificada antes de reiniciar o Open Skydive.',
     manual: 'Esta instalação exige uma atualização manual. Acesse a página de versões para baixar o instalador.',
     deferred: 'O Open Skydive está ocupado. Conclua a atualização nas configurações quando puder.',
     failed: 'Falha na atualização. Verifique se há atualizações nas configurações.',
   },
   es: {
-    title: 'Nueva versión de Open Skydive v', update: 'Actualizar y reiniciar', later: 'Más tarde', view: 'Ver versión',
+    title: 'Nueva versión de Open Skydive v', update: 'Actualizar y reiniciar', later: 'Más tarde', view: 'Ver versión', skip: 'Omitir esta versión',
     install: 'Guarda tu trabajo. Open Skydive se reiniciará después de descargar y verificar la actualización.',
+    authorize: 'Guarda tu trabajo. El sistema pedirá autorización de administrador para instalar la actualización verificada antes de reiniciar Open Skydive.',
     manual: 'Esta instalación requiere una actualización manual. Visita la página de versiones para descargarla.',
     deferred: 'Open Skydive está ocupado. Termina la actualización en Ajustes cuando puedas.',
     failed: 'Error de actualización. Vuelve a buscar actualizaciones en Ajustes.',
   },
 }
 
-export function createUpdatePrompt({ status, language, available, show, apply }) {
+export function createUpdatePrompt({ status, language, available, show, apply, dismiss }) {
   let pending = null
   let shown = ''
   let stopped = false
 
   function schedule(delay = 0) {
     const next = status()
-    if (stopped || pending || !next.automaticOffer || shown === next.latestVersion) return
+    if (stopped || pending || !next.automaticOffer || shown === next.offerId) return
     pending = setTimeout(() => {
       pending = null
       void present().catch(() => {}) // The window may have closed while the sheet was open.
@@ -48,7 +52,7 @@ export function createUpdatePrompt({ status, language, available, show, apply })
   let presenting = false
   async function present() {
     const next = status()
-    if (stopped || presenting || !next.automaticOffer || shown === next.latestVersion) return
+    if (stopped || presenting || !next.automaticOffer || shown === next.offerId) return
     if (!available()) return schedule(5000)
     presenting = true
     const lang = language()
@@ -57,15 +61,18 @@ export function createUpdatePrompt({ status, language, available, show, apply })
       const { response } = await show({
         type: 'info',
         message: copy.title + next.latestVersion,
-        detail: next.canDownload ? copy.install : copy.manual,
-        buttons: [next.canDownload ? copy.update : copy.view, copy.later],
+        detail: !next.canDownload ? copy.manual : next.requiresAuthorization ? copy.authorize : copy.install,
+        buttons: [next.canDownload ? copy.update : copy.view, copy.later, copy.skip],
         defaultId: 0,
         cancelId: 1,
       })
       const current = status()
       if (stopped || !current.automaticOffer || current.offerId !== next.offerId) return
-      shown = next.latestVersion
-      if (response !== 0) return
+      shown = next.offerId
+      if (response !== 0) {
+        dismiss(response === 2)
+        return
+      }
       let result
       try {
         result = await apply()
@@ -82,6 +89,7 @@ export function createUpdatePrompt({ status, language, available, show, apply })
 
   return {
     schedule,
+    get presenting() { return presenting },
     dispose() {
       stopped = true
       clearTimeout(pending)

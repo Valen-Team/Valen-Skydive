@@ -22,6 +22,8 @@ import {
 import { lstat, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+const DEB_HELPER = '/usr/lib/open-skydive/install-update'
+const PKEXEC = '/usr/bin/pkexec'
 const DEFAULT_REPO = 'Valen-Team/open-skydive'
 const DEFAULT_BASE_URL = `https://github.com/${DEFAULT_REPO}/releases`
 const VERSION_RE = /^\d+\.\d+\.\d+$/
@@ -117,6 +119,17 @@ export function detectInstallTarget({
   }
   if (platform === 'linux' && arch === 'x64') {
     const installRoot = dirname(execPath)
+    if (isPackaged && execPath === '/opt/open-skydive/open-skydive') {
+      // The DEB owns this directory. Never replace it with a portable archive.
+      let canInstallInPlace = false
+      try {
+        access(PKEXEC, constants.X_OK)
+        access(DEB_HELPER, constants.X_OK)
+        const helper = stat(DEB_HELPER)
+        canInstallInPlace = helper.uid === 0 && !(helper.mode & 0o022)
+      } catch {}
+      return { assetKey: 'linux-x64-deb', canInstallInPlace, installRoot, targetPath: execPath }
+    }
     let setuidSandbox = false
     try {
       setuidSandbox = (stat(join(installRoot, 'chrome-sandbox')).mode & 0o4000) !== 0
@@ -145,6 +158,7 @@ export function detectInstallTarget({
 function canonicalAssetName(assetKey, version) {
   if (assetKey === 'darwin-arm64-dmg') return `Open-Skydive-${version}-mac-arm64.dmg`
   if (assetKey === 'win32-x64-exe') return `Open-Skydive-${version}-windows-x64.exe`
+  if (assetKey === 'linux-x64-deb') return `open-skydive_${version}_amd64.deb`
   if (assetKey === 'linux-x64-tar') return 'open-skydive-linux-x64.tar.gz'
   return null
 }
@@ -560,6 +574,8 @@ export function createUpdater({
   maxUpdateBytes = MAX_UPDATE_BYTES,
   onStatus,
   canRestart = () => true,
+  isPromptOpen = () => false,
+  relaunch,
   quit = () => {},
 } = {}) {
   if (!VERSION_RE.test(currentVersion)) throw Error('Invalid currentVersion: ' + currentVersion)
@@ -595,7 +611,9 @@ export function createUpdater({
   const pendingUpgradeFile = join(directory, 'pending-upgrade.json')
   const updatesDir = join(directory, 'updates')
 
-  const defaultAutoCheck = platform === 'darwin' && arch === 'arm64' && isPackaged && !customBase
+  const systemDeb = target.assetKey === 'linux-x64-deb'
+  const defaultAutoCheck = Boolean(isPackaged && target.assetKey && !customBase && sources.length === 1)
+  let debInstalled = false
 
   function readPrefs() {
     try {
@@ -603,6 +621,7 @@ export function createUpdater({
       return {
         autoCheck: typeof parsed?.autoCheck === 'boolean' ? parsed.autoCheck : defaultAutoCheck,
         lastCheckedAt: Number.isFinite(parsed?.lastCheckedAt) ? parsed.lastCheckedAt : 0,
+        reminder: parsed?.reminder,
       }
     } catch {
       return { autoCheck: defaultAutoCheck, lastCheckedAt: 0 }
@@ -693,11 +712,15 @@ export function createUpdater({
   let periodicTimer = null
 
   function snapshotState() {
+    const reminder = prefs.reminder
+    const muted = reminder && reminder.version === offer?.version &&
+      (reminder.at === null || reminder.at > Date.now())
     return {
       ...state,
-      automaticOffer: Boolean(offer && prefs.autoCheck),
+      automaticOffer: Boolean(offer && prefs.autoCheck && !muted),
       offerId: offer?.id ?? null,
       canDownload: Boolean(offer?.asset && target.canInstallInPlace),
+      requiresAuthorization: systemDeb && !debInstalled && target.canInstallInPlace,
       ...(state.lastUpgrade ? { lastUpgrade: { ...state.lastUpgrade } } : {}),
     }
   }
@@ -818,7 +841,7 @@ export function createUpdater({
   }
 
   async function check(options = {}) {
-    if (disposed || applying || restarting) return snapshotState()
+    if (disposed || applying || restarting || debInstalled) return snapshotState()
     if (inflight) return inflight
     offer = null
     const resume = options?.resume ?? defaultResume
@@ -860,6 +883,8 @@ export function createUpdater({
                 resumable: false,
               })
             }
+            if (systemDeb && (source.baseHref !== DEFAULT_BASE_URL ||
+                latest.asset?.name !== canonicalAssetName(target.assetKey, latest.version))) latest.asset = null
             if (options.notifyOnly || !target.canInstallInPlace || !latest.asset) {
               if (options.notifyOnly) offer = { ...latest, id: randomUUID() }
               downloadedFile = ''
@@ -1001,7 +1026,7 @@ export function createUpdater({
   async function importOfflineUpdate({ filePath, version, expectedSha256: expectedDigest } = {}) {
     if (disposed || applying || restarting) return snapshotState()
     if (inflight) throw Error('请等待当前更新完成')
-    if (!target.canInstallInPlace) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
+    if (systemDeb || !target.canInstallInPlace) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
     if (!VERSION_RE.test(String(version || '')) || compareVersions(version, currentVersion) <= 0) throw Error('无效的离线更新版本号')
     const expected = String(expectedDigest || '').trim().toLowerCase()
     if (!DIGEST_RE.test(expected)) throw Error('离线更新包缺少有效的 SHA-256 校验值')
@@ -1062,6 +1087,15 @@ export function createUpdater({
     return emit({ lastUpgrade: null })
   }
 
+  function dismissOffer(skipVersion) {
+    if (!offer || disposed) return
+    const reminder = { version: offer.version, at: skipVersion ? null : Date.now() + AUTO_CHECK_INTERVAL_MS }
+    prefs = { ...prefs, reminder }
+    writePrefs(prefs)
+    startSchedule()
+    emit({})
+  }
+
   function setAutoCheck(enabled) {
     prefs = { ...prefs, autoCheck: Boolean(enabled) }
     writePrefs(prefs)
@@ -1071,7 +1105,7 @@ export function createUpdater({
   }
 
   function finishRestart(child) {
-    child.unref()
+    child?.unref()
     restarting = true
     stopSchedule()
     emit({ phase: 'restarting', progress: 100, error: '' })
@@ -1111,7 +1145,44 @@ export function createUpdater({
     }
   }
 
+  function restartDeb() {
+    if (disposed) return { action: 'cancelled' }
+    if (!canRestart()) return { action: 'deferred' }
+    relaunch(target.targetPath)
+    return finishRestart()
+  }
+
+  async function installDeb() {
+    // Pass an already opened file, never a user-controlled path, to the system
+    // helper. It authenticates its private copy against GitHub independently.
+    const file = await open(downloadedFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+    let code
+    try {
+      if (disposed) return { action: 'cancelled' }
+      if (!canRestart()) return { action: 'deferred' }
+      const child = spawnImpl(PKEXEC, [
+        '--disable-internal-agent', DEB_HELPER, state.latestVersion, expectedSha256,
+      ], { stdio: [file.fd, 'ignore', 'ignore'] })
+      ;[code] = await once(child, 'exit')
+    } catch {
+      // No graphical authorization agent or pkexec is unavailable.
+    } finally {
+      await file.close()
+    }
+    if (code === 126 || disposed) return { action: 'cancelled' }
+    if (code !== 0) {
+      emit({ phase: 'available', progress: null })
+      throw Error('系统更新失败，请从发布页手动安装')
+    }
+    debInstalled = true
+    writePendingUpgrade(state.latestVersion)
+    rmSync(downloadedFile, { force: true })
+    emit({ phase: 'ready' })
+    return restartDeb()
+  }
+
   async function applyOnce() {
+    if (debInstalled) return restartDeb()
     if (state.phase === 'available' && state.releaseUrl) {
       return { action: 'openExternal', url: state.releaseUrl }
     }
@@ -1127,9 +1198,10 @@ export function createUpdater({
     }
 
     if (disposed) return { action: 'cancelled' }
+    // A task or microphone session may have started during the download/hash.
+    if (!canRestart()) return { action: 'deferred' }
+    if (systemDeb) return installDeb()
     if (platform === 'darwin') {
-      // A new task or microphone session may have started during the download/hash.
-      if (!canRestart()) return { action: 'deferred' }
       const mountPoint = mkdtempSync(join(updatesDir, 'mount-'))
       const stagedApp = join(target.installRoot, `.Open Skydive.update-${pid}.app`)
       rmSync(stagedApp, { recursive: true, force: true })
@@ -1359,18 +1431,21 @@ export function createUpdater({
   function startSchedule() {
     stopSchedule()
     if (!shouldSchedule()) return
-    const due = Date.now() - prefs.lastCheckedAt >= AUTO_CHECK_INTERVAL_MS
+    // Later starts a full day at dismissal, even if the window was idle for hours.
+    const reminderAt = prefs.reminder?.at
+    const dueAt = reminderAt > prefs.lastCheckedAt ? reminderAt : prefs.lastCheckedAt + AUTO_CHECK_INTERVAL_MS
     const scheduledCheck = () => {
-      if (!shouldSchedule() || (platform === 'darwin' && state.phase === 'ready')) return
-      void check({ notifyOnly: platform === 'darwin' })
+      // A new offer would invalidate the choice in an open dialog.
+      if (!shouldSchedule() || isPromptOpen() || state.phase === 'ready') return
+      void check({ notifyOnly: true })
     }
     startupTimer = setTimeout(() => {
       startupTimer = null
+      periodicTimer = setInterval(scheduledCheck, AUTO_CHECK_INTERVAL_MS)
+      periodicTimer.unref?.()
       scheduledCheck()
-    }, due ? STARTUP_DELAY_MS : Math.max(STARTUP_DELAY_MS, AUTO_CHECK_INTERVAL_MS - (Date.now() - prefs.lastCheckedAt)))
+    }, Math.max(STARTUP_DELAY_MS, dueAt - Date.now()))
     startupTimer.unref?.()
-    periodicTimer = setInterval(scheduledCheck, AUTO_CHECK_INTERVAL_MS)
-    periodicTimer.unref?.()
   }
 
   function dispose() {
@@ -1394,6 +1469,7 @@ export function createUpdater({
     setSource,
     acknowledgeUpgrade,
     setAutoCheck,
+    dismissOffer,
     startSchedule,
     dispose,
   }

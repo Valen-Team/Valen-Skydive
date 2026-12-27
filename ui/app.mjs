@@ -3525,6 +3525,13 @@ function refreshUpdate(next = updateState) {
       `Descargando v${next.latestVersion} y verificando SHA-256…`,
     ) + pct
     note.hidden = false
+  } else if (next.requiresAuthorization && (next.canDownload || next.phase === 'ready')) {
+    note.textContent = pick(
+      `Installing v${next.latestVersion} requires administrator authorization. Open Skydive will restart after installation.`,
+      `安装 v${next.latestVersion} 需要管理员授权，安装完成后将重启 Open Skydive。`,
+      `Para instalar v${next.latestVersion} se requiere autorización de administrador. Open Skydive se reiniciará tras la instalación.`,
+    )
+    note.hidden = false
   } else if (next.phase === 'ready') {
     note.textContent = pick(
       `v${next.latestVersion} verified and ready. Restart to finish updating.`,

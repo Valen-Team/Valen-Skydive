@@ -475,6 +475,7 @@ export const ptBR = {
   'Check for updates': 'Buscar atualizações',
   'Checking…': 'Verificando…',
   'Finish the task or recording before updating.': 'Conclua a tarefa ou gravação antes de atualizar.',
+  'Installing v{version} requires administrator authorization. Open Skydive will restart after installation.': 'A instalação da versão {version} exige autorização de administrador. O Open Skydive será reiniciado após a instalação.',
   'Update and restart': 'Atualizar e reiniciar',
   'Download v{version} and restart after verification.': 'Baixe a versão {version} e reinicie após a verificação.',
   'Restart to update': 'Reiniciar para atualizar',

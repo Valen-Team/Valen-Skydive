@@ -5645,6 +5645,8 @@ else app.whenReady().then(async () => {
     directory: app.getPath('userData'),
     isPackaged: app.isPackaged || Boolean(macBundle),
     canRestart: canRestartForUpdate,
+    isPromptOpen: () => updatePrompt?.presenting,
+    relaunch: (execPath) => app.relaunch({ execPath }),
     onStatus: (status) => {
       send('updateStatus', status)
       if (status.automaticOffer) updatePrompt?.schedule()
@@ -5654,7 +5656,7 @@ else app.whenReady().then(async () => {
     },
     quit: () => app.quit(),
   })
-  if (macBundle) {
+  if (app.isPackaged || macBundle) {
     updatePrompt = createUpdatePrompt({
       status: updater.status,
       language: () => updateLanguage,
@@ -5662,6 +5664,7 @@ else app.whenReady().then(async () => {
         !trayController.captureBlocked() && canRestartForUpdate(),
       show: (options) => dialog.showMessageBox(win, options),
       apply: applyUpdate,
+      dismiss: updater.dismissOffer,
     })
   }
   syncDeciders(setup.config)
