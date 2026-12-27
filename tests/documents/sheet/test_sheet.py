@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -605,6 +608,85 @@ class SheetToolTests(unittest.TestCase):
       src.write_bytes('姓名,张伟\n'.encode('utf-8') + b'\xff\n')
       rows, encoding, _, _ = sheet._read_csv_file(src)
       self.assertEqual((rows[0], encoding), (['姓名', '张伟'], 'utf-8-replace'))
+
+  def test_csv_runner_propagates_explicit_encoding_and_reopens_staged_outputs(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'data.csv'
+      original = 'Vendor;Unit price;Shipping;Lead time\nUSBé_;5;1;1 day\nOther;10;1;2 days\n'.encode('cp1252')
+      src.write_bytes(original)
+      rule = {'column': 'Vendor', 'op': 'eq', 'value': 'USBé_'}
+      cases = [
+        ('inspect', None, {}, lambda p: p['rows'][0][0]),
+        ('summarize', None, {'groupBy': 'Vendor'}, lambda p: next(iter(p['groups']))),
+        ('filter', None, {'filters': [rule]}, lambda p: p['rows'][0][0]),
+        ('sort', '.csv', {'column': 'Unit price'}, None),
+        ('filter', '.csv', {'filters': [rule]}, None),
+        ('highlight', '.csv', {'rules': [{**rule, 'label': 'marked'}]}, None),
+        ('fill', '.xlsx', {'range': 'E2:E3', 'formula': '=B{row}+C{row}'}, None),
+        ('write', '.csv', {'appendRows': [['Added', '9', '1', '2 days']]}, None),
+        ('quotes', None, {'quantity': 1}, lambda p: p['winner']['vendor']),
+        ('quotes', '.xlsx', {'quantity': 1}, None),
+        ('fill', '.csv', {'rule': 'quotes', 'quantity': 1}, None),
+      ]
+      for i, (operation, suffix, options, check) in enumerate(cases):
+        with self.subTest(operation=operation, suffix=suffix):
+          dest = base / f'out-{i}{suffix}' if suffix else None
+          payload = {
+            'module': 'sheet', 'operation': operation, 'inputs': [str(src)],
+            'output': str(dest) if dest else None, 'options': {'encoding': 'cp1252', **options},
+            'tempDir': str(base), 'readOnly': dest is None, 'reopenInspect': True,
+          }
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          result = json.loads(proc.stdout)
+          self.assertTrue(result['ok'])
+          if dest is not None:
+            output = result['outputs'][0]
+            self.assertTrue(output['verified'])
+            self.assertTrue(output['reopened']['checked'])
+            preview = output['reopened']['preview']
+            self.assertEqual(preview['rows'][0][0], 'USBé_')
+            if suffix == '.csv':
+              self.assertEqual(output['formatCheck'], 'utf8-ok')
+              self.assertEqual(preview['encoding'], 'utf-8-sig')
+          else:
+            self.assertEqual(check(result['result']['preview']), 'USBé_')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_damaged_utf8_bom_is_not_reinterpreted_as_other_encoding(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for i, (invalid, expected) in enumerate(((b'\xff', 'Jose\ufffd'), (b'\xe9_', 'Jose\ufffd_'))):
+        with self.subTest(invalid=invalid):
+          original = b'\xef\xbb\xbfName,Value\nJose' + invalid + b',9\n'
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {})
+          self.assertEqual(result['preview']['encoding'], 'utf-8-replace')
+          self.assertEqual(result['preview']['headers'], ['Name', 'Value'])
+          self.assertEqual(result['preview']['rows'], [[expected, '9']])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+
+          staged = Path(tmp) / f'sorted-{i}.csv'
+          result = sheet.run('sort', [src], staged, {'column': 'Name'})
+          self.assertEqual(staged.read_text(encoding='utf-8').splitlines(), ['Name,Value', f'{expected},9'])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': 'utf-8'})
+          self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_cp1252_csv_handles_cr_records_and_quoted_newlines(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for sep in ('\r', '\r\n', '\n'):
+        with self.subTest(sep=repr(sep)):
+          original = f'Nome;Nota{sep}João;"a; ""é""{sep}b"{sep}'.encode('cp1252')
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {'encoding': 'windows-1252'})
+          self.assertEqual(result['preview']['delimiter'], ';')
+          self.assertEqual(result['preview']['rows'], [['João', f'a; "é"{sep}b']])
+          self.assertEqual(src.read_bytes(), original)
 
   def test_filter_fill_totals_and_gb18030_csv(self):
     with tempfile.TemporaryDirectory() as tmp:

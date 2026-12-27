@@ -405,6 +405,14 @@ def _read_csv_file(path: Path, requested_encoding: str | None = None) -> tuple[l
       text = raw.decode(encoding)
     except UnicodeDecodeError as exc:
       raise DocumentToolError('INVALID_INPUT', f'{path.name} 无法按指定编码 {encoding} 无损解码') from exc
+  elif raw.startswith(b'\xef\xbb\xbf'):
+    # The BOM explicitly identifies UTF-8, even if some subsequent bytes are damaged.
+    # Never reinterpret the rest of that file as Chinese or Western legacy text.
+    try:
+      text, encoding = raw.decode('utf-8-sig'), 'utf-8-sig'
+    except UnicodeDecodeError:
+      text, encoding = raw.decode('utf-8-sig', errors='replace'), 'utf-8-replace'
+      warnings.append(f'{path.name} 包含 UTF-8 BOM 但存在无效字节，已使用 UTF-8 替换解码；请修复源文件后再使用结果')
   else:
     for enc in ('utf-8-sig', 'gb18030'):
       try:
@@ -447,7 +455,7 @@ def _read_csv_file(path: Path, requested_encoding: str | None = None) -> tuple[l
     except csv.Error:
       delimiter = ','
 
-  rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+  rows = list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter))
   return rows, encoding, delimiter, warnings
 
 
