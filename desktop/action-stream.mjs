@@ -590,24 +590,13 @@ export async function requestPlan(
           return await request(nextStream)
         }
       }
-      // Leave room for both retries in a 45 s plan. If a wait would consume
-      // the remaining budget, report the 429 instead of timing out in backoff.
+      let backoff
       if (res.status === 429 && !emitted && quotaRetries < 2) {
         const configured = Number(process.env.SKYDIVE_QUOTA_RETRY_MS)
         const base = Number.isFinite(configured) && configured >= 0 ? configured : 10000
-        const wait = Math.max(base * (quotaRetries + 1), retryAfterMs(res))
-        // Node converts oversized timer delays into 1 ms. Never retry early.
-        if (wait <= 2_147_483_647 && performance.now() + wait < expiresAt) {
-          quotaRetries++
-          void discardErrorBody(res)
-          finish()
-          await delay(wait, signal)
-          signal.throwIfAborted()
-          if (performance.now() >= expiresAt) return { res }
-          return await request(stream)
-        }
-      }
-      if (
+        quotaRetries++
+        backoff = base * quotaRetries
+      } else if (
         task.reviewing &&
         !stream &&
         !emitted &&
@@ -615,10 +604,20 @@ export async function requestPlan(
         [502, 503, 504].includes(res.status)
       ) {
         retriedTransient = true
-        void discardErrorBody(res)
-        finish()
-        await delay(300, signal)
-        return await request(false)
+        backoff = 300
+      }
+      // Both quota and reviewer retries must fit the original plan deadline.
+      if (backoff != null) {
+        const wait = Math.max(backoff, retryAfterMs(res))
+        // Node converts oversized timer delays into 1 ms. Never retry early.
+        if (wait <= 2_147_483_647 && performance.now() + wait < expiresAt) {
+          void discardErrorBody(res)
+          finish()
+          await delay(wait, signal)
+          signal.throwIfAborted()
+          if (performance.now() >= expiresAt) return { res }
+          return await request(stream)
+        }
       }
       if (!res.ok) {
         void discardErrorBody(res)

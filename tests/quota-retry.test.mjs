@@ -251,3 +251,52 @@ test('no retry once an action has been emitted, even when the stream then breaks
   )
   assert.equal(calls, 1)
 })
+
+test('buffered reviewer retries respect Retry-After, the one-retry limit and the remaining deadline', async (t) => {
+  let now = 0
+  const epoch = Date.parse('Fri, 01 Jan 2027 00:00:00 GMT')
+  t.mock.method(performance, 'now', () => now)
+  t.mock.method(Date, 'now', () => epoch + now)
+  const waits = []
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => {
+    waits.push(ms)
+    now += ms
+    queueMicrotask(fn)
+  })
+  for (const [status, retryAfter, expiresAt, expected] of [
+    [503, '2', 6000, [2000]],
+    [503, 'Fri, 01 Jan 2027 00:00:04 GMT', 6000, [4000]],
+    [503, '6', 6000, []],
+    [503, '2147484', Infinity, []],
+    [502, '0', 6000, [300]],
+    [504, 'invalid', 6000, [300]],
+    [504, 'invalid', 250, []],
+  ]) {
+    now = 0
+    waits.length = 0
+    const replies = []
+    const send = () => {
+      const res = new Response('busy', { status, headers: { 'Retry-After': retryAfter } })
+      replies.push(res)
+      return res
+    }
+    const { res } = await requestPlan(planTask({ reviewing: true }), new AbortController().signal, send, { expiresAt })
+    assert.deepEqual(waits, expected)
+    assert.equal(replies.length, 1 + expected.length)
+    assert.equal(res, replies.at(-1))
+    assert.ok(replies.every((reply) => reply.bodyUsed))
+  }
+})
+
+test('a delayed reviewer retry timer cannot send past the plan deadline', async (t) => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => {
+    now += ms + 1000
+    queueMicrotask(fn)
+  })
+  const send = t.mock.fn(() => new Response('busy', { status: 503 }))
+  const { res } = await requestPlan(planTask({ reviewing: true }), new AbortController().signal, send, { expiresAt: 1000 })
+  assert.equal(res.status, 503)
+  assert.equal(send.mock.callCount(), 1)
+})
