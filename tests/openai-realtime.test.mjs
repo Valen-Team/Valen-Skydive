@@ -375,6 +375,77 @@ test('failed responses only suggest checking quota for an explicit quota error',
   assert.equal(live.closed, false)
 })
 
+test('a VAD commit supersedes the old failure even without speech_started or response metadata', async (t) => {
+  const errors = [], transcripts = []
+  const { live, conn } = await connectedRealtime(t, {
+    onError: reason => errors.push(reason), onTranscript: ({ text }) => transcripts.push(text),
+  })
+  transcribe(conn, 'item_old', 'Old question')
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_old' } })
+  transcribe(conn, 'item_current', 'New question')
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_old', status: 'failed',
+    status_details: { error: { code: 'insufficient_quota' } } } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'old failure barrier' })
+  await waitUntil(() => transcripts.includes('old failure barrier'))
+  assert.deepEqual(errors, [])
+
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_current' } })
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_current', status: 'failed' } })
+  await waitUntil(() => errors.length === 1)
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+  assert.equal(live.ready, true)
+})
+
+test('replaying a failed response cannot show a second notice or replace the active response', async (t) => {
+  const errors = [], transcripts = []
+  let turns = 0
+  const { live, conn } = await connectedRealtime(t, {
+    onError: reason => errors.push(reason), onTurnComplete: () => turns++,
+    onTranscript: ({ text }) => transcripts.push(text),
+  })
+  const created = { type: 'response.created', response: { id: 'resp_failed' } }
+  const done = { type: 'response.done', response: { id: 'resp_failed', status: 'failed' } }
+  conn.sendJson(created)
+  conn.sendJson(done)
+  await waitUntil(() => turns === 1)
+  conn.sendJson(created)
+  conn.sendJson(done)
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'replay barrier' })
+  await waitUntil(() => transcripts.includes('replay barrier'))
+  assert.equal(errors.length, 1)
+  assert.equal(turns, 1)
+
+  transcribe(conn, 'item_next', 'What happened?')
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_next' } })
+  conn.sendJson(created)
+  conn.sendJson(done)
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_next', status: 'failed',
+    status_details: { error: { code: 'insufficient_quota' } } } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'next response barrier' })
+  await waitUntil(() => transcripts.includes('next response barrier'))
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试', 'OpenAI Realtime 未能生成回复，请检查额度后重试'])
+  assert.equal(turns, 2)
+  assert.equal(live.responseActive, false)
+})
+
+test('a current VAD response reports its failure when its own transcription finishes after response.created', async (t) => {
+  const errors = [], transcripts = []
+  const { live, conn } = await connectedRealtime(t, {
+    onError: reason => errors.push(reason), onTranscript: ({ text }) => transcripts.push(text),
+  })
+  live.setScreenSharing(true)
+  live.setMicActive(true)
+  conn.sendJson({ type: 'input_audio_buffer.committed', item_id: 'item_question' })
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_question' } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed',
+    item_id: 'item_question', transcript: 'Which button did you click?' })
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_question', status: 'failed',
+    status_details: { error: { code: 'insufficient_quota' } } } })
+  await waitUntil(() => transcripts.includes('Which button did you click?') && errors.length === 1)
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请检查额度后重试'])
+  assert.equal(live.ready, true)
+})
+
 test('failed response notices are localized with and without the quota hint', async () => {
   const generic = 'OpenAI Realtime 未能生成回复，请重试'
   const quota = 'OpenAI Realtime 未能生成回复，请检查额度后重试'
@@ -559,6 +630,36 @@ test('a failed response with queued audio reports once and drains without discon
   assert.equal(live.ready, true)
   assert.equal(live.closed, false)
   assert.equal(conn.received.some(m => m.type === 'response.create'), false)
+})
+
+test('a late failure after VAD barge-in leaves the current audio and failure notice intact', async (t) => {
+  const chunks = [], errors = [], transcripts = []
+  const { live, conn } = await connectedRealtime(t, {
+    onAudioChunk: chunk => chunks.push(chunk), onError: reason => errors.push(reason),
+    onTranscript: ({ text }) => transcripts.push(text), onStopAudio: () => 0,
+  })
+  const audio = (id) => ({ type: 'response.output_audio.delta', response_id: id,
+    item_id: id + '_audio', content_index: 0, delta: Buffer.alloc(4800).toString('base64') })
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_old' } })
+  conn.sendJson(audio('resp_old'))
+  await waitUntil(() => chunks.length === 1)
+  conn.sendJson({ type: 'input_audio_buffer.speech_started', item_id: 'item_new' })
+  transcribe(conn, 'item_new', 'New question')
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_new' } })
+  conn.sendJson(audio('resp_old'))
+  conn.sendJson(audio('resp_new'))
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_old', status: 'failed',
+    status_details: { error: { code: 'insufficient_quota' } } } })
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_new', status: 'failed' } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'failure barrier' })
+  await waitUntil(() => transcripts.includes('failure barrier'))
+  assert.deepEqual(chunks.map(chunk => chunk.itemId), ['resp_old_audio', 'resp_new_audio'])
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+  assert.equal(live.speaking, true)
+  assert.equal(live.notifyPlaybackEnded(chunks[0]), false)
+  assert.equal(live.notifyPlaybackEnded(chunks[1]), true)
+  assert.equal(live.speaking, false)
+  assert.equal(live.ready, true)
 })
 
 test('a final renderer receipt arriving before response.done still drains the turn', async (t) => {
@@ -1118,6 +1219,94 @@ test('an obsolete failed follow-up cannot report a failure for the newer request
   click('new')
   assert.equal((await result('new')).reason, 'mock_review')
   assert.deepEqual(proposals, ['original', 'save', 'new'])
+})
+
+test('a stale follow-up response retains its failure ownership when done omits metadata', async (t) => {
+  const { live, conn, click, result, transcripts, request: first } = await requestedFollowUp(t)
+  const errors = []
+  live.handlers.onError = reason => errors.push(reason)
+  transcribe(conn, 'item_next', 'Click Save.')
+  click('save')
+  assert.equal((await result('save')).reason, 'mock_review')
+  const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_old', metadata: first.response.metadata } })
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_old', status: 'failed' } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'old failure barrier' })
+  await waitUntil(() => transcripts.includes('old failure barrier'))
+  assert.deepEqual(errors, [])
+  conn.sendJson({ type: 'response.created', response: { id: 'resp_current', metadata: next.response.metadata } })
+  conn.sendJson({ type: 'response.done', response: { id: 'resp_current', metadata: next.response.metadata, status: 'failed' } })
+  await waitUntil(() => errors.length === 1)
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+})
+
+for (const doneOrder of ['obsolete first', 'current first']) {
+  test(`a late obsolete follow-up cannot replace the active response — ${doneOrder}`, async (t) => {
+    const { live, conn, click, result, proposals, transcripts, request: first } = await requestedFollowUp(t)
+    const errors = [], chunks = []
+    let turns = 0
+    live.handlers.onError = reason => errors.push(reason)
+    live.handlers.onAudioChunk = chunk => chunks.push(chunk)
+    live.handlers.onTurnComplete = () => turns++
+    transcribe(conn, 'item_next', 'Click Save.')
+    click('save')
+    assert.equal((await result('save')).reason, 'mock_review')
+    const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
+    const obsolete = { id: 'resp_obsolete', metadata: first.response.metadata }
+    const current = { id: 'resp_current', metadata: next.response.metadata }
+    conn.sendJson({ type: 'response.created', response: current })
+    conn.sendJson({ type: 'response.created', response: obsolete })
+    for (const response of [obsolete, current]) {
+      conn.sendJson({ type: 'response.output_audio.delta', response_id: response.id,
+        item_id: response.id + '_audio', content_index: 0, delta: Buffer.alloc(4800).toString('base64') })
+    }
+    const before = turns
+    for (const response of doneOrder === 'obsolete first' ? [obsolete, current] : [current, obsolete]) {
+      conn.sendJson({ type: 'response.done', response: { ...response, status: 'failed',
+        status_details: { error: { code: response === current ? 'insufficient_quota' : 'server_error' } } } })
+    }
+    conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'done barrier' })
+    await waitUntil(() => transcripts.includes('done barrier'))
+    assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请检查额度后重试'])
+    assert.equal(turns, before + 1)
+    assert.equal(live.responseActive, false)
+    assert.deepEqual(chunks.map(chunk => chunk.itemId), ['resp_current_audio'])
+    assert.equal(live.notifyPlaybackEnded(chunks[0]), true)
+    transcribe(conn, 'item_retry', 'Click Save.')
+    click('new')
+    assert.equal((await result('new')).reason, 'mock_review')
+    assert.deepEqual(proposals, ['original', 'save', 'new'])
+  })
+}
+
+test('a stale tool reply arriving during the current response is rejected once without retiring that response', async (t) => {
+  const { live, conn, click, result, proposals, transcripts, request: first } = await requestedFollowUp(t)
+  const errors = []
+  live.handlers.onError = reason => errors.push(reason)
+  transcribe(conn, 'item_next', 'Click Save.')
+  click('save')
+  assert.equal((await result('save')).reason, 'mock_review')
+  const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
+  const current = { id: 'resp_current', metadata: next.response.metadata }
+  const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
+  const obsolete = { id: 'resp_obsolete', metadata: first.response.metadata }
+  const item = { id: 'fc_obsolete', call_id: 'call_obsolete', type: 'function_call', status: 'completed',
+    name: LIVE_TOOL_NAME, arguments: JSON.stringify({ frameId, goal: 'Click Save', actions: [{ name: 'click', x: 700, y: 500 }] }) }
+  const done = { type: 'response.done', response: { id: obsolete.id, status: 'completed', output: [item] } }
+  conn.sendJson({ type: 'response.created', response: current })
+  conn.sendJson({ type: 'response.created', response: obsolete })
+  conn.sendJson(done)
+  conn.sendJson(done)
+  conn.sendJson({ type: 'response.done', response: { ...current, status: 'failed' } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'tool replay barrier' })
+  await waitUntil(() => transcripts.includes('tool replay barrier'))
+  const rejected = await result(item.call_id).catch(() => null)
+  assert.equal(rejected?.reason, 'read_only_follow_up')
+  assert.equal(rejected?.executed, false)
+  assert.equal(conn.received.filter(m => m.item?.call_id === item.call_id).length, 1)
+  assert.deepEqual(proposals, ['original', 'save'])
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+  assert.equal(live.responseActive, false)
 })
 
 test('OpenAI ignores an obsolete tool reply without retiring the current request', async (t) => {

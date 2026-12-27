@@ -354,12 +354,15 @@ export class OpenAiRealtimeSession {
   #apiKey
   #followUp = new LiveFollowUpGuard()
   #seenInputIds = new Set()
+  #seenResponseIds = new Set()
+  #ignoredFollowUpIds = new Set()
   #awaitingSharedSpeech = false
   #speechItemId = null
   #pendingInput = null
   #heldCall = null
   #followUpRequestId = null
   #readOnlyResponse = false
+  #responseSuperseded = false
 
   status() {
     return {
@@ -496,11 +499,14 @@ export class OpenAiRealtimeSession {
     this.needsToolResponseCreate = false
     this.#followUp = new LiveFollowUpGuard()
     this.#seenInputIds.clear()
+    this.#seenResponseIds.clear()
+    this.#ignoredFollowUpIds.clear()
     this.#awaitingSharedSpeech = false
     this.#speechItemId = null
     this.#pendingInput = null
     this.#followUpRequestId = null
     this.#readOnlyResponse = false
+    this.#responseSuperseded = false
     this.awaitingUserInput = false
     this.responseBlocked = false
     this.transcriptBuffers.clear()
@@ -951,7 +957,10 @@ export class OpenAiRealtimeSession {
       const wasReady = this.liveGoal.cancelResume()
       if (this.screenSharing && !this.liveGoal.paused && !this.pendingCalls.size) this.liveGoal.clear()
       // A later utterance cannot release a response to the previous one.
-      if (this.responseActive) this.#readOnlyResponse = true
+      if (this.responseActive) {
+        this.#readOnlyResponse = true
+        this.#responseSuperseded = true
+      }
       if (this.#followUpRequestId || this.responseActive || this.#pendingInput) this.#followUp.waitForInput()
       this.#followUpRequestId = null
       this.#finishHeldCall(false)
@@ -994,11 +1003,20 @@ export class OpenAiRealtimeSession {
 
     if (type === 'response.created') {
       const responseId = event.response?.id || null
-      if (responseId && (responseId === this.activeResponseId || this.cancelledResponseIds.has(responseId))) return
+      if (responseId && (this.#seenResponseIds.has(responseId) || this.cancelledResponseIds.has(responseId))) return
+      if (responseId) this.#seenResponseIds.add(responseId)
+      const staleFollowUp = this.#staleFollowUp(event.response)
+      // A late, identified follow-up must not take over a newer response.
+      if (staleFollowUp && this.responseActive) {
+        if (responseId) this.#ignoredFollowUpIds.add(responseId)
+        this.#rememberCancelledResponse(responseId)
+        return
+      }
       this.activeResponseId = responseId
+      this.#responseSuperseded = staleFollowUp
       // Transcription may finish after response.created. Only the matching
       // committed input can release a proposal for this response.
-      this.#readOnlyResponse = this.#staleFollowUp(event.response) || (this.#followUp.readOnly && !this.#pendingInput)
+      this.#readOnlyResponse = staleFollowUp || (this.#followUp.readOnly && !this.#pendingInput)
       this.responseBlocked = this.awaitingUserInput
       this.responseActive = true
       return
@@ -1059,6 +1077,7 @@ export class OpenAiRealtimeSession {
     if (type === 'response.cancelled' || type === 'response.canceled') {
       const responseId = event.response?.id || event.response_id || null
       if (responseId) this.#rememberCancelledResponse(responseId)
+      this.#ignoredFollowUpIds.delete(responseId)
       if (!responseId || responseId === this.activeResponseId) {
         this.responseActive = false
         this.activeResponseId = null
@@ -1114,11 +1133,25 @@ export class OpenAiRealtimeSession {
 
   #handleResponseDone(event, sessionId) {
     const response = event.response
-    if (!response?.id || response.id !== this.activeResponseId || this.cancelledResponseIds.has(response.id)) return
-    const staleFollowUp = this.#staleFollowUp(response)
-    this.#readOnlyResponse ||= staleFollowUp
+    if (!response?.id) return
+    if (this.#ignoredFollowUpIds.delete(response.id)) {
+      // Reject obsolete tool calls on the wire without touching the active turn.
+      if (response.status === 'completed' && this.ready && Array.isArray(response.output)) {
+        for (const item of response.output) {
+          if (item?.type !== 'function_call' || (item.status != null && item.status !== 'completed')) continue
+          const callId = typeof item.call_id === 'string' ? item.call_id.trim() : ''
+          if (!callId || this.seenCallIds.has(callId)) continue
+          this.seenCallIds.add(callId)
+          this.#sendFunctionOutput(callId, { status: 'rejected', reason: 'read_only_follow_up', executed: false })
+        }
+      }
+      return
+    }
+    if (response.id !== this.activeResponseId || this.cancelledResponseIds.has(response.id)) return
+    const superseded = this.#responseSuperseded || this.#staleFollowUp(response)
+    this.#readOnlyResponse ||= superseded
     // A late reply to a superseded request must not consume its successor.
-    if (response.metadata?.skydive_follow_up === this.#followUpRequestId) this.#followUpRequestId = null
+    if (!superseded && response.metadata?.skydive_follow_up === this.#followUpRequestId) this.#followUpRequestId = null
 
     // arguments.done also fires for cancelled or incomplete generations.
     // Only the matching final response can authorize an action.
@@ -1131,7 +1164,7 @@ export class OpenAiRealtimeSession {
     this.responseActive = false
     this.activeResponseId = null
     // A superseded response must not present its failure as the current reply.
-    if (response.status === 'failed' && !staleFollowUp) {
+    if (response.status === 'failed' && !superseded) {
       const error = response.status_details?.error
       const quota = error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota'
       this.handlers.onError?.(quota
