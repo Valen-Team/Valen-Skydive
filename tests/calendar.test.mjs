@@ -205,6 +205,28 @@ test('relative time, meridiem, and timezone ambiguity emit structured warnings',
   assert.ok(d3.warnings.some((w) => w.code === 'timezone-ambiguous'))
 })
 
+test('minutes in a Chinese clock time are not used as the event duration', () => {
+  const cases = [
+    ['明天下午3点15分开会', '15:15', '16:15'],
+    ['明天下午3时15分开会', '15:15', '16:15'],
+    ['明天下午3:15分开会', '15:15', '16:15'],
+    ['明天上午9点05分开会', '09:05', '10:05'],
+    ['明天下午3点15分开会30分钟', '15:15', '15:45'],
+    ['明天下午3点15分开会30分', '15:15', '15:45'],
+    ['明天下午3点15分开会2小时', '15:15', '17:15'],
+    ['明天下午3点15分开会半小时', '15:15', '15:45'],
+    // Durations and ranges that already worked
+    ['明天下午3点开30分钟的会', '15:00', '15:30'],
+    ['明天下午3点开会30分', '15:00', '15:30'],
+    ['明天下午3点15分到4点30分开会', '15:15', '16:30'],
+    ['明天下午3时15分至4时30分开会', '15:15', '16:30'],
+  ]
+  for (const [text, startTime, endTime] of cases) {
+    const [draft] = extractCalendarDrafts({ text, now: new Date('2026-05-11T04:00:00Z'), timeZone: 'Asia/Shanghai' })
+    assert.deepEqual([draft.startTime, draft.endTime], [startTime, endTime], text)
+  }
+})
+
 test('Chinese events, overnight cross-day, all-day multi-day, reminders, and UTF-8 .ics folding', () => {
   // 1. Chinese timed event with location and attendees
   const [cn] = extractCalendarDrafts({
