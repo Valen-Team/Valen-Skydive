@@ -28,7 +28,26 @@ const notRequestPtEs = new RegExp('(?<![\\p{L}])(?:' + [
   'esper[ae]|cancel[ae]|par[ae] tudo|deix[ae]|deja|melhor|mejor|desist[oi]|esque[cç][ea]|olv[ií]d(?:a|al[oa]|ate)|sozinh[oa]|sol[oa]|foi|fue|já|ya|está|estava|estaba|deu|funcion(?:ou|ó|a)|né|verdad|certo',
   '(?:no|o) (?:l[aoe]s?|el|no|me|te|se|era|quiero|envíes|hagas)',
 ].join('|') + ')(?![\\p{L}])|(?<![\\p{L}])(?:que|quê|qué|qual|quais|cuál(?:es)?|quem|quién|onde|dónde)$', 'iu')
-const danglingPtEs = /^(?:o|a|os|as|el|la|los|las|um|uma|un|una|em|en|no|na|nos|nas|de|do|da|del|para|por|e|y|com|con)$/i
+const danglingPtEs = /^(?:o|a|os|as|el|la|los|las|um|uma|un|una|em|en|no|na|nos|nas|de|do|da|dos|das|del|para|por|e|y|com|con|sobre|ao|aos|à|às)$/iu
+const ptEsValue = /^(?:pesquis(?:a|e|ar)|procur(?:a|e|ar)|busc(?:a|á|ar)|busque|digit(?:a|e|ar)|escrev(?:a|e|er)|escrib(?:e|í|a|ir)) /iu
+const withdrawalTailPtEs = /(?:^| )(?:de jeito nenhum|de ninguna manera|aguard[ae]|pera ?aí|un momento)$/iu
+const questionTailPtEs = / (?:o que aconteceu|qu[eé] (?:pas[óo]|hiciste|opci[oó]n elegiste)|(?<! que )voc[eê] (?:abriu|clicou|fechou|tem certeza)|qual (?:é )?a próxima etapa|quanto tempo leva|cu[aá]nto tiempo tarda|est[aá]s segur[oa])$/iu
+
+// ASR may join two operations without punctuation. Split only when the
+// next words start a known operation, not when the target contains "e/y".
+// A text or search value can itself contain a conjunction.
+function localizedClauses(command) {
+  return command.split(', ').flatMap((part) => {
+    const [first, ...rest] = part.split(/ (e|y) /iu)
+    const clauses = [first]
+    for (let i = 0; i < rest.length; i += 2) {
+      const next = rest[i + 1]
+      if (!ptEsValue.test(clauses.at(-1)) && goalPtEs.test(next + ' label')) clauses.push(next)
+      else clauses[clauses.length - 1] += ' ' + rest[i] + ' ' + next
+    }
+    return clauses
+  })
+}
 const auxiliaries = new Set(['was', 'were', 'is', 'has', 'had'])
 const questionAuxiliaries = new Set([...auxiliaries, 'do', 'does', 'did', 'are', 'can', 'could', 'will', 'would', 'have'])
 const subjects = new Set(['i', 'you', 'it', 'we', 'they', 'this', 'that'])
@@ -66,11 +85,12 @@ function explicitRequest(command) {
     const target = command.toLowerCase().replace(/^\w+ (?:a |the )?(?:new )?/, '').split(' ', 1)[0]
     return verb === 'take' ? target === 'screenshot' : ['folder', 'file', 'document'].includes(target)
   }
-  const parts = command.split(', ')
   // Every clause must be a complete request, not just the first.
-  if (goalPtEs.test(parts[0])) return parts.every((clause) => {
+  if (goalPtEs.test(command)) return localizedClauses(command).every((clause) => {
     const target = goalPtEs.exec(clause)?.[1].trim()
-    return !!target && !unfinished(clause) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(clause)
+    return !!target && !unfinished(clause) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(clause) &&
+      !spokenQuestion(clause, 0) &&
+      (ptEsValue.test(clause) || !withdrawalTailPtEs.test(target))
   })
   if (voicePreview(command)) return true
   // Reuse the offline grammar for gestures, coordinates and key sequences.
@@ -92,9 +112,13 @@ function spokenQuestion(part, index) {
   // Bare question tails after an action can lose their punctuation. Do not
   // mistake a search term, dictated value or relative target for a question.
   const ptEsTarget = goalPtEs.exec(subject)?.[1].trim()
-  const ptEsValue = /^(?:pesquis(?:a|e|ar)|procur(?:a|e|ar)|busc(?:a|á|ar)|busque|digit(?:a|e|ar)|escrev(?:a|e|er)|escrib(?:e|í|a|ir)) /iu.test(subject)
-  if (ptEsTarget && !ptEsValue &&
-      / (?:o que aconteceu|qu[eé] (?:pas[óo]|hiciste)|(?<! que )voc[eê] (?:abriu|clicou|fechou))$/iu.test(ptEsTarget)) return true
+  if (ptEsTarget && !ptEsValue.test(subject)) {
+    if (questionTailPtEs.test(ptEsTarget)) return true
+    // A spoken question can start with an infinitive and end with a report
+    // about its effect ("Clicar em Salvar abre o menu").
+    if (/^(?:clicar|abrir|fechar|tocar|selecionar|pulsar|cerrar|seleccionar) /iu.test(subject) &&
+        / (?:abre|fecha|cierra) (?:o|a|os|as|el|la|los|las) .+$/iu.test(ptEsTarget)) return true
+  }
   if (questionKind(subject) || /啥|哪[里儿项]|第几|还是|对吧|(?:对不对|了吧|[哪谁][啊呀]?)$/.test(subject)) return true
   // ASR often drops the break before a follow-up ("Click Save did it work").
   const words = subject.toLowerCase().match(/[a-z]+/g) ?? []
@@ -131,6 +155,8 @@ function maskControlLabel(clause) {
 }
 
 function classifySpeech(text, paused, { final = false } = {}) {
+  // Canonically equivalent speech must have the same authorization result.
+  text = text.normalize('NFC')
   // Only a completed final utterance may release a paused Live turn via one-breath
   // correction + continue; unmarked fragments can still end in a question.
   if (paused && final) {

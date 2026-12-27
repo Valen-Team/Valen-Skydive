@@ -889,6 +889,15 @@ for (const text of [
   'Completed.',
   'Uh',
   'Can you tell me which button you clicked?',
+  'Abra a agenda na\u0303o',
+  'Abra a agenda de jeito nenhum',
+  'Abra a agenda aguarde',
+  'Clique em Salvar qual a próxima etapa',
+  'Pode clicar em Salvar você tem certeza?',
+  'Abra a agenda, clique em um dos',
+  'Abra a agenda e selecione a primeira das',
+  'Abre la agenda y haz clic sobre',
+  'Abre la agenda qué opción elegiste',
 ]) {
   test(`OpenAI keeps ambiguous speech and questions after interruption read-only — ${text}`, async (t) => {
     const pending = Promise.withResolvers()
@@ -909,6 +918,24 @@ for (const text of [
     click('new')
     assert.equal((await result('new')).reason, 'mock_review')
     assert.deepEqual(proposals, ['original', 'new'])
+  })
+}
+
+for (const text of ['Clique em "Não"', 'Digite "aguarde de jeito nenhum"', 'Busca cuánto tiempo tarda el vuelo']) {
+  test(`OpenAI still sends literal localized requests for review after interruption — ${text}`, async (t) => {
+    const pending = Promise.withResolvers()
+    const { live, conn, result, click, proposals } = await followUpSession(t, pending)
+    click('original')
+    await waitUntil(() => proposals.length === 1)
+    live.interrupt('barge_in')
+    assert.equal((await result('original')).status, 'cancelled')
+    pending.resolve({ status: 'executed', executed: true, verified: true })
+    transcribe(conn, 'request', text)
+    click('fresh')
+    const out = await result('fresh')
+    assert.deepEqual(proposals, ['original', 'fresh'])
+    assert.equal(out.reason, 'mock_review')
+    assert.equal(out.executed, false)
   })
 }
 

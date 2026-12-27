@@ -75,3 +75,51 @@ test('compound and polite commands still qualify, with quoted questions or withd
     'Por favor, pode abrir a janela se der?',
   ]) assert.equal(readOnlyAfterInterruption(text), true, text)
 })
+
+test('canonical equivalents of a withdrawal stay read-only after interruption', () => {
+  for (const text of ['Abra a agenda não', 'Clique em Salvar, não', 'Abre la agenda jamás']) {
+    assert.equal(readOnlyAfterInterruption(text.normalize('NFC')), true, text)
+    assert.equal(readOnlyAfterInterruption(text.normalize('NFD')), true, text)
+  }
+})
+
+test('explicit withdrawals and pauses are not new localized requests', () => {
+  for (const text of [
+    'Abra a agenda de jeito nenhum', 'Abra a agenda aguarde', 'Abra a agenda pera aí',
+    'Abre la agenda de ninguna manera', 'Abre la agenda aguarda', 'Abre la agenda un momento',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
+test('a localized command-shaped ASR question is not authorization', () => {
+  for (const text of [
+    'Clicar em Salvar abre o menu', 'Abrir a calculadora quanto tempo leva',
+    'Clique em Salvar qual a próxima etapa', 'Pode clicar em Salvar você tem certeza?',
+    'Abre la agenda qué opción elegiste', 'Abrir la calculadora cuánto tiempo tarda',
+    'Puedes hacer clic en Guardar estás seguro?',
+    'Clique em Salvar o que aconteceu e feche a janela',
+    'Abre la agenda qué opción elegiste y cierra la ventana',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
+test('incomplete coordinated requests cannot release the gate', () => {
+  for (const text of [
+    'Abra a agenda, clique em um dos', 'Abra a agenda e clique em um dos',
+    'Abra a agenda e selecione a primeira das', 'Abre la agenda y haz clic sobre',
+    'Abra a agenda e clique em um dos e feche a janela',
+    'Abre la agenda y haz clic sobre y cierra la ventana',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
+test('complete coordinates, quoted labels and literal values remain eligible for review', () => {
+  for (const text of [
+    'Abra a agenda e clique em Salvar', 'Abre la agenda y haz clic en Guardar',
+    'Clique em "Salvar e Fechar"', 'Abra a pasta pão e mel', 'Abre la carpeta pan y vino',
+    'Digite aguarde', 'Escribe un momento', 'Pesquise de jeito nenhum',
+    'Clique em "Não"', 'Clique em "Aguarde"', 'Clique em "De jeito nenhum"',
+    'Haz clic en "Un momento"', 'Digite "aguarde de jeito nenhum"',
+    'Escribe "un momento, qué opción elegiste?"',
+    'Pesquise quanto tempo leva para fermentar pão',
+    'Busca cuánto tiempo tarda el vuelo', 'Digite qual a próxima etapa',
+    'Abra o arquivo que você abriu', 'Abre el archivo que abriste',
+  ]) assert.equal(readOnlyAfterInterruption(text), false, text)
+})
