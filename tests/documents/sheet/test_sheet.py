@@ -514,7 +514,7 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
 
-  def test_csv_encoding_tells_windows_1252_from_chinese(self):
+  def test_csv_encoding_reads_western_chinese_and_utf8(self):
     western = [
       'Nome;Ação de inscrição\nJoão;Não\n', 'João\n', 'Nome;Obs\nJoão;•\n', 'Fruta\nMaçã\n', 'maçãs;ações\n',
       'Descrição,Preço\nMaçã,€ 5\n', 'Índice;N.º\n1;2\n', 'Año;Niño\nJosé;Sí\n', '¿Él?;Ñandú\n', 'Café;é\n',
@@ -532,14 +532,64 @@ class SheetToolTests(unittest.TestCase):
       for text, written_as, expected in cases:
         with self.subTest(text=text, written_as=written_as):
           src.write_bytes(text.encode(written_as))
-          rows, encoding, _, _ = sheet._read_csv_file(src)
+          # Windows-1252 may be byte-for-byte valid GB18030; specify known encoding.
+          requested = 'cp1252' if written_as == 'cp1252' else None
+          rows, encoding, _, _ = sheet._read_csv_file(src, requested)
           self.assertEqual(encoding, expected)
           self.assertEqual(rows, [re.split('[;,]', line) for line in text.splitlines()])
 
       src.write_bytes('Nome;Cidade\nJoão;São Paulo\n'.encode('cp1252'))
       copy_path = tmp_dir / 'copy.csv'
-      sheet.run('sort', [src], copy_path, {'column': 'Nome'})
+      sheet.run('sort', [src], copy_path, {'column': 'Nome', 'encoding': 'cp1252'})
       self.assertIn('João;São Paulo', copy_path.read_text(encoding='utf-8'))
+
+      # The Euro byte before a space is not valid GB18030, so auto-reading is safe.
+      src.write_bytes('Descrição,Preço\nMaçã,€ 5\n'.encode('cp1252'))
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'cp1252')
+      self.assertEqual(result['preview']['rows'], [['Maçã', '€ 5']])
+      auto_copy = tmp_dir / 'auto-copy.csv'
+      sheet.run('sort', [src], auto_copy, {'column': 'Preço'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['Descrição,Preço', 'Maçã,€ 5'])
+
+  def test_dual_valid_csv_keeps_chinese_and_allows_explicit_western(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      original = b'ID,Material\n1,USB\xe9_\n'
+      src.write_bytes(original)
+
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'gb18030')
+      self.assertEqual(result['preview']['rows'], [['1', 'USB開']])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      auto_copy = Path(tmp) / 'auto.csv'
+      result = sheet.run('sort', [src], auto_copy, {'column': 'ID'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['ID,Material', '1,USB開'])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      for encoding, expected in (('gb18030', 'USB開'), ('cp1252', 'USBé_')):
+        with self.subTest(encoding=encoding):
+          dest = Path(tmp) / f'{encoding}.csv'
+          result = sheet.run('sort', [src], dest, {'column': 'ID', 'encoding': encoding})
+          self.assertEqual(result['preview']['firstRows'], [['1', expected]])
+          self.assertEqual(dest.read_text(encoding='utf-8').splitlines(), ['ID,Material', f'1,{expected}'])
+      self.assertEqual(src.read_bytes(), original)
+
+  def test_csv_explicit_encoding_applies_to_readonly_and_rejects_invalid_input(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      src.write_bytes('ID;Material\n1;USBé_\n'.encode('cp1252'))
+      result = sheet.run('filter', [src], None, {
+        'encoding': 'windows-1252',
+        'filters': [{'column': 'Material', 'op': 'eq', 'value': 'USBé_'}],
+      })
+      self.assertEqual(result['preview']['rows'], [['1', 'USBé_']])
+      for encoding, code in (('utf-8', 'INVALID_INPUT'), ('unknown', 'INVALID_OPTIONS')):
+        with self.subTest(encoding=encoding):
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': encoding})
+          self.assertEqual(ctx.exception.code, code)
 
   def test_ambiguous_csv_encoding_keeps_gb18030_and_warns(self):
     with tempfile.TemporaryDirectory() as tmp:
