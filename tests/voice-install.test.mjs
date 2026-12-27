@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { modelFiles, modelName } from '../desktop/speech.mjs'
 import { getSpeechPack, probeSpeechPackSources } from '../desktop/speech-packs.mjs'
@@ -129,7 +129,7 @@ test('desktop CLI cancellation leaves a digest-bound partial for the next proces
   const script = fileURLToPath(new URL('../tools/voice-install.mjs', import.meta.url))
   for (const request of ['initial', 'bytes=3-']) {
     const child = promisify(execFile)(process.execPath, [
-      '--import', fixture, script, '--pack', 'zh-en', '--resume', '--source', 'direct',
+      '--import', pathToFileURL(fixture).href, script, '--pack', 'zh-en', '--resume', '--source', 'direct',
     ], {
       env: { ...process.env, HOME: home, USERPROFILE: home, SKYDIVE_VOICE_INSTALL_IPC: '1', SKYDIVE_GITHUB_MIRRORS: '', SKYDIVE_VOICE_URL: '' },
       timeout: 10000,
