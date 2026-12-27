@@ -5,7 +5,16 @@ import { macAxApi } from './ax-macos.mjs'
 import { isWaylandSession } from './wayland.mjs'
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
 const UNSUPPORTED_DRAG_KINDS = new Set(['browser-background-media', 'selected-text'])
+
+function isPathWithinRoot(targetPath, rootDir, platform = process.platform) {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  const target = platform === 'win32' ? String(targetPath).toLowerCase() : String(targetPath)
+  const root = platform === 'win32' ? String(rootDir).toLowerCase() : String(rootDir)
+  const rel = pathApi.relative(root, target)
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + pathApi.sep) && !pathApi.isAbsolute(rel))
+}
 
 function validRect(r) {
   return Boolean(
@@ -138,6 +147,7 @@ export function validateDropFiles(
     realpath = fs.realpathSync,
     allowDirectories = false,
     allowedRoots = null,
+    platform = process.platform,
   } = {},
 ) {
   if (!Array.isArray(files) || !files.length) {
@@ -161,7 +171,14 @@ export function validateDropFiles(
     if (typeof raw !== 'string' || !raw.trim() || CONTROL_CHAR_RE.test(raw)) {
       return { ok: false, reason: 'invalid_file_path', error: '文件路径无效' }
     }
-    const resolved = path.resolve(raw)
+    const trimmed = raw.trim()
+    if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(trimmed)) {
+      return { ok: false, reason: 'invalid_file_path', error: '文件路径不能为网络共享或设备路径' }
+    }
+    const resolved = path.resolve(trimmed)
+    if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(resolved)) {
+      return { ok: false, reason: 'invalid_file_path', error: '文件路径不能为网络共享或设备路径' }
+    }
     if (seen.has(resolved)) continue
     let info
     let linkInfo
@@ -183,9 +200,7 @@ export function validateDropFiles(
       return { ok: false, reason: 'file_unresolvable', path: resolved, error: '无法确认真实文件路径' }
     }
     if (normalizedRoots && normalizedRoots.length) {
-      const withinRoot = normalizedRoots.some(
-        (root) => realPath === root || realPath.startsWith(root + path.sep),
-      )
+      const withinRoot = normalizedRoots.some((root) => isPathWithinRoot(realPath, root, platform))
       if (!withinRoot) {
         return {
           ok: false,

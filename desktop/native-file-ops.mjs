@@ -11,6 +11,7 @@ const AX_ERR_SUCCESS = 0
 const MAC_KEY_G = 5
 const MAC_FLAG_CMD_SHIFT = (1 << 20) | (1 << 17)
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
 const GO_TO_FOLDER_RE = /go\s*to\s*(?:the\s*)?folder|前往文件夹|前往目录/i
 const OVERWRITE_ALERT_RE = /already\s+exists|replace\b|overwrite|已存在|替换|覆盖/i
 const SAVE_BUTTON_RE = /^(?:save|export|存储|保存|导出)(?:\.\.\.|…)?$/i
@@ -182,11 +183,18 @@ function guardLive(app, deps, expectedPolicyRevision, backend) {
   return { ok: true }
 }
 
-function validatePathString(filePath, { requireBasename = true } = {}) {
+function validatePathString(filePath, { requireBasename = true, platform = process.platform } = {}) {
   if (typeof filePath !== 'string' || !filePath.trim() || CONTROL_CHAR_RE.test(filePath)) {
     return { ok: false, reason: 'invalid_path', error: '路径为空或包含非法字符' }
   }
-  const resolved = path.resolve(filePath)
+  const trimmed = filePath.trim()
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(trimmed)) {
+    return { ok: false, reason: 'invalid_path', error: '路径不能为网络共享或设备路径' }
+  }
+  const resolved = path.resolve(trimmed)
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(resolved)) {
+    return { ok: false, reason: 'invalid_path', error: '路径不能为网络共享或设备路径' }
+  }
   const dir = path.dirname(resolved)
   const base = path.basename(resolved)
   if (requireBasename && !base) {
@@ -204,16 +212,31 @@ export function verifySavedFile(filePath, options = {}) {
     minBytes = 0,
     modifiedAfterMs = null,
     fsOps = fs,
+    platform = process.platform,
   } = options
 
-  const check = validatePathString(filePath)
+  const check = validatePathString(filePath, { platform })
   if (!check.ok) {
     return { ok: false, outcome: 'failed', reason: check.reason, error: check.error, path: filePath }
   }
 
   let stat
   try {
-    stat = fsOps.statSync(check.resolved)
+    if (typeof fsOps.lstatSync === 'function') {
+      const linkStat = fsOps.lstatSync(check.resolved)
+      if (linkStat.isSymbolicLink()) {
+        return {
+          ok: false,
+          outcome: 'failed',
+          reason: 'saved_target_symlink',
+          error: '目标保存路径为符号链接，已拒绝',
+          path: check.resolved,
+        }
+      }
+      stat = linkStat
+    } else {
+      stat = fsOps.statSync(check.resolved)
+    }
   } catch {
     return {
       ok: false,

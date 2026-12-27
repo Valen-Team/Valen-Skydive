@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { copyFile, lstat, open, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, posix as pathPosix, relative, resolve, win32 as pathWin32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { resolveTarCommand } from '../tools/voice-install.mjs'
@@ -41,6 +41,13 @@ export const MAX_RUNTIME_ARCHIVE_BYTES = 512 * 1024 * 1024
 const MAX_RUNNER_STDOUT_BYTES = 2 * 1024 * 1024
 const OPERATION_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
 const MACOS_SYSTEM_LINKS = new Set(['/tmp', '/var'])
+const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
+
+function assertNotWindowsUncOrDevice(rawPath, platform = process.platform) {
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(String(rawPath || '').trim())) {
+    throw new DocumentServiceError('OUT_OF_BOUNDS', '拒绝访问 Windows 网络共享或设备路径')
+  }
+}
 
 export class DocumentServiceError extends Error {
   constructor(code, message, details = {}) {
@@ -183,9 +190,12 @@ function checkNoSymlinkAncestors(targetPath, { platform = process.platform, stop
   }
 }
 
-function isWithinDir(targetPath, rootDir) {
-  const rel = relative(resolve(rootDir), resolve(targetPath))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+export function isWithinDir(targetPath, rootDir, platform = process.platform) {
+  const pathApi = platform === 'win32' ? pathWin32 : pathPosix
+  const resolvedTarget = platform === 'win32' ? pathApi.resolve(targetPath).toLowerCase() : pathApi.resolve(targetPath)
+  const resolvedRoot = platform === 'win32' ? pathApi.resolve(rootDir).toLowerCase() : pathApi.resolve(rootDir)
+  const rel = pathApi.relative(resolvedRoot, resolvedTarget)
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + pathApi.sep) && !pathApi.isAbsolute(rel))
 }
 
 function assertNoSymlinksInTree(dir) {
@@ -849,7 +859,7 @@ export function createDocumentToolsService({
   function assertAllowedRoot(resolvedPath) {
     if (!Array.isArray(allowedRoots) || !allowedRoots.length) return
     const target = canonicalRoot(resolvedPath)
-    const ok = allowedRoots.some((root) => isWithinDir(target, canonicalRoot(root)))
+    const ok = allowedRoots.some((root) => isWithinDir(target, canonicalRoot(root), platform))
     if (!ok) {
       throw new DocumentServiceError('OUT_OF_BOUNDS', `路径超出允许访问目录: ${basename(resolvedPath)}`)
     }
@@ -890,10 +900,12 @@ export function createDocumentToolsService({
       if (typeof raw !== 'string' || !raw.trim() || raw.includes('\0')) {
         throw new DocumentServiceError('INVALID_INPUT', '无效的文件路径')
       }
+      assertNotWindowsUncOrDevice(raw, platform)
       if (hasParentTraversal(raw)) {
         throw new DocumentServiceError('OUT_OF_BOUNDS', `路径包含越界上级引用: ${raw}`)
       }
       const resolved = resolve(raw)
+      assertNotWindowsUncOrDevice(resolved, platform)
       assertAllowedRoot(resolved)
       checkNoSymlinkAncestors(resolved, { platform })
       const st = await lstat(resolved).catch(() => null)
@@ -1364,10 +1376,12 @@ export function createDocumentToolsService({
     if (typeof rawDest !== 'string' || !rawDest.trim() || rawDest.includes('\0')) {
       throw new DocumentServiceError('INVALID_DESTINATION', '请提供有效的另存路径')
     }
+    assertNotWindowsUncOrDevice(rawDest, platform)
     if (hasParentTraversal(rawDest)) {
       throw new DocumentServiceError('OUT_OF_BOUNDS', '保存路径包含非法上级目录引用')
     }
     const resolved = resolve(rawDest)
+    assertNotWindowsUncOrDevice(resolved, platform)
     checkNoSymlinkAncestors(resolved, { platform })
     const parent = dirname(resolved)
     const parentStat = lstatSync(parent, { throwIfNoEntry: false })
