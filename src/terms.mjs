@@ -4,7 +4,7 @@
 // thing that does not exist on screen. This is the input side of the same class
 // as speech hotwords (speech-hotwords.mjs fixes what ASR misheard; this fixes
 // what the user deliberately called differently). Hints are advisory prompt text
-// injected into requestText on Windows only — validation and dispatch unchanged.
+// for the vision and Valen planners on Windows. Dispatch keeps the original text.
 // Ambiguous bare words (白板 / 待办 / 表格) are intentionally excluded.
 // Sources: Microsoft Learn deprecated-features & Windows 11 version history,
 // plus live Win11 26300 Start-menu checks (2026-12).
@@ -128,16 +128,44 @@ export function standardTerm(name, platform = process.platform) {
 // Colloquial words present in the goal, mapped to their standard names.
 // No hint when the goal already uses the standard name. Capped to stay cheap.
 export function termHints(goal, platform = process.platform, cap = 4) {
-  const table = OS_TABLES[platform]
-  if (!table) return []
-  const low = String(goal ?? '').toLowerCase()
-  const seen = new Set()
-  const out = []
-  for (const [colloq, [standard, note]] of Object.entries(table)) {
-    if (!low.includes(colloq) || seen.has(standard) || low.includes(standard.toLowerCase())) continue
-    seen.add(standard)
-    out.push(note ? `${standard}｜${note}` : standard)
-    if (out.length >= cap) break
+  return matched(goal, OS_TABLES[platform], cap).map(([, standard, note]) =>
+    note ? `${standard}｜${note}` : standard,
+  )
+}
+
+// Compact "colloquial→standard" pairs, for short-prompt fast paths (Valen).
+export function termPairs(goal, platform = process.platform, cap = 4) {
+  return matched(goal, OS_TABLES[platform], cap).map(([colloq, standard]) => `${colloq}→${standard}`)
+}
+
+// Keep literal text and references to tools inside an app (e.g. 选中画笔)
+// out of launcher hints. A bare name or list of names is also a valid query.
+function appReference(text, name) {
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) {
+    const before = text.slice(0, i).trimEnd()
+    const after = text.slice(i + name.length)
+    if (before.endsWith('在') && /^[里中上]/.test(after)) return true
+    if (/(?:打开|启动|运行|调出|进入|切换到|唤起|\bopen|\blaunch)$/.test(before) &&
+        /^(?:$|[\s，。！？、,;；.!?]|然后|并|再|里|中)/.test(after)) return true
   }
-  return out
+  return false
+}
+
+function matched(goal, table, cap) {
+  if (!table || cap <= 0) return []
+  const request = typeof goal === 'string' ? goal : goal?.revisions?.at(-1) ?? goal?.originalRequest
+  const low = String(request ?? '').toLowerCase().trim().replace(/"[^"]*"|'[^']*'|“[^”]*”|「[^」]*」|『[^』]*』/g, '""')
+  const names = low.split(/[\s、，,]+/)
+  const list = names.every((name) => Object.hasOwn(table, name))
+  const seen = new Set()
+  const hits = []
+  for (const [colloq, [standard, note]] of Object.entries(table)) {
+    if (seen.has(standard) || !(list ? names.includes(colloq) : appReference(low, colloq))) continue
+    // 画图 contained in 画图板 is not a separate mention of the standard name.
+    if (low.replaceAll(colloq, ' ').includes(standard.toLowerCase())) continue
+    seen.add(standard)
+    hits.push([colloq, standard, note])
+    if (hits.length >= cap) break
+  }
+  return hits
 }

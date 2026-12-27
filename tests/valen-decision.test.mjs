@@ -830,3 +830,35 @@ test('askValen and queryValen abort stalled res.json() body reads on caller abor
     }
   }
 })
+
+test('planValen adds Windows hints only to the target prompt and preserves the original request', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  let request
+  const send = async (_url, init) => {
+    request = JSON.parse(init.body)
+    return {
+      ok: true,
+      json: async () => ({
+        model: 'valen-2b',
+        answers: [
+          { name: 'target', type: 'bbox', bbox: [0.1, 0.1, 0.2, 0.2], point: [0.15, 0.15], confidence: 0.9 },
+          { name: 'intent', type: 'choice', choice: 'click', probabilities: { click: 0.9 } },
+          { name: 'risky', type: 'predicate', probability: 0.02 },
+        ],
+      }),
+    }
+  }
+  const signal = new AbortController().signal
+  const task = { goal: '打开画板', history: [], config: { desktop: true, instructions: 'Prefer pinned apps' } }
+  await planValen(provider, task, IMAGE, signal, send)
+  assert.equal(request.input[0].content.find((item) => item.type === 'input_text').text, 'User request: 打开画板')
+  const suffix = process.platform === 'win32' ? ' (Windows terms: 画板→画图)' : ''
+  assert.equal(request.questions.find((q) => q.name === 'target').instructions, '打开画板 (Prefer pinned apps)' + suffix)
+  await planValen(provider, { ...task, goal: '输入「画板」' }, IMAGE, signal, send)
+  assert.equal(request.questions.find((q) => q.name === 'target').instructions, '输入「画板」 (Prefer pinned apps)')
+  const goal = { originalRequest: '打开画板', revisions: ['改为打开黑窗口'] }
+  await planValen(provider, { ...task, goal }, IMAGE, signal, send)
+  const revised = request.questions.find((q) => q.name === 'target').instructions
+  assert.doesNotMatch(revised, /画板→画图/)
+  assert.equal(revised.includes('黑窗口→命令提示符'), process.platform === 'win32')
+})
