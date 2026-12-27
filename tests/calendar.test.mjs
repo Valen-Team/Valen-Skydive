@@ -289,6 +289,286 @@ test('Chinese events, overnight cross-day, all-day multi-day, reminders, and UTF
   assert.equal(enOvernight.crossesDay, true)
 })
 
+const extractAt = (selection, now = '2026-12-26T23:00:00Z') =>
+  extractCalendarDrafts({ selection, now: new Date(now), timeZone: 'America/Sao_Paulo' })[0]
+const hasWarning = (draft, code) => draft.warnings.some((w) => w.code === code)
+
+test('a date without a year that already passed moves to next year and says so', () => {
+  for (const text of ['Meeting Jan 5 at 3pm', 'Meeting 5 January at 3pm', '1月5日 15:00 开会']) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, '2027-01-05', text)
+    assert.ok(hasWarning(draft, 'date-year-inferred'), text)
+  }
+  assert.equal(extractAt('Meeting Dec 25').startDate, '2027-12-25')
+  for (const [text, date] of [['Meeting Dec 26', '2026-12-26'], ['Meeting Dec 31', '2026-12-31'], ['Meeting Jan 5, 2026', '2026-01-05']]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, date, text)
+    assert.ok(!hasWarning(draft, 'date-year-inferred'), text)
+  }
+})
+
+test('date ranges can cross the new year', () => {
+  for (const [text, now] of [
+    ['Offsite Dec 30 - Jan 2'],
+    ['Offsite Dec 30 - Jan 2', '2027-01-01T15:00:00Z'],
+    ['Offsite Dec 30 - Jan 2, 2027'],
+    ['12月30日至1月2日 团建'],
+    ['2026年12月30日至1月2日 团建'],
+    ['Férias de 30 de dezembro a 2 de janeiro'],
+  ]) {
+    const draft = extractAt(text, now)
+    assert.deepEqual([draft.startDate, draft.endDate], ['2026-12-30', '2027-01-02'], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+  const past = extractAt('Offsite Jan 5 - 7')
+  assert.deepEqual([past.startDate, past.endDate], ['2027-01-05', '2027-01-07'])
+  assert.ok(hasWarning(past, 'date-year-inferred'))
+})
+
+test('reads Portuguese and Spanish dates and times', () => {
+  const cases = [
+    ['Reunião hoje às 21h', '2026-12-26', '21:00'],
+    ['Reunião amanhã às 15h', '2026-12-27', '15:00'],
+    ['Reunião depois de amanhã às 15:00', '2026-12-28', '15:00'],
+    ['Reunión hoy a las 21:00', '2026-12-26', '21:00'],
+    ['Reunión mañana a las 15:00', '2026-12-27', '15:00'],
+    ['Reunión pasado mañana 3 de la tarde', '2026-12-28', '15:00'],
+    ['Llamada a las 9 de la mañana', '2026-12-26', '09:00'],
+    ['Llamada mañana por la mañana a las 10:00', '2026-12-27', '10:00'],
+    ['Café amanhã 3 da tarde', '2026-12-27', '15:00'],
+    ['Reunião amanhã às 20h da noite', '2026-12-27', '20:00'],
+    ['Reunião amanhã às 15h30min', '2026-12-27', '15:30'],
+    ['Cita mañana a las 9h y 30', '2026-12-27', '09:30'],
+    ['Reunião amanhã às 9h e 10 convidados', '2026-12-27', '09:00'],
+    ['Reunião amanhã às 9h e 30 convidados', '2026-12-27', '09:00'],
+    ['Reunião amanhã com 9 a 11 pessoas', '2026-12-27', null],
+    ['Cita mañana a las 20:00 de la noche', '2026-12-27', '20:00'],
+    ['Festa amanhã às 12 da noite', '2026-12-27', '00:00'],
+    ['Convite amanhã às 15 pessoas', '2026-12-27', null],
+    ['Dentista 12/01/2027 às 09:30', '2027-01-12', '09:30'],
+    ['Entrega 31/12/2026', '2026-12-31', null],
+    ['Dinner 31/12/2026', '2026-12-31', null],
+    ['5 de janeiro 20:00', '2027-01-05', '20:00'],
+    ['Consulta 5 de janeiro de 2027 às 14h30', '2027-01-05', '14:30'],
+    ['Cita 5 de enero de 2027 a las 15:00', '2027-01-05', '15:00'],
+    ['Reunião sexta-feira 14h30', '2027-01-01', '14:30'],
+    ['Reunião segunda-feira 10h', '2026-12-28', '10:00'],
+    ['Reunión el viernes a las 15:00', '2027-01-01', '15:00'],
+    ['Almoço no sábado às 12h', '2026-12-26', '12:00'],
+  ]
+  for (const [text, date, time] of cases) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startDate, draft.startTime], [date, time], text)
+  }
+  for (const text of ['Reunião dia 5 às 15h', 'Reunião na sala 2 às 15h', 'Reunião amanhã às 15', 'Cita mañana a las 15', 'Reunião às 15 horas']) assert.equal(extractAt(text).startTime, '15:00', text)
+  for (const text of ['Reunião das 14h às 16h', 'Reunião das 14 às 16', 'Reunião amanhã às 14h00min até 16h', 'Reunión mañana de 2 a 4 de la tarde']) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime], ['14:00', '16:00'], text)
+  }
+})
+
+test('minutes in a localized clock do not become the event duration', () => {
+  for (const clock of ['14h30', '14h30min', '14h e 30min', '14h y 30min']) {
+    for (const [phrase, endTime] of [
+      [`Reunião amanhã às ${clock}`, '15:30'],
+      [`Reunião amanhã às ${clock} por 45 min`, '15:15'],
+      [`Cita mañana a las ${clock}`, '15:30'],
+      [`Cita mañana a las ${clock} por 45 min`, '15:15'],
+    ]) {
+      const draft = extractAt(phrase)
+      assert.deepEqual([draft.startTime, draft.endTime], ['14:30', endTime], phrase)
+    }
+  }
+  assert.equal(extractAt('Reunião amanhã às 14h de 30min').endTime, '14:30')
+  assert.equal(extractAt('Meeting Jan 5 at 2pm, 45 min').endTime, '14:45')
+})
+
+test('a yearless February 29 resolves to the next actual leap day', () => {
+  for (const [text, now, date] of [
+    ['Meeting Feb 29', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Consulta 29 de fevereiro às 14h', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Cita 29 de febrero a las 14h', '2096-03-01T23:00:00Z', '2104-02-29'],
+    ['Meeting Feb 29', '2028-02-29T12:00:00Z', '2028-02-29'],
+  ]) {
+    const draft = extractAt(text, now)
+    assert.equal(draft.startDate, date, text)
+    assert.equal(hasWarning(draft, 'date-year-inferred'), !now.startsWith(date.slice(0, 4)), text)
+  }
+  const invalid = extractAt('Meeting Feb 29, 2027')
+  assert.equal(invalid.startDate, '2027-02-29')
+  assert.ok(invalid.errors.some((err) => err.code === 'INVALID_START'))
+})
+
+test('does not read ordinary words, durations or an unsigned numeric date as Portuguese or Spanish', () => {
+  for (const text of [
+    'Escolher a segunda opção',
+    'Revisar a sexta parte',
+    'Comprar a terça parte',
+    'Call Domingo about the set, mar and dom',
+    'Finish the 8h shift report',
+    'Reunião de 2h sobre o orçamento',
+    'Meeting 1/12/2027',
+    'Meeting with João in El Paso 1/12/2027',
+  ]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, '2026-12-26', text)
+    assert.equal(draft.allDay, true, text)
+    assert.ok(hasWarning(draft, 'date-inferred-today'), text)
+  }
+})
+
+test('an explicit Portuguese or Spanish hour duration retains its hours', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h por 1h30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 2h', '14:00', '16:00'],
+    ['Reunião amanhã por 2h às 14h', '14:00', '16:00'],
+    ['Cita mañana durante 1h30min a las 14h', '14:00', '15:30'],
+    ['Reunião amanhã de 14h às 16h', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min durante 1h30min', '14:30', '16:00'],
+    ['Cita mañana a las 14h30min por 1h 30 minutos', '14:30', '16:00'],
+    ['Reunião amanhã às 14h por 1h e 30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 1h y 30 minutos', '14:00', '15:30'],
+    ['Reunião amanhã às 14h por 2h e 30 participantes', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min por 45 min', '14:30', '15:15'],
+    ['Meeting tomorrow at 2pm for 45 minutes', '14:00', '14:45'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime], [startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})
+
+test('explicit years on both localized range endpoints and multi-day end dates are preserved', () => {
+  for (const [text, startDate, endDate, startTime, endTime] of [
+    ['Reunião de 10 a 12 de janeiro de 2027 às 14h', '2027-01-10', '2027-01-12', '14:00', '14:00'],
+    ['Reunión del 10 al 12 de enero de 2027 a las 15:00', '2027-01-10', '2027-01-12', '15:00', '15:00'],
+    ['Férias 30 de dezembro de 2026 a 2 de janeiro de 2027', '2026-12-30', '2027-01-02', null, null],
+    ['Viaje 30 de diciembre de 2026 hasta 2 de enero', '2026-12-30', '2027-01-02', null, null],
+    ['Viagem 30 de dezembro de 2026 a 2 de janeiro de 2027, 22h às 1h', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Meeting Dec 30 - Jan 2, 2027, 22:00 - 01:00', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['12月30日至1月2日 22:00-01:00 团建', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Reunião amanhã das 22h às 1h', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+    ['Meeting tomorrow 22:00 - 01:00', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.endTime], [startDate, endDate, startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})
+
+test('localized explicit durations keep spelled-out units, decimal commas and hour-minute totals', () => {
+  for (const [text, endTime] of [
+    ['Reunião amanhã às 14h por 2 horas', '16:00'],
+    ['Reunião amanhã às 14h por 1,5 horas', '15:30'],
+    ['Reunião amanhã às 14h durante 1 hora e 30 minutos', '15:30'],
+    ['Reunião amanhã às 14h por 1 hora e 5 minutos', '15:05'],
+    ['Reunião amanhã às 14h por 2 horas e 30 participantes', '16:00'],
+    ['Reunião amanhã às 14h por 45 minutos', '14:45'],
+    ['Reunião amanhã durante 2 horas às 14h', '16:00'],
+    ['Cita mañana a las 14h por 2 horas', '16:00'],
+    ['Cita mañana a las 14h durante 1,5 horas', '15:30'],
+    ['Cita mañana a las 14h durante 1 hora y 30 minutos', '15:30'],
+    ['Cita mañana durante 45 minutos a las 14h', '14:45'],
+    ['Reunião amanhã às 14 horas', '15:00'],
+    ['Meeting tomorrow at 2pm for 2 hours', '16:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime, draft.errors], ['14:00', endTime, []], text)
+  }
+})
+
+test('invalid localized clock or range endpoints do not silently become a valid event', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h99', '14:99', null],
+    ['Reunião amanhã das 14h às 25h', '14:00', '25:00'],
+    ['Cita mañana de 14h a 25h', '14:00', '25:00'],
+    ['Reunião amanhã das 25h às 14h', '25:00', '14:00'],
+    ['Cita mañana a las 14:99', '14:99', null],
+    ['Reunião amanhã às 25 horas', '25:00', null],
+    ['Reunião amanhã das 14h às 14h99', '14:00', '14:99'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, startTime, endTime], text)
+    assert.ok(draft.errors.length, text)
+  }
+  const overnight = extractAt('Reunião amanhã das 22h às 1h')
+  assert.deepEqual([overnight.startTime, overnight.endTime, overnight.errors], ['22:00', '01:00', []])
+})
+
+test('a clock after a date separator is not a second date or a time range', () => {
+  for (const [clock, expected] of [['00:30', '00:30'], ['10:30', '10:30'], ['10 am', '10:00']]) {
+    const draft = extractAt('Meeting Feb 5 - ' + clock)
+    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.errors],
+      ['2027-02-05', '2027-02-05', expected, []])
+  }
+})
+
+test('impossible dates never default to today, even for all-day reminders', () => {
+  for (const [text, expected] of [
+    ['Reunião 31 de fevereiro de 2027 às 14h', '2027-02-31'],
+    ['Reunión 29 de febrero de 2027', '2027-02-29'],
+    ['Reunião 31/02/2027', '2027-02-31'],
+  ]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, expected)
+    assert.ok(draft.errors.length)
+    assert.ok(!hasWarning(draft, 'date-inferred-today'))
+    const [reminder] = extractCalendarDrafts({ text, defaultKind: 'reminder' })
+    assert.equal(reminder.dueDate, expected)
+    assert.ok(reminder.errors.length)
+  }
+})
+
+test('unresolvable localized date ranges retain invalid endpoints for correction rather than collapsing', () => {
+  for (const [text, startSuffix, endSuffix] of [
+    ['Reunião de 12 a 10 de janeiro de 2027 às 14h', '-01-12', '-01-10'],
+    ['Férias de 28 de fevereiro a 31 de fevereiro', '-02-28', '-02-31'],
+    ['2027-02-28 to 2027-02-31', '-02-28', '-02-31'],
+    ['Feb 28-31, 2027', '-02-28', '-02-31'],
+    ['2027年2月28日至2月31日', '-02-28', '-02-31'],
+    ['Viaje de 31 de febrero a 2 de marzo', '-02-31', '-03-02'],
+    ['Férias de 31 de dezembro de 2027 a 2 de janeiro de 2027', '-12-31', '-01-02'],
+  ]) {
+    const draft = extractAt(text)
+    assert.ok(draft.startDate.endsWith(startSuffix), text)
+    assert.ok(draft.endDate.endsWith(endSuffix), text)
+    assert.ok(draft.errors.length, text)
+  }
+})
+
+test('an invalid localized calendar range cannot be saved until its invalid field is repaired', async () => {
+  const provider = createMockProvider()
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'darwin', provider, now: () => new Date('2026-12-26T23:00:00Z'), timeZone: 'America/Sao_Paulo',
+    saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: '/tmp/fixture.ics' } },
+  })
+  for (const [text, repair] of [
+    ['Reunião 31 de fevereiro de 2027 às 14h', { startDate: '2027-02-28', endDate: '2027-02-28' }],
+    ['Reunião amanhã das 14h às 25h', { endTime: '16:00' }],
+    ['Reunião amanhã às 14h99', { startTime: '14:30' }],
+    ['Férias de 28 de fevereiro a 31 de fevereiro', { endDate: '2027-03-01' }],
+  ]) {
+    let state = await session.request({ action: 'extract', text })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    state = await session.request({ action: 'update', patch: { title: 'Revised fixture title' } })
+    assert.ok(state.draft.errors.length, text)
+    await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: state.revision, approved: true }),
+      (err) => err.code === 'VALIDATION_ERROR')
+    state = await session.request({ action: 'update', patch: { [Object.keys(repair)[0]]: '' } })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    for (const [field, value] of Object.entries(repair)) {
+      state = await session.request({ action: 'update', patch: { [field]: value } })
+    }
+    assert.deepEqual(state.draft.errors, [], text)
+    assert.ok(state.ics.length, text)
+  }
+  assert.deepEqual(saved, [])
+  assert.deepEqual(provider.created, [])
+})
+
 test('same-name calendars refuse ambiguous title-only selection and resolve unambiguously by calendarId', () => {
   const tagged = tagDuplicateCalendars(sameNameCals)
   assert.equal(tagged[0].duplicateName, true)
@@ -805,249 +1085,4 @@ test('non-macOS platforms fall back cleanly to .ics preview and Save As without 
   assert.equal(icsRes.status, 'saved')
   assert.equal(saved.length, 1)
   assert.match(saved[0].content, /BEGIN:VTODO/)
-})
-
-const extractAt = (selection, now = '2026-12-26T23:00:00Z') =>
-  extractCalendarDrafts({ selection, now: new Date(now), timeZone: 'America/Sao_Paulo' })[0]
-const hasWarning = (draft, code) => draft.warnings.some((w) => w.code === code)
-
-test('a date without a year that already passed moves to next year and says so', () => {
-  for (const text of ['Meeting Jan 5 at 3pm', 'Meeting 5 January at 3pm', '1月5日 15:00 开会']) {
-    const draft = extractAt(text)
-    assert.equal(draft.startDate, '2027-01-05', text)
-    assert.ok(hasWarning(draft, 'date-year-inferred'), text)
-  }
-  assert.equal(extractAt('Meeting Dec 25').startDate, '2027-12-25')
-  for (const [text, date] of [['Meeting Dec 26', '2026-12-26'], ['Meeting Dec 31', '2026-12-31'], ['Meeting Jan 5, 2026', '2026-01-05']]) {
-    const draft = extractAt(text)
-    assert.equal(draft.startDate, date, text)
-    assert.ok(!hasWarning(draft, 'date-year-inferred'), text)
-  }
-})
-
-test('date ranges can cross the new year', () => {
-  for (const [text, now] of [
-    ['Offsite Dec 30 - Jan 2'],
-    ['Offsite Dec 30 - Jan 2', '2027-01-01T15:00:00Z'],
-    ['Offsite Dec 30 - Jan 2, 2027'],
-    ['12月30日至1月2日 团建'],
-    ['2026年12月30日至1月2日 团建'],
-    ['Férias de 30 de dezembro a 2 de janeiro'],
-  ]) {
-    const draft = extractAt(text, now)
-    assert.deepEqual([draft.startDate, draft.endDate], ['2026-12-30', '2027-01-02'], text)
-    assert.deepEqual(draft.errors, [], text)
-  }
-  const past = extractAt('Offsite Jan 5 - 7')
-  assert.deepEqual([past.startDate, past.endDate], ['2027-01-05', '2027-01-07'])
-  assert.ok(hasWarning(past, 'date-year-inferred'))
-})
-
-test('reads Portuguese and Spanish dates and times', () => {
-  const cases = [
-    ['Reunião hoje às 21h', '2026-12-26', '21:00'],
-    ['Reunião amanhã às 15h', '2026-12-27', '15:00'],
-    ['Reunião depois de amanhã às 15:00', '2026-12-28', '15:00'],
-    ['Reunión hoy a las 21:00', '2026-12-26', '21:00'],
-    ['Reunión mañana a las 15:00', '2026-12-27', '15:00'],
-    ['Reunión pasado mañana 3 de la tarde', '2026-12-28', '15:00'],
-    ['Llamada a las 9 de la mañana', '2026-12-26', '09:00'],
-    ['Llamada mañana por la mañana a las 10:00', '2026-12-27', '10:00'],
-    ['Café amanhã 3 da tarde', '2026-12-27', '15:00'],
-    ['Reunião amanhã às 20h da noite', '2026-12-27', '20:00'],
-    ['Reunião amanhã às 15h30min', '2026-12-27', '15:30'],
-    ['Cita mañana a las 9h y 30', '2026-12-27', '09:30'],
-    ['Reunião amanhã às 9h e 10 convidados', '2026-12-27', '09:00'],
-    ['Reunião amanhã às 9h e 30 convidados', '2026-12-27', '09:00'],
-    ['Reunião amanhã com 9 a 11 pessoas', '2026-12-27', null],
-    ['Cita mañana a las 20:00 de la noche', '2026-12-27', '20:00'],
-    ['Festa amanhã às 12 da noite', '2026-12-27', '00:00'],
-    ['Convite amanhã às 15 pessoas', '2026-12-27', null],
-    ['Dentista 12/01/2027 às 09:30', '2027-01-12', '09:30'],
-    ['Entrega 31/12/2026', '2026-12-31', null],
-    ['Dinner 31/12/2026', '2026-12-31', null],
-    ['5 de janeiro 20:00', '2027-01-05', '20:00'],
-    ['Consulta 5 de janeiro de 2027 às 14h30', '2027-01-05', '14:30'],
-    ['Cita 5 de enero de 2027 a las 15:00', '2027-01-05', '15:00'],
-    ['Reunião sexta-feira 14h30', '2027-01-01', '14:30'],
-    ['Reunião segunda-feira 10h', '2026-12-28', '10:00'],
-    ['Reunión el viernes a las 15:00', '2027-01-01', '15:00'],
-    ['Almoço no sábado às 12h', '2026-12-26', '12:00'],
-  ]
-  for (const [text, date, time] of cases) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.startDate, draft.startTime], [date, time], text)
-  }
-  for (const text of ['Reunião dia 5 às 15h', 'Reunião na sala 2 às 15h', 'Reunião amanhã às 15', 'Cita mañana a las 15', 'Reunião às 15 horas']) assert.equal(extractAt(text).startTime, '15:00', text)
-  for (const text of ['Reunião das 14h às 16h', 'Reunião das 14 às 16', 'Reunião amanhã às 14h00min até 16h', 'Reunión mañana de 2 a 4 de la tarde']) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.startTime, draft.endTime], ['14:00', '16:00'], text)
-  }
-})
-
-test('minutes in a localized clock do not become the event duration', () => {
-  for (const clock of ['14h30', '14h30min', '14h e 30min', '14h y 30min']) {
-    for (const [phrase, endTime] of [
-      [`Reunião amanhã às ${clock}`, '15:30'],
-      [`Reunião amanhã às ${clock} por 45 min`, '15:15'],
-      [`Cita mañana a las ${clock}`, '15:30'],
-      [`Cita mañana a las ${clock} por 45 min`, '15:15'],
-    ]) {
-      const draft = extractAt(phrase)
-      assert.deepEqual([draft.startTime, draft.endTime], ['14:30', endTime], phrase)
-    }
-  }
-  assert.equal(extractAt('Reunião amanhã às 14h de 30min').endTime, '14:30')
-  assert.equal(extractAt('Meeting Jan 5 at 2pm, 45 min').endTime, '14:45')
-})
-
-test('a yearless February 29 resolves to the next actual leap day', () => {
-  for (const [text, now, date] of [
-    ['Meeting Feb 29', '2026-12-26T23:00:00Z', '2028-02-29'],
-    ['Consulta 29 de fevereiro às 14h', '2026-12-26T23:00:00Z', '2028-02-29'],
-    ['Cita 29 de febrero a las 14h', '2096-03-01T23:00:00Z', '2104-02-29'],
-    ['Meeting Feb 29', '2028-02-29T12:00:00Z', '2028-02-29'],
-  ]) {
-    const draft = extractAt(text, now)
-    assert.equal(draft.startDate, date, text)
-    assert.equal(hasWarning(draft, 'date-year-inferred'), !now.startsWith(date.slice(0, 4)), text)
-  }
-  assert.ok(hasWarning(extractAt('Meeting Feb 29, 2027'), 'date-inferred-today'))
-})
-
-test('does not read ordinary words, durations or an unsigned numeric date as Portuguese or Spanish', () => {
-  for (const text of [
-    'Escolher a segunda opção',
-    'Revisar a sexta parte',
-    'Comprar a terça parte',
-    'Call Domingo about the set, mar and dom',
-    'Finish the 8h shift report',
-    'Reunião de 2h sobre o orçamento',
-    'Meeting 1/12/2027',
-    'Meeting with João in El Paso 1/12/2027',
-  ]) {
-    const draft = extractAt(text)
-    assert.equal(draft.startDate, '2026-12-26', text)
-    assert.equal(draft.allDay, true, text)
-    assert.ok(hasWarning(draft, 'date-inferred-today'), text)
-  }
-})
-
-test('an explicit Portuguese or Spanish hour duration retains its hours', () => {
-  for (const [text, startTime, endTime] of [
-    ['Reunião amanhã às 14h por 1h30min', '14:00', '15:30'],
-    ['Cita mañana a las 14h por 2h', '14:00', '16:00'],
-    ['Reunião amanhã por 2h às 14h', '14:00', '16:00'],
-    ['Cita mañana durante 1h30min a las 14h', '14:00', '15:30'],
-    ['Reunião amanhã de 14h às 16h', '14:00', '16:00'],
-    ['Reunião amanhã às 14h30min durante 1h30min', '14:30', '16:00'],
-    ['Cita mañana a las 14h30min por 1h 30 minutos', '14:30', '16:00'],
-    ['Reunião amanhã às 14h por 1h e 30min', '14:00', '15:30'],
-    ['Cita mañana a las 14h por 1h y 30 minutos', '14:00', '15:30'],
-    ['Reunião amanhã às 14h por 2h e 30 participantes', '14:00', '16:00'],
-    ['Reunião amanhã às 14h30min por 45 min', '14:30', '15:15'],
-    ['Meeting tomorrow at 2pm for 45 minutes', '14:00', '14:45'],
-  ]) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.startTime, draft.endTime], [startTime, endTime], text)
-    assert.deepEqual(draft.errors, [], text)
-  }
-})
-
-test('explicit years on both localized range endpoints and multi-day end dates are preserved', () => {
-  for (const [text, startDate, endDate, startTime, endTime] of [
-    ['Férias 30 de dezembro de 2026 a 2 de janeiro de 2027', '2026-12-30', '2027-01-02', null, null],
-    ['Viaje 30 de diciembre de 2026 hasta 2 de enero', '2026-12-30', '2027-01-02', null, null],
-    ['Viagem 30 de dezembro de 2026 a 2 de janeiro de 2027, 22h às 1h', '2026-12-30', '2027-01-02', '22:00', '01:00'],
-    ['Meeting Dec 30 - Jan 2, 2027, 22:00 - 01:00', '2026-12-30', '2027-01-02', '22:00', '01:00'],
-    ['12月30日至1月2日 22:00-01:00 团建', '2026-12-30', '2027-01-02', '22:00', '01:00'],
-    ['Reunião amanhã das 22h às 1h', '2026-12-27', '2026-12-28', '22:00', '01:00'],
-    ['Meeting tomorrow 22:00 - 01:00', '2026-12-27', '2026-12-28', '22:00', '01:00'],
-  ]) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.endTime], [startDate, endDate, startTime, endTime], text)
-    assert.deepEqual(draft.errors, [], text)
-  }
-})
-
-test('localized explicit durations keep spelled-out units, decimal commas and hour-minute totals', () => {
-  for (const [text, endTime] of [
-    ['Reunião amanhã às 14h por 2 horas', '16:00'],
-    ['Reunião amanhã às 14h por 1,5 horas', '15:30'],
-    ['Reunião amanhã às 14h durante 1 hora e 30 minutos', '15:30'],
-    ['Reunião amanhã às 14h por 1 hora e 5 minutos', '15:05'],
-    ['Reunião amanhã às 14h por 2 horas e 30 participantes', '16:00'],
-    ['Reunião amanhã às 14h por 45 minutos', '14:45'],
-    ['Reunião amanhã durante 2 horas às 14h', '16:00'],
-    ['Cita mañana a las 14h por 2 horas', '16:00'],
-    ['Cita mañana a las 14h durante 1,5 horas', '15:30'],
-    ['Cita mañana a las 14h durante 1 hora y 30 minutos', '15:30'],
-    ['Cita mañana durante 45 minutos a las 14h', '14:45'],
-    ['Reunião amanhã às 14 horas', '15:00'],
-    ['Meeting tomorrow at 2pm for 2 hours', '16:00'],
-  ]) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.startTime, draft.endTime, draft.errors], ['14:00', endTime, []], text)
-  }
-})
-
-test('invalid localized clock or range endpoints do not silently become a valid event', () => {
-  for (const [text, startTime, endTime] of [
-    ['Reunião amanhã às 14h99', '14:99', null],
-    ['Reunião amanhã das 14h às 25h', '14:00', '25:00'],
-    ['Cita mañana de 14h a 25h', '14:00', '25:00'],
-    ['Reunião amanhã das 25h às 14h', '25:00', '14:00'],
-    ['Cita mañana a las 14:99', '14:99', null],
-    ['Reunião amanhã às 25 horas', '25:00', null],
-    ['Reunião amanhã das 14h às 14h99', '14:00', '14:99'],
-  ]) {
-    const draft = extractAt(text)
-    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, startTime, endTime], text)
-    assert.ok(draft.errors.length, text)
-  }
-  const overnight = extractAt('Reunião amanhã das 22h às 1h')
-  assert.deepEqual([overnight.startTime, overnight.endTime, overnight.errors], ['22:00', '01:00', []])
-})
-
-test('unresolvable localized date ranges retain invalid endpoints for correction rather than collapsing', () => {
-  for (const [text, startSuffix, endSuffix] of [
-    ['Férias de 28 de fevereiro a 31 de fevereiro', '-02-28', '-02-31'],
-    ['Viaje de 31 de febrero a 2 de marzo', '-02-31', '-03-02'],
-    ['Férias de 31 de dezembro de 2027 a 2 de janeiro de 2027', '-12-31', '-01-02'],
-  ]) {
-    const draft = extractAt(text)
-    assert.ok(draft.startDate.endsWith(startSuffix), text)
-    assert.ok(draft.endDate.endsWith(endSuffix), text)
-    assert.ok(draft.errors.length, text)
-  }
-})
-
-test('an invalid localized calendar range cannot be saved until its invalid field is repaired', async () => {
-  const provider = createMockProvider()
-  const saved = []
-  const session = createCalendarSession({
-    platform: 'darwin', provider, now: () => new Date('2026-12-26T23:00:00Z'), timeZone: 'America/Sao_Paulo',
-    saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: '/tmp/fixture.ics' } },
-  })
-  for (const [text, repair] of [
-    ['Reunião amanhã das 14h às 25h', { endTime: '16:00' }],
-    ['Reunião amanhã às 14h99', { startTime: '14:30' }],
-    ['Férias de 28 de fevereiro a 31 de fevereiro', { endDate: '2027-03-01' }],
-  ]) {
-    let state = await session.request({ action: 'extract', text })
-    assert.ok(state.draft.errors.length, text)
-    assert.equal(state.ics, '', text)
-    state = await session.request({ action: 'update', patch: { title: 'Revised fixture title' } })
-    assert.ok(state.draft.errors.length, text)
-    await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: state.revision, approved: true }),
-      (err) => err.code === 'VALIDATION_ERROR')
-    state = await session.request({ action: 'update', patch: { [Object.keys(repair)[0]]: '' } })
-    assert.ok(state.draft.errors.length, text)
-    assert.equal(state.ics, '', text)
-    state = await session.request({ action: 'update', patch: repair })
-    assert.deepEqual(state.draft.errors, [], text)
-    assert.ok(state.ics.length, text)
-  }
-  assert.deepEqual(saved, [])
-  assert.deepEqual(provider.created, [])
 })

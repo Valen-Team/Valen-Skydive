@@ -472,6 +472,22 @@ function resolveDates({ month, day, year }, { month: endMonth, day: endDay, year
 
 function datedResult(start, end, matched, nowDateStr, { range = false, zh = false } = {}) {
   const res = resolveDates(start, end, nowDateStr)
+  if (!res && range) {
+    // Do not drop an invalid range endpoint and reinterpret this as a single day.
+    // Keep the invalid calendar fields so the draft cannot be saved until corrected.
+    const wraps = end.month < start.month ? 1 : 0
+    const startOccurrence = resolveDates(start, start, nowDateStr)?.startDate
+    const endOccurrence = resolveDates(end, end, nowDateStr)?.startDate
+    const year = start.year ?? (end.year != null ? end.year - wraps :
+      startOccurrence ? parseDateString(startOccurrence).year :
+        endOccurrence ? parseDateString(endOccurrence).year - wraps : parseDateString(nowDateStr).year)
+    return {
+      startDate: formatDateParts({ ...start, year }),
+      endDate: formatDateParts({ ...end, year: end.year ?? year + wraps }),
+      explicit: true, range: true, matched,
+      warnings: [{ code: 'date-range-invalid', message: 'The stated date range is invalid; correct its endpoints.' }],
+    }
+  }
   if (!res) return null
   const warnings = []
   if (res.rolled) {
@@ -495,9 +511,7 @@ function extractDates(text, nowDateStr) {
   if (m) {
     const start = formatDateParts({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) })
     const end = formatDateParts({ year: Number(m[4] || m[1]), month: Number(m[5]), day: Number(m[6]) })
-    if (parseDateString(start) && parseDateString(end)) {
-      return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
-    }
+    return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
   }
 
   const num = (v) => (v == null ? undefined : Number(v))
@@ -505,24 +519,22 @@ function extractDates(text, nowDateStr) {
   // 2. Explicit Chinese date range: 2026年5月1日至5月3日
   m = /(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*(?:至|到|-|~|—)\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})[日号]/.exec(text)
   if (m) {
-    const res = datedResult(
+    return datedResult(
       { year: num(m[1]), month: Number(m[2]), day: Number(m[3]) },
       { year: num(m[4]), month: Number(m[5] || m[2]), day: Number(m[6]) },
       m[0], nowDateStr, { range: true, zh: true },
     )
-    if (res) return res
   }
 
   // 3. English Month Day range: May 1 - May 3, 2026 or May 1 - 3, 2026
-  m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|–|—|to)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i.exec(text)
+  m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|–|—|to)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b(?!:\d|\s*(?:am|pm)\b)/i.exec(text)
   if (m) {
     const month = MONTHS_EN[m[1].toLowerCase()]
-    const res = datedResult(
+    return datedResult(
       { month, day: Number(m[2]) },
       { year: num(m[5]), month: m[3] ? MONTHS_EN[m[3].toLowerCase()] : month, day: Number(m[4]) },
       m[0], nowDateStr, { range: true },
     )
-    if (res) return res
   }
 
   // Portuguese / Spanish range: de 30 de dezembro a 2 de janeiro, 5 al 7 de enero
@@ -531,68 +543,39 @@ function extractDates(text, nowDateStr) {
     const month = MONTHS_PT_ES[m[5].toLowerCase()]
     const start = { year: num(m[3]), month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) }
     const end = { year: num(m[6]), month, day: Number(m[4]) }
-    const res = datedResult(start, end, m[0], nowDateStr, { range: true })
-    if (res) return res
-    // Do not drop an invalid range endpoint and reinterpret this as a single day.
-    // Keep the invalid calendar fields so the draft cannot be saved until corrected.
-    const wraps = end.month < start.month ? 1 : 0
-    const startOccurrence = resolveDates(start, start, nowDateStr)?.startDate
-    const endOccurrence = resolveDates(end, end, nowDateStr)?.startDate
-    const year = start.year ?? (end.year != null ? end.year - wraps :
-      startOccurrence ? parseDateString(startOccurrence).year :
-        endOccurrence ? parseDateString(endOccurrence).year - wraps : parseDateString(nowDateStr).year)
-    return {
-      startDate: formatDateParts({ ...start, year }),
-      endDate: formatDateParts({ ...end, year: end.year ?? year + wraps }),
-      explicit: true, range: true, matched: m[0],
-      warnings: [{ code: 'date-range-invalid', message: 'The stated date range is invalid; correct its endpoints.' }],
-    }
-  }
-
-  // 4. Single ISO / slash date: 2026-03-08
-  m = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text)
-  if (m) {
-    const start = formatDateParts({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) })
-    if (parseDateString(start)) {
-      return { startDate: start, endDate: start, explicit: true, range: false, matched: m[0], warnings }
-    }
+    return datedResult(start, end, m[0], nowDateStr, { range: true })
   }
 
   const single = (month, day, year, matched, options) => {
     const date = { year: num(year), month, day: Number(day) }
-    return datedResult(date, date, matched, nowDateStr, options)
+    const res = datedResult(date, date, matched, nowDateStr, options)
+    if (res) return res
+    // Keep impossible dates editable instead of falling through to today.
+    const raw = formatDateParts({ ...date, year: date.year ?? parseDateString(nowDateStr).year })
+    return { startDate: raw, endDate: raw, explicit: true, range: false, matched, warnings }
   }
+
+  // 4. Single ISO / slash date: 2026-03-08
+  m = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text)
+  if (m) return single(Number(m[2]), m[3], m[1], m[0])
 
   // 5. Single Chinese date: 2026年5月12日 or 5月12日
   m = /(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]/.exec(text)
-  if (m) {
-    const res = single(Number(m[2]), m[3], m[1], m[0], { zh: true })
-    if (res) return res
-  }
+  if (m) return single(Number(m[2]), m[3], m[1], m[0], { zh: true })
 
   // 6. Single English date: March 8, 2026 or 8 March 2026
   m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i.exec(text)
-  if (m) {
-    const res = single(MONTHS_EN[m[1].toLowerCase()], m[2], m[3], m[0])
-    if (res) return res
-  }
+  if (m) return single(MONTHS_EN[m[1].toLowerCase()], m[2], m[3], m[0])
   m = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*(\d{4}))?\b/i.exec(text)
-  if (m) {
-    const res = single(MONTHS_EN[m[2].toLowerCase()], m[1], m[3], m[0])
-    if (res) return res
-  }
+  if (m) return single(MONTHS_EN[m[2].toLowerCase()], m[1], m[3], m[0])
 
   // Portuguese / Spanish: 5 de janeiro (de 2027), then 12/01/2027
   m = wordRe(`${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
-  if (m) {
-    const res = single(MONTHS_PT_ES[m[2].toLowerCase()], m[1], m[3], m[0])
-    if (res) return res
-  }
+  if (m) return single(MONTHS_PT_ES[m[2].toLowerCase()], m[1], m[3], m[0])
   m = /(?<![\d/])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\d/])/.exec(text)
   // Day-first only when the text cannot be read as month-first.
   if (m && (Number(m[1]) > 12 || PT_ES_SIGNAL.test(text))) {
-    const res = single(Number(m[2]), m[1], m[3], m[0])
-    if (res) return res
+    return single(Number(m[2]), m[1], m[3], m[0])
   }
 
   // 7. Relative Chinese dates: 大后天 / 后天 / 明天 / 今天
@@ -774,7 +757,7 @@ function extractPtEsTimes(text, durationMinutes) {
   return null
 }
 
-function extractTimes(text, durationMinutes) {
+function extractTimes(text, durationMinutes, matchedDate = '') {
   const warnings = []
   const allDayHint = /\b(?:all[\s-]?day)\b|全天|一整天/i.test(text)
   if (allDayHint) {
@@ -819,8 +802,9 @@ function extractTimes(text, durationMinutes) {
   const ptEs = extractPtEsTimes(text, durationMinutes)
   if (ptEs) return ptEs
 
+  // In "Feb 5 - 00:30" the 5 belongs to the date, not a time range.
   // English / 24h range: 09:30 - 11:00, 2:30 PM to 4:00 PM, 22:00 - 01:30
-  m = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|~|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(text)
+  m = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|~|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(text.replace(matchedDate, ' '))
   if (m && (m[2] != null || m[3] || m[5] != null || m[6])) {
     const h1Raw = Number(m[1]), min1 = Number(m[2] || 0)
     const h2Raw = Number(m[4]), min2 = Number(m[5] || 0)
@@ -1012,16 +996,18 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   const priority = [0, 1, 5, 9].includes(Number(input.priority)) ? Number(input.priority) : 0
 
   if (kind === 'reminder') {
-    const dueDate = parseDateString(input.dueDate || input.startDate || '') ? (input.dueDate || input.startDate) : todayStr
+    const dueDate = input.dueDate ?? input.startDate ?? todayStr
+    const dp = parseDateString(dueDate)
     const hasDueTime = !allDay && Boolean(input.dueTime || input.startTime)
     let dueTime = hasDueTime ? (input.dueTime || input.startTime) : null
     let dueIso = null
     let dstStatus = 'exact'
     let dstAlternatives = []
-    if (hasDueTime) {
-      const dp = parseDateString(dueDate)
+    if (!dp) {
+      errors.push({ code: 'INVALID_TIME', message: 'Invalid reminder due date' })
+    } else if (hasDueTime) {
       const tp = parseTimeString(dueTime)
-      if (!dp || !tp) {
+      if (!tp) {
         errors.push({ code: 'INVALID_TIME', message: 'Invalid reminder due date or time' })
       } else if (tzValid) {
         const resolved = zonedWallTimeToUtc({ ...dp, ...tp }, timeZone, { disambiguation: dstDisambiguation })
@@ -1149,7 +1135,8 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     }
   }
 
-  let endTime = input.endTime ?? null
+  // A range with one clock ends at the same local time on its stated last day.
+  let endTime = input.endTime ?? (resolvedStart && dpEnd && endDate !== startDate ? startTime : null)
   let resolvedEnd = null
   if (endTime == null && resolvedStart && dpEnd) {
     const duration = Number.isFinite(Number(input.durationMinutes)) && Number(input.durationMinutes) > 0
@@ -1265,7 +1252,7 @@ export function extractCalendarDrafts({
       const combined = `${block.heading}\n${block.time}\n${block.location}\n${block.text}`
       const blockDate = extractDates(combined, nowDateStr)
       const useDate = blockDate.matched ? blockDate : contextDateInfo
-      const timeInfo = extractTimes(block.time || block.text, contextDuration)
+      const timeInfo = extractTimes(block.time || block.text, contextDuration, blockDate.matched)
       const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
         ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
       const title = [parsedHtml.pageHeading, block.heading].filter(Boolean).join(' · ') || deriveTitle(block.text, pageTitle)
@@ -1314,7 +1301,7 @@ export function extractCalendarDrafts({
 
   const dateInfo = extractDates(primaryText, nowDateStr)
   const resolvedDate = dateInfo.matched ? dateInfo : contextDateInfo.matched ? contextDateInfo : dateInfo
-  const timeInfo = extractTimes(primaryText, contextDuration)
+  const timeInfo = extractTimes(primaryText, contextDuration, dateInfo.matched)
   const kind = detectKind(primaryText, defaultKind)
   const endDate = timeInfo.nextDayEnd && resolvedDate.startDate === resolvedDate.endDate
     ? addDaysToDate(resolvedDate.startDate, 1) : resolvedDate.endDate
