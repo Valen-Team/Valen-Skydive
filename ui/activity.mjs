@@ -1,3 +1,4 @@
+import { addInspector } from './activity-inspector.mjs'
 import { lang, pick, t } from './language.mjs'
 import { actionKindLabel, sanitizeActionKind, stepOutcomeBucket } from '../src/activity.mjs'
 
@@ -228,6 +229,7 @@ export function showReport(report, options = {}) {
   }
   summary.textContent = parts.join('   ·   ')
   renderWorkflowContent(workflow, report, { document: doc, locale })
+  addInspector(workflow, report, locale, formatDuration)
 }
 
 export function mountActivityDrawer(root, callbacks = {}) {

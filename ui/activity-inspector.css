@@ -1,0 +1,222 @@
+#activity .traceOpen {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 8%, var(--surface));
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.traceInspector {
+  width: min(760px, 96vw);
+  max-width: none;
+  max-height: 93dvh;
+  padding: 0;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 24px 90px #05153040;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+.traceInspector[open] {
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(94px, 1fr) auto auto;
+}
+.traceInspector::backdrop {
+  background: #0d1b3359;
+}
+.traceInspector header,
+.traceInspector footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: auto;
+  margin: 0;
+  color: inherit;
+  padding: 14px 20px;
+  gap: 14px;
+}
+.traceInspector h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -.02em;
+}
+.traceInspector button,
+.traceInspector select {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.traceInspector button:hover:not(:disabled),
+#activity .traceOpen:hover {
+  border-color: var(--blue);
+}
+.traceInspector :focus-visible,
+#activity .traceOpen:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.traceStats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 20px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--blue) 6%, var(--surface));
+  border-radius: 12px;
+}
+.traceStats dt,
+.traceHint,
+.traceInspector small,
+.traceIndex {
+  color: color-mix(in srgb, var(--muted) 78%, currentColor);
+  font-size: 12px;
+}
+.traceStats dd {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.traceControls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 14px 20px;
+}
+.traceControls label {
+  font-weight: 500;
+  font-size: 12px;
+}
+.traceControls select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.traceHint {
+  margin: 0 20px 6px;
+}
+.traceList {
+  margin: 0 16px;
+  max-height: 39dvh;
+  overflow: auto;
+  padding: 4px;
+  overscroll-behavior: contain;
+  scroll-padding: 5px;
+}
+.traceRow {
+  --trace-ink: var(--blue);
+  display: grid;
+  grid-template-columns: 4ch 1.2fr 1.4fr 1fr 9ch;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 11px 8px;
+  overflow-wrap: anywhere;
+}
+.traceRow[data-outcome='verified'] { --trace-ink: #14946d }
+.traceRow[data-outcome='failed'],
+.traceRow[data-outcome='cancelled'] { --trace-ink: #d45354 }
+.traceRow[data-outcome='uncertain'] { --trace-ink: #c9810e }
+.traceRow:hover {
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+}
+.traceRow[aria-selected='true'] {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.traceRow strong {
+  font-weight: 600;
+}
+.traceOutcome {
+  font-size: 12px;
+}
+.traceMeter {
+  height: 7px;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.traceMeter::before {
+  content: '';
+  display: block;
+  width: var(--trace-width);
+  height: 100%;
+  background: var(--trace-ink);
+}
+.traceMs {
+  text-align: end;
+}
+.traceEmpty {
+  grid-row: 5;
+  place-self: center;
+}
+.traceDetail {
+  border-top: 1px solid var(--line);
+  padding: 12px 20px;
+  line-height: 1.5;
+}
+.traceInspector footer {
+  grid-row: 7;
+  border-top: 1px solid var(--line);
+}
+.traceInspector .traceSave {
+  background: #205de8;
+  border-color: #205de8;
+  color: white;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.traceInspector .traceSave:not(:disabled):hover {
+  background: #1544bf;
+  color: white;
+}
+.traceInspector .traceSave:disabled {
+  opacity: .5;
+  cursor: default;
+}
+@media (max-width: 620px) {
+  .traceStats,
+  .traceControls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-inline: 12px;
+    gap: 8px;
+  }
+  .traceStats dd {
+    font-size: 15px;
+  }
+  .traceInspector header,
+  .traceInspector footer {
+    padding: 12px;
+  }
+  .traceInspector footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .traceList {
+    margin-inline: 8px;
+  }
+  .traceRow {
+    grid-template-columns: 4ch minmax(0, 1fr) 9ch;
+    gap: 5px;
+  }
+  .traceMs {
+    grid-area: 1 / 3;
+  }
+  .traceOutcome {
+    grid-area: 2 / 2;
+  }
+  .traceMeter {
+    grid-area: 2 / 3;
+  }
+}

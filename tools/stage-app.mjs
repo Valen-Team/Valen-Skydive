@@ -179,6 +179,9 @@ const sources = {
     'yield-policy.mjs',
   ],
   ui: [
+    'activity-inspector.css',
+    'activity-inspector.mjs',
+    'activity-trace.mjs',
     'activity.mjs',
     'app-policy.mjs',
     'app.mjs',
