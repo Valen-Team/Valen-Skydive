@@ -122,6 +122,45 @@ test('extracts structured schedule.html sessions with duration, location, and re
   assert.equal(drafts[1].location, 'Studio 1 · South wing')
 })
 
+test('structured calendar candidates retain their own time zones and durations when exported', async () => {
+  const first = '<article><h2>First</h2><time>2026-12-29 09:30 America/New_York</time><p>30 minutes</p></article>'
+  const second = '<article><h2>Second</h2><time>2026-12-29 17:00 Europe/Berlin</time><p>120 minutes</p></article>'
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux', provider: { available: false }, now: () => new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC',
+    saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: 'fixture.ics' } },
+  })
+  const html = '<h1>Training schedule</h1>' + first + second
+  const extracted = await session.request({ action: 'extract', html })
+  assert.equal(extracted.drafts.length, 2)
+  assert.deepEqual(extracted.drafts.map(d => [d.timeZone, d.startIso, d.endIso]), [
+    ['America/New_York', '2026-12-29T14:30:00.000Z', '2026-12-29T15:00:00.000Z'],
+    ['Europe/Berlin', '2026-12-29T16:00:00.000Z', '2026-12-29T18:00:00.000Z'],
+  ])
+  const chosen = await session.request({ action: 'update', activeIndex: 1 })
+  const committed = await session.request({ action: 'commit', mode: 'ics', revision: chosen.revision, approved: true })
+  assert.equal(committed.status, 'saved')
+  assert.match(saved[0].content, /DTSTART:20261229T160000Z/)
+  assert.match(saved[0].content, /DTEND:20261229T180000Z/)
+  const reversed = await session.request({ action: 'extract', html: '<h1>Training schedule</h1>' + second + first })
+  assert.deepEqual(reversed.drafts.map(d => [d.timeZone, d.startIso, d.endIso]),
+    [...extracted.drafts].reverse().map(d => [d.timeZone, d.startIso, d.endIso]))
+})
+
+test('calendar articles inherit shared metadata rather than sibling values', () => {
+  const now = new Date('2026-12-20T12:00:00Z')
+  const first = '<article><h2>First</h2><time>2026-12-29 09:30 America/New_York</time><p>30 minutes</p></article>'
+  const second = '<article><h2>Second</h2><time>17:00</time></article>'
+  const read = header => extractCalendarDrafts({ html: '<h1>Training schedule</h1>' + header + first + second, now, timeZone: 'UTC' })
+  const [a, b] = read('<p>2026-12-30 Europe/Paris · 90 minutes</p>')
+  assert.deepEqual([a.timeZone, a.startIso, a.endIso], ['America/New_York', '2026-12-29T14:30:00.000Z', '2026-12-29T15:00:00.000Z'])
+  assert.deepEqual([b.timeZone, b.startIso, b.endIso], ['Europe/Paris', '2026-12-30T16:00:00.000Z', '2026-12-30T17:30:00.000Z'])
+  const [, withoutShared] = read('')
+  assert.deepEqual([withoutShared.timeZone, withoutShared.startIso, withoutShared.endIso],
+    ['UTC', '2026-12-20T17:00:00.000Z', '2026-12-20T18:00:00.000Z'])
+  assert.ok(withoutShared.warnings.some(w => w.code === 'date-inferred-today'))
+})
+
 test('extracts selected text using page context without overwriting explicit selection', () => {
   const [draft] = extractCalendarDrafts({
     html: scheduleHtml,

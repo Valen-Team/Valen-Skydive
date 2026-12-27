@@ -360,7 +360,9 @@ function parseHtmlBlocks(html) {
       location,
     }
   })
-  return { pageHeading, headerText, fullText, blocks }
+  // Only text outside the items can supply shared schedule metadata.
+  const sharedText = stripTags(cleaned.replace(/<article\b[^>]*>[\s\S]*?<\/article>/gi, '\n'))
+  return { pageHeading, headerText, fullText, sharedText, blocks }
 }
 
 function extractDurationMinutes(text) {
@@ -1242,22 +1244,21 @@ export function extractCalendarDrafts({
 } = {}) {
   const tzBase = isValidTimeZone(timeZone) ? timeZone : defaultTimeZone()
   const parsedHtml = html ? parseHtmlBlocks(html) : null
-  const contextText = [pageTitle, parsedHtml?.headerText, parsedHtml?.fullText].filter(Boolean).join('\n')
-  const primaryText = (selection || text || parsedHtml?.fullText || '').trim()
-
-  const tzInfo = detectTimeZoneHint(primaryText + '\n' + contextText, tzBase)
-  const effectiveTz = tzInfo.timeZone
-  const nowDateStr = formatDateParts(getZonedParts(now, effectiveTz))
-  const contextDuration = extractDurationMinutes(primaryText) || extractDurationMinutes(contextText)
-  const contextDateInfo = extractDates(contextText || primaryText, nowDateStr)
-
   // Multi-item structured HTML page (e.g. tools/fixtures/schedule.html) when no narrow selection overrides it
   if (!selection && !text && parsedHtml?.blocks?.length) {
+    const sharedText = [pageTitle, parsedHtml.sharedText].filter(Boolean).join('\n')
+    const sharedTzInfo = detectTimeZoneHint(sharedText, tzBase)
+    const sharedDuration = extractDurationMinutes(sharedText)
     const drafts = parsedHtml.blocks.map((block) => {
       const combined = `${block.heading}\n${block.time}\n${block.location}\n${block.text}`
+      const localTzInfo = detectTimeZoneHint(combined, sharedTzInfo.timeZone)
+      const tzInfo = localTzInfo.explicit || localTzInfo.warnings.length ? localTzInfo : sharedTzInfo
+      const effectiveTz = tzInfo.timeZone
+      const nowDateStr = formatDateParts(getZonedParts(now, effectiveTz))
       const blockDate = extractDates(combined, nowDateStr)
-      const useDate = blockDate.matched ? blockDate : contextDateInfo
-      const timeInfo = extractTimes(block.time || block.text, contextDuration, blockDate.matched)
+      const useDate = blockDate.matched ? blockDate : extractDates(sharedText, nowDateStr)
+      const blockDuration = extractDurationMinutes(block.text) || sharedDuration
+      const timeInfo = extractTimes(block.time || block.text, blockDuration, blockDate.matched)
       const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
         ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
       const title = [parsedHtml.pageHeading, block.heading].filter(Boolean).join(' · ') || deriveTitle(block.text, pageTitle)
@@ -1272,7 +1273,7 @@ export function extractCalendarDrafts({
           startTime: timeInfo.startTime,
           endDate,
           endTime: timeInfo.endTime,
-          durationMinutes: timeInfo.durationMinutes ?? contextDuration ?? 60,
+          durationMinutes: timeInfo.durationMinutes ?? blockDuration ?? 60,
           location: block.location || extractLocation(block.text),
           notes: block.text,
           url: pageUrl,
@@ -1284,6 +1285,15 @@ export function extractCalendarDrafts({
     })
     return drafts
   }
+
+  const contextText = [pageTitle, parsedHtml?.headerText, parsedHtml?.fullText].filter(Boolean).join('\n')
+  const primaryText = (selection || text || parsedHtml?.fullText || '').trim()
+
+  const tzInfo = detectTimeZoneHint(primaryText + '\n' + contextText, tzBase)
+  const effectiveTz = tzInfo.timeZone
+  const nowDateStr = formatDateParts(getZonedParts(now, effectiveTz))
+  const contextDuration = extractDurationMinutes(primaryText) || extractDurationMinutes(contextText)
+  const contextDateInfo = extractDates(contextText || primaryText, nowDateStr)
 
   if (!primaryText) {
     return [
