@@ -301,15 +301,17 @@ test(
 test(
   'real Chromium host-IPC simulation: yield countdown, voice follow-up revision, privacy pause, IPC MCP bridge, model effort channel, memory proposal, and isolated workflow evidence',
   { skip: !chromiumPath ? 'No local Chromium binary found' : false },
-  async () => {
+  async (t) => {
     const { chromium } = await import('playwright-core')
     const server = startStaticUiServer()
+    t.after(() => server.close())
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = `http://127.0.0.1:${server.address().port}`
     const browser = await chromium.launch({ executablePath: chromiumPath })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1120, height: 820 }, locale: 'zh-CN' })
     try {
-      const page = await browser.newPage({ viewport: { width: 1120, height: 820 }, locale: 'zh-CN' })
       const errors = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => {
@@ -377,6 +379,9 @@ test(
             if (op === 'preferences') return { global: ['保持简洁'], apps: {}, activeApp: 'Notes', canUndo: false, skipOnce: false, binding: { app: 'Notes', notes: [], globalNotes: ['保持简洁'], recipient: 'OpenAI' } }
             if (op === 'listUpdateSources') return [{ id: 'github', label: 'GitHub', active: true }]
             if (op === 'importOfflineUpdate') return { currentVersion: '0.6.5', phase: 'idle', canImportOffline: true }
+            if (op === 'setAutoUpdate') return {
+              currentVersion: '0.6.5', phase: 'idle', autoCheck: data, autoCheckSaveFailed: false,
+            }
             if (op === 'getModelEffortState') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: 'auto', effective: 'low', complexity: 'simple', model: 'gpt-5' }
             if (op === 'setModelEffort') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: data.requested, effective: data.requested, complexity: 'complex', model: 'gpt-5' }
             if (op === 'documentTools') return { runtime: { available: true, enabled: true }, files: [], preview: null }
@@ -406,6 +411,28 @@ test(
       assert.equal(await offlineUpdate.getAttribute('hidden'), null)
       await offlineUpdate.evaluate(button => button.click())
       assert.equal(await page.evaluate(() => window.__calls.filter(c => c.op === 'importOfflineUpdate' && c.data === undefined).length), 1)
+
+      // A failed preference save must stay visible without reverting the session opt-out.
+      const updateNote = page.locator('#updateNote')
+      const autoUpdate = page.locator('#autoUpdate')
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'idle', autoCheck: false, autoCheckSaveFailed: true,
+      }))
+      assert.equal(await autoUpdate.isChecked(), false)
+      assert.equal(await updateNote.getAttribute('hidden'), null)
+      assert.match(await updateNote.textContent(), /未能保存/)
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'up-to-date', autoCheck: false, autoCheckSaveFailed: true,
+      }))
+      assert.match(await updateNote.textContent(), /当前已是最新版本/)
+      assert.match(await updateNote.textContent(), /未能保存/)
+      const retry = page.locator('#retryAutoUpdateSave')
+      assert.equal(await retry.getAttribute('hidden'), null)
+      await retry.evaluate(button => button.click())
+      await page.waitForFunction(() => document.querySelector('#updateNote').hidden)
+      assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c.op === 'setAutoUpdate').map(c => c.data)), [false])
+      assert.equal(await autoUpdate.isChecked(), false)
+      assert.equal(await retry.getAttribute('hidden'), '')
 
       // Open the existing isolated runner from the canvas without starting a run.
       await page.locator('#openIsolatedPractice').click()
@@ -542,10 +569,8 @@ test(
       assert.ok((await page.locator('#micStatusHost').innerText()).includes('AirPods'))
 
       assert.deepEqual(errors, [], 'Unexpected console/page errors: ' + errors.join('; '))
-      await page.close()
     } finally {
-      await browser.close()
-      server.close()
+      await page.close()
     }
   },
 )

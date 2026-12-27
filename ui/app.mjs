@@ -3498,14 +3498,17 @@ function refreshUpdate(next = updateState) {
   const box = $('updateBox')
   const autoBox = $('autoUpdateBox')
   const note = $('updateNote')
+  const retrySave = $('retryAutoUpdateSave')
   const badge = $('updateBadge')
   $('importOfflineUpdateBtn').hidden = !native || !next?.canImportOffline
   if (!native || !next) {
-    box.hidden = autoBox.hidden = note.hidden = badge.hidden = true
+    box.hidden = autoBox.hidden = note.hidden = retrySave.hidden = badge.hidden = true
     return
   }
   box.hidden = autoBox.hidden = false
   $('autoUpdate').checked = next.autoCheck !== false
+  retrySave.hidden = !next.autoCheckSaveFailed
+  retrySave.textContent = t('重试保存')
   $('updateLabel').textContent = pick('Updates · v', '软件更新 · v', 'Actualizaciones · v') + next.currentVersion
   const busy = next.phase === 'checking' || next.phase === 'downloading'
   $('importOfflineUpdateBtn').disabled = busy
@@ -3579,6 +3582,12 @@ function refreshUpdate(next = updateState) {
     note.hidden = false
   } else {
     note.hidden = true
+  }
+  if (next.autoCheckSaveFailed) {
+    const warning = t('自动检查更新设置未能保存。本次运行已应用，重启后可能恢复。请检查设置目录并重试。')
+    note.textContent = note.hidden ? warning : note.textContent + ' ' + warning
+    note.dataset.error = 'yes'
+    note.hidden = false
   }
 }
 if (native) {
@@ -4425,7 +4434,7 @@ if (native) {
   $('applyUpdate').onclick = () => {
     call('applyUpdate').then(refreshUpdate).catch(report)
   }
-  $('autoUpdate').onchange = () => {
+  $('autoUpdate').onchange = $('retryAutoUpdateSave').onclick = () => {
     call('setAutoUpdate', $('autoUpdate').checked).then(refreshUpdate).catch(report)
   }
   $('mcpBridge').onchange = async () => {

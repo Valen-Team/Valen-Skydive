@@ -641,6 +641,7 @@ export function createUpdater({
   const canImportOffline = Boolean(target.canInstallInPlace && !systemDeb && target.assetKey)
   const defaultAutoCheck = Boolean(isPackaged && target.assetKey && !customBase && sources.length === 1)
   let debInstalled = false
+  let autoCheckSaveFailed = false
 
   function readPrefs() {
     try {
@@ -656,12 +657,17 @@ export function createUpdater({
   }
 
   function writePrefs(next) {
+    const temp = join(directory, `.updater-${randomUUID()}.tmp`)
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 })
-      const temp = join(directory, `.updater-${randomUUID()}.tmp`)
       writeFileSync(temp, JSON.stringify(next) + '\n', { mode: 0o600 })
       renameSync(temp, prefsFile)
-    } catch {}
+      autoCheckSaveFailed = false
+      return true
+    } catch {
+      try { rmSync(temp, { force: true }) } catch {}
+      return false
+    }
   }
 
   function reconcilePendingUpgrade() {
@@ -746,6 +752,7 @@ export function createUpdater({
       (reminder.at === null || reminder.at > Date.now())
     return {
       ...state,
+      autoCheckSaveFailed,
       automaticOffer: Boolean(offer && prefs.autoCheck && !muted),
       offerId: offer?.id ?? null,
       canDownload: Boolean(offer?.asset && target.canInstallInPlace),
@@ -1125,7 +1132,8 @@ export function createUpdater({
 
   function setAutoCheck(enabled) {
     prefs = { ...prefs, autoCheck: Boolean(enabled) }
-    writePrefs(prefs)
+    // Honor the choice for this session even if it cannot be persisted.
+    autoCheckSaveFailed = !writePrefs(prefs)
     if (!prefs.autoCheck) stopSchedule()
     else if (shouldSchedule()) startSchedule()
     return emit({})

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -158,6 +158,41 @@ test('preserve explicit opt-out, leave dev and custom feeds opt-in, suppress san
   restored.dispose()
   assert.equal(fixture(t, { isPackaged: false }).updater.status().autoCheck, false)
   assert.equal(fixture(t, { env: { SKYDIVE_UPDATE_URL: 'https://example.org/feed' } }).updater.status().autoCheck, false)
+})
+
+test('failed auto-check preference save keeps opt-out effective and reports it until retry succeeds', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const { updater, options, calls } = fixture(t)
+  const prefsFile = join(options.directory, 'updater.json')
+  // A directory at the preference destination makes atomic replacement fail,
+  // regardless of the test runner's privileges or platform.
+  mkdirSync(prefsFile, { recursive: true })
+  updater.startSchedule()
+  const failed = updater.setAutoCheck(false)
+  assert.equal(failed.autoCheck, false)
+  assert.equal(failed.autoCheckSaveFailed, true)
+  assert.equal(updater.status().autoCheckSaveFailed, true)
+  assert.deepEqual(readdirSync(options.directory), ['updater.json'])
+  t.mock.timers.tick(86400000)
+  await flush()
+  assert.deepEqual(calls, [])
+  const notSaved = createUpdater(options)
+  t.after(() => notSaved.dispose())
+  assert.equal(notSaved.status().autoCheck, true)
+  notSaved.dispose()
+
+  rmSync(prefsFile, { recursive: true })
+  const saved = updater.setAutoCheck(false)
+  assert.equal(saved.autoCheck, false)
+  assert.equal(saved.autoCheckSaveFailed, false)
+  const restored = createUpdater(options)
+  t.after(() => restored.dispose())
+  assert.equal(restored.status().autoCheck, false)
+  assert.equal(restored.status().autoCheckSaveFailed, false)
+  restored.startSchedule()
+  t.mock.timers.tick(86400000)
+  await flush()
+  assert.deepEqual(calls, [])
 })
 
 test('failed Mac relaunch restores the original and cleans up the staged app', { skip: process.platform === 'win32' }, async t => {

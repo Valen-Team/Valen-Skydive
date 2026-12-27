@@ -602,6 +602,9 @@ const translations = {
     'MCP bridge is active via environment variables. Remove SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN first.',
   当前已是最新版本: 'You are on the latest version.',
   '检查或下载更新失败，请稍后重试': 'Could not check or download the update. Try again later.',
+  '自动检查更新设置未能保存。本次运行已应用，重启后可能恢复。请检查设置目录并重试。':
+    'Could not save the automatic update check setting. It applies for this session but may revert after restart. Check the settings directory and try again.',
+  '重试保存': 'Retry saving',
   '更新包校验未通过，请重新检查更新': 'Update checksum failed. Check for updates again.',
   暂无可安装的更新: 'No update is ready to install.',
   已就绪: 'Ready',
@@ -2050,6 +2053,9 @@ const spanishTranslations = {
   "MCP bridge is active via environment variables. Remove SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN first.": "El puente MCP está activo mediante variables de entorno. Quita SKYDIVE_MCP_PORT y SKYDIVE_MCP_TOKEN primero.",
   "You are on the latest version.": "Ya tienes la última versión.",
   "Could not check or download the update. Try again later.": "No se pudo buscar o descargar la actualización. Intenta más tarde.",
+  "Could not save the automatic update check setting. It applies for this session but may revert after restart. Check the settings directory and try again.":
+    "No se pudo guardar la búsqueda automática de actualizaciones. El cambio se aplica a esta sesión, pero puede revertirse al reiniciar. Revisa la carpeta de configuración y vuelve a intentarlo.",
+  "Retry saving": "Volver a guardar",
   "Update checksum failed. Check for updates again.": "Falló la verificación de la actualización. Vuelve a buscar actualizaciones.",
   "No update is ready to install.": "No hay ninguna actualización lista para instalar.",
   "Ready": "Listo",

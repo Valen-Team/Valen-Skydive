@@ -488,6 +488,9 @@ export const ptBR = {
   'MCP bridge is active via environment variables. Remove SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN first.': 'A ponte MCP está ativa por variáveis de ambiente. Primeiro remova SKYDIVE_MCP_PORT e SKYDIVE_MCP_TOKEN.',
   'You are on the latest version.': 'Você está na versão mais recente.',
   'Could not check or download the update. Try again later.': 'Não foi possível buscar ou baixar a atualização. Tente de novo mais tarde.',
+  'Could not save the automatic update check setting. It applies for this session but may revert after restart. Check the settings directory and try again.':
+    'Não foi possível salvar a configuração de busca automática de atualizações. Ela vale para esta sessão, mas pode voltar ao estado anterior após reiniciar. Verifique a pasta de configurações e tente novamente.',
+  'Retry saving': 'Tentar salvar novamente',
   'Update checksum failed. Check for updates again.': 'O hash da atualização não confere. Busque atualizações de novo.',
   'No update is ready to install.': 'Nenhuma atualização pronta para instalar.',
   'Ready': 'Pronto',
