@@ -214,6 +214,51 @@ test('explicit compound article durations are retained as a whole', () => {
   assert.equal((Date.parse(withoutDefault.endIso) - Date.parse(withoutDefault.startIso)) / 60000, 30)
 })
 
+test('localized article clock quantities do not override shared or explicit durations', () => {
+  const now = new Date('2026-12-20T12:00:00Z')
+  const cases = [
+    ['às 15 horas', '15:00', 90], ['a las 15 horas', '15:00', 90],
+    ['às 14h e 30min', '14:30', 90], ['a las 14h y 30min', '14:30', 90],
+    ['às 15 horas por 45 minutos', '15:00', 45],
+    ['às 14h e 30min (45 minutes)', '14:30', 45],
+    ['14点30分', '14:30', 90],
+  ]
+  const html = '<header>2026-12-30 Europe/Paris · 90 minutes</header>' + cases.map(([clock], i) =>
+    '<article><h2>Session ' + i + '</h2><time>' + clock + '</time></article>').join('')
+  const drafts = extractCalendarDrafts({ html, now, timeZone: 'UTC' })
+  for (const [i, [clock, start, duration]] of cases.entries()) {
+    assert.equal(drafts[i].startTime, start, clock)
+    assert.equal((Date.parse(drafts[i].endIso) - Date.parse(drafts[i].startIso)) / 60000, duration, clock)
+  }
+})
+
+test('unzoned relative calendar context is resolved in each candidate zone', () => {
+  const html = '<header>Today · 90 minutes</header>'
+    + '<article><h2>A</h2><time>09:30 America/New_York</time></article>'
+    + '<article><h2>B</h2><time>17:00 Europe/Berlin</time></article>'
+    + '<article><h2>C</h2><time>12:00</time></article>'
+  const drafts = extractCalendarDrafts({ html, now: new Date('2026-12-29T01:00:00Z'), timeZone: 'UTC' })
+  assert.deepEqual(drafts.map(d => d.startDate), ['2026-12-28', '2026-12-29', '2026-12-29'])
+  assert.equal(drafts[0].startIso, '2026-12-28T14:30:00.000Z')
+})
+
+test('explicit article durations survive relative wording and unrelated quantities', () => {
+  for (const shared of ['', '90 minutes']) {
+    const cases = [
+      ['The session lasts 45 minutes before lunch.', 45],
+      ['The session lasts 45 minutes before lunch, followed by a 15-minute break.', 45],
+      ['Duration: 2 hours before lunch, followed by a 15-minute break.', 120],
+      ['Duration: 1 hour 30 minutes before lunch.', 90],
+      ['La sesión dura 45 minutos antes de comer.', 45],
+      ['Arrive 15 minutes early.', shared ? 90 : 60],
+    ]
+    const html = '<header>2026-12-30 Europe/Paris ' + shared + '</header>'
+      + cases.map(([description], i) => '<article><h2>Session ' + i + '</h2><time>09:30</time><p>' + description + '</p></article>').join('')
+    const drafts = extractCalendarDrafts({ html, now: new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC' })
+    assert.deepEqual(drafts.map(d => (Date.parse(d.endIso) - Date.parse(d.startIso)) / 60000), cases.map(([, duration]) => duration))
+  }
+})
+
 test('extracts selected text using page context without overwriting explicit selection', () => {
   const [draft] = extractCalendarDrafts({
     html: scheduleHtml,

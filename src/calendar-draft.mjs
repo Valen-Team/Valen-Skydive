@@ -408,7 +408,11 @@ function extractArticleDuration(block, sharedDuration) {
     /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|hours?|hrs?|minutos?|horas?)\s+(?:early|late|before|after|away|ahead|antes|depois|después)\b/giu,
     ' ',
   )
-  const text = withoutOffsets(block.text)
+  // Use the same clock recognition as the calendar parser, rather than
+  // treating localized hour/minute tokens inside a recognized clock as durations.
+  const clock = extractPtEsTimes(block.time || block.text, sharedDuration || 60)?.matched
+  const articleText = clock ? block.text.replace(clock, ' ') : block.text
+  const text = withoutOffsets(articleText)
   const parse = (value, localized) => {
     // Keep both components of an explicit hour-and-minute duration.
     const compound = /(?<![\p{L}\p{N}])(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:(?:and|,)\s*)?(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/iu.exec(value)
@@ -418,12 +422,23 @@ function extractArticleDuration(block, sharedDuration) {
 
   // An explicit quantity inside <time> can be a duration, but minute
   // components of clocks (such as 14h30min or 14点30分) cannot.
-  const time = withoutOffsets(block.time)
-  const timeDuration = /(?:^|[\s(·,;])(\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时)(?:[\s,]+(?:(?:and|e|y)\s+)?\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|minutos?|分钟))?)(?![\p{L}\p{N}])/iu.exec(time)
-  if (timeDuration) {
-    const value = timeDuration[1]
+  const quantity = String.raw`\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时)(?:[\s,]+(?:(?:and|e|y)\s+)?\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|minutos?|分钟))?`
+  const parseQuantity = value => {
     const localized = /(?:minutos?|horas?)$/iu.test(value)
-    const duration = parse(localized ? 'por ' + value : value, localized)
+    return parse(localized ? 'por ' + value : value, localized)
+  }
+  const time = withoutOffsets(clock && block.time ? block.time.replace(clock, ' ') : block.time)
+  const timeDuration = new RegExp(String.raw`(?:^|[\s(·,;])(${quantity})(?![\p{L}\p{N}])`, 'iu').exec(time)
+  if (timeDuration) {
+    const duration = parseQuantity(timeDuration[1])
+    if (duration) return duration
+  }
+
+  // An expressly labelled quantity remains a duration even when the
+  // description says the activity lasts that long before lunch.
+  const stated = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:duration\s*[:：]|duração\s*[:：]|duración\s*[:：]|时长\s*[:：]|持续时间\s*[:：]|lasts\b|lasting\b|dura\b)\s*(${quantity})(?![\p{L}\p{N}])`, 'iu').exec(articleText)
+  if (stated) {
+    const duration = parseQuantity(stated[1])
     if (duration) return duration
   }
 
@@ -1294,6 +1309,7 @@ export function extractCalendarDrafts({
     const sharedTzInfo = detectTimeZoneHint(sharedText, tzBase)
     const sharedDuration = extractDurationMinutes(sharedText)
     const sharedDate = extractDates(sharedText, formatDateParts(getZonedParts(now, sharedTzInfo.timeZone)))
+    const statedSharedZone = sharedTzInfo.explicit || sharedTzInfo.warnings.length > 0
     const drafts = parsedHtml.blocks.map((block) => {
       const combined = `${block.heading}\n${block.time}\n${block.location}\n${block.text}`
       const localTzInfo = detectTimeZoneHint(combined, sharedTzInfo.timeZone)
@@ -1301,7 +1317,10 @@ export function extractCalendarDrafts({
       const effectiveTz = tzInfo.timeZone
       const nowDateStr = formatDateParts(getZonedParts(now, effectiveTz))
       const blockDate = extractDates(combined, nowDateStr)
-      const useDate = blockDate.matched || !sharedDate.matched ? blockDate : sharedDate
+      // A relative date without a page-level zone belongs to the item's
+      // own day; a stated shared zone fixes the common calendar date.
+      const inheritedDate = statedSharedZone ? sharedDate : extractDates(sharedText, nowDateStr)
+      const useDate = blockDate.matched || !inheritedDate.matched ? blockDate : inheritedDate
       const blockDuration = extractArticleDuration(block, sharedDuration)
       const timeInfo = extractTimes(block.time || block.text, blockDuration, blockDate.matched)
       const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
