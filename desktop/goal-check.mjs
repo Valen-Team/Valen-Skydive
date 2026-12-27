@@ -24,8 +24,20 @@ const localSaveAction =
 function localSaveIntent(text) {
   // A procedural clause can request a save. "Explain how to save the
   // draft" merely mentions that action and must not create a requirement.
-  return text.split(/[.!?;,]|\s+(?:e|y|então|luego|depois|después)\s+/i).some((clause) =>
-    localSaveAction.test(clause.trim().replace(/^(?:por favor|favor de|quero|quiero|deseo)\s+/i, '')))
+  for (const sentence of text.split(/[.!?;]/)) {
+    let explainsHow = false
+    for (const clause of sentence.split(/,|\s+(?:e|y|então|luego|depois|después)\s+/i)) {
+      const trimmed = clause.trim()
+      const prefix = /^(?:por favor|favor de|quero|quiero|deseo)\s+/i
+      const instruction = trimmed.replace(prefix, '')
+      // Coordinated infinitives after "como/cómo" remain part of the explanation.
+      // A separate imperative ("and save") can still be a real instruction.
+      explainsHow ||= /\bcómo\b|\b(?:expli(?:c|qu)\p{L}*|descrev\p{L}*|describ\p{L}*|mostr\p{L}*|muestr\p{L}*|ensin\p{L}*|enseñ\p{L}*|diz\p{L}*|dig\p{L}*|dime|saber)\s+como\b|^\s*como\s+\p{L}+(?:ar|er|ir)\b/iu.test(clause)
+      if (explainsHow && !prefix.test(trimmed) && /^(?:salvar|guardar)\b/i.test(instruction)) continue
+      if (localSaveAction.test(instruction)) return true
+    }
+  }
+  return false
 }
 const ptUnsavedIntent =
   /\b(?:não\s+(?:(?:quero|desejo|pretendo|preciso|precisa(?:mos)?|é necessário|é preciso)(?:\s+que)?\s+|é para\s+)?(?:(?:clique|pressione)\s+(?:(?:em|no|na|o|a|botão)\s+)*)?(?:salve|salva|salvar|guarde|guardar)|sem\s+salvar)\b/i
@@ -69,7 +81,9 @@ export function requiresSave(goal) {
     const text = request.normalize('NFC')
       .replace(/((?:clique|clica|pressione|pulsa|pulse|pulses|presiona|presione|presiones|haz clic|hagas? clic)\s+(?:(?:em|no|na|en|el|o|a|botão|botón)\s+)*)(?:"(salvar|guardar)(?: [^"\n]+)?"|“(salvar|guardar)(?: [^”\n]+)?”|«(salvar|guardar)(?: [^»\n]+)?»|'(salvar|guardar)(?: [^'\n]+)?')/gi,
         (_, action, ...labels) => action + labels.slice(0, 4).find(Boolean))
+    // Portuguese "clique no Guardar" names a button, not a Spanish prohibition.
     const local = maskQuotedSpans(text).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
+      .replace(/\b(clique|clica|pressione)\s+no(?=\s+(?:salvar|guardar)\b)/gi, '$1 em')
     if (leavesUnsaved.test(request) || ptUnsavedIntent.test(local) || esUnsavedIntent.test(local)) return false
     if (asksToSave.test(request) || localSaveIntent(local)) return true
   }
@@ -81,14 +95,26 @@ function awaitingSave({ goal, history, activity }, rows) {
 
   const before = activity && saveReceipts.get(activity)
   const normalizedRows = rows.map((row) => row.map((text) => text.normalize('NFC').trim()))
-  const fields = normalizedRows.flat()
-  // OCR boxes may split a single status such as "no está guardado".
-  // Use row context to reject evidence, not to invent a positive receipt.
-  const unsaved = normalizedRows.some((row) => unsavedStatus.test(row.join(' '))) ||
-    fields.some((text) => unsavedStatus.test(text))
-  const receipts = new Set(fields
-    .filter((text) => (savedStatus.test(text) || localSavedStatus.test(text)) && !unsavedStatus.test(text))
-    .map((text) => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')))
+  const negativePattern = new RegExp(unsavedStatus, 'gi')
+  let unsaved = false
+  const receipts = new Set()
+  for (const row of normalizedRows) {
+    // A negative status can span OCR boxes. Only exclude cells overlapping
+    // that status, so a separate, older receipt on the same row stays in
+    // the baseline and cannot look new when the negative status goes away.
+    const negatives = [...row.join(' ').matchAll(negativePattern)]
+    unsaved ||= negatives.length > 0
+    let offset = 0
+    for (const text of row) {
+      const start = offset
+      const end = start + text.length
+      offset = end + 1 // The separator inserted by row.join(' ').
+      if (negatives.some(match => match.index < end && match.index + match[0].length > start)) continue
+      if (savedStatus.test(text) || localSavedStatus.test(text)) {
+        receipts.add(text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' '))
+      }
+    }
+  }
   if (activity) saveReceipts.set(activity, receipts)
 
   // A performed save and newly observed confirmation let the verifier start.
