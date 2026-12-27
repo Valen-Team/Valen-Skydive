@@ -321,6 +321,9 @@ test('login walls, HTTP errors and empty pages take priority over keyword matche
     [503, 'Release notes are temporarily unavailable.', {}, 'blocked'],
     [404, 'Release notes could not be found here.', {}, 'blocked'],
     [200, 'No results found\nRelated searches: release notes for other products', {}, 'no_results'],
+    [200, 'Your search for release notes did not match any documents.', {}, 'no_results'],
+    [200, 'There are no matching results for release notes.', {}, 'no_results'],
+    [200, "We couldn't find any results for release notes.", {}, 'no_results'],
     [200, 'Try searching for release notes again.', { hasNoResultsCue: true }, 'no_results'],
     [200, '共找到 0 条结果\n其他人搜索过 release notes', {}, 'no_results'],
   ]) {
