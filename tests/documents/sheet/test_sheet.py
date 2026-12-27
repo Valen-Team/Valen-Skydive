@@ -893,6 +893,41 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('quotes', [src], None, {'maxLeadTime': '1,2,3 days'})
       self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
 
+  def test_csv_write_rejects_invalid_rows_before_mutating_any_output(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'input.csv'
+      src.write_text('Name,Amount\nAlpha,10\nBeta,20\n', encoding='utf-8')
+      digest = _sha256(src)
+      invalid = [
+        {'cell': 'B0'}, {'cell': '$B$0'}, {'row': 0, 'column': 'Amount'},
+        {'row': '-1', 'column': 'Amount'}, {'row': -2, 'column': 'Amount'},
+        {'row': False, 'column': 'Amount'}, {'row': True, 'column': 'Amount'},
+        {'row': 1.5, 'column': 'Amount'}, {'row': 'oops', 'column': 'Amount'},
+      ]
+      for i, update in enumerate(invalid):
+        with self.subTest(update=update):
+          output = base / f'rejected-{i}.csv'
+          payload = {'module': 'sheet', 'operation': 'write', 'inputs': [str(src)],
+                     'output': str(output), 'tempDir': str(base),
+                     'options': {'cells': [{'cell': 'B2', 'value': 100}, {**update, 'value': 999}]}}
+          p = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                             input=json.dumps(payload), text=True, capture_output=True)
+          result = json.loads(p.stdout)
+          self.assertEqual(p.returncode, 1)
+          self.assertEqual(result['error']['code'], 'INVALID_OPTIONS')
+          self.assertFalse(output.exists())
+          self.assertEqual(_sha256(src), digest)
+
+      output = base / 'valid.csv'
+      sheet.run('write', [src], output, {'cells': [
+        {'row': '2', 'column': 'Amount', 'value': 11}, {'cell': 'B3', 'value': 21},
+        {'row': 4, 'column': 'Name', 'value': 'Gamma'}, {'cell': 'B4', 'value': 31},
+      ]})
+      self.assertEqual(output.read_text(encoding='utf-8-sig').splitlines(),
+                       ['Name,Amount','Alpha,11','Beta,21','Gamma,31'])
+      self.assertEqual(_sha256(src), digest)
+
   def test_caller_numbers_keep_their_own_format(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'data.csv'

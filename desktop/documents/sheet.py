@@ -2474,14 +2474,26 @@ def _op_write(inputs: list[Path], output: Path | None, options: dict[str, Any]) 
       raw_updates = [{'cell': k, 'value': v} for k, v in raw_updates.items()]
     all_rows = ([headers] if has_header and headers else []) + body
     for upd in raw_updates:
+      if not isinstance(upd, dict):
+        raise DocumentToolError('INVALID_OPTIONS', '批量写入项必须是对象（包含 cell 或 row+column 与 value）')
       if upd.get('cell'):
         m = _A1_CELL_RE.match(str(upd['cell']).strip())
         if not m:
           raise DocumentToolError('INVALID_OPTIONS', f'无效的单元格坐标: {upd["cell"]}')
-        r_idx, c_idx = int(m.group(2)) - 1, _col_to_index(m.group(1)) - 1
+        raw_row = m.group(2)
+        c_idx = _col_to_index(m.group(1)) - 1
       else:
-        r_idx = int(upd['row']) - 1
-        c_idx = _resolve_column_index(upd['column'], headers, min_col=1) - 1
+        raw_row = upd.get('row')
+        c_idx = _resolve_column_index(upd.get('column'), headers, min_col=1) - 1
+      # Validate before indexing: a zero/negative 1-based row is a valid
+      # negative Python list index and would silently update another row.
+      try:
+        row = int(raw_row)
+      except (TypeError, ValueError, OverflowError) as exc:
+        raise DocumentToolError('INVALID_OPTIONS', f'行序号必须是正整数: {raw_row}') from exc
+      if isinstance(raw_row, bool) or (not isinstance(raw_row, str) and raw_row != row) or row < 1:
+        raise DocumentToolError('INVALID_OPTIONS', f'行序号必须是正整数: {raw_row}')
+      r_idx = row - 1
       while len(all_rows) <= r_idx:
         all_rows.append([''] * len(headers))
       while len(all_rows[r_idx]) <= c_idx:
