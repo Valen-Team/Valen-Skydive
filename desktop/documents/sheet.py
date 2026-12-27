@@ -1850,9 +1850,11 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
     raise DocumentToolError('INVALID_OPTIONS', 'filter 操作需要至少一条筛选条件（filters / where）')
 
   if output is None:
-    # Read-only filtered preview.
+    # Read-only filtered preview. The matrix starts at the selected worksheet
+    # column, not necessarily A. Position selectors are absolute in all modes.
     sheet_name, rng, headers, body, warnings = _load_table_for_readonly(src, options)
-    prepared, logic = _prepare_filters_for_matrix(headers, body, options, min_col=1, warnings=warnings)
+    min_col = _parse_range(rng)[1] if ext not in CSV_EXTENSIONS else 1
+    prepared, logic = _prepare_filters_for_matrix(headers, body, options, min_col=min_col, warnings=warnings)
     matched = [r for r in body if _evaluate_row_filters(r, prepared, logic)]
     return make_result(
       f'筛选 "{sheet_name}"：共 {len(body)} 行，命中 {len(matched)} 行',

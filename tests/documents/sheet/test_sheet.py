@@ -934,6 +934,85 @@ class SheetToolTests(unittest.TestCase):
       self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'comma'}), [['2000']])
       self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'dot'}), [['100'], ['2000']])
 
+  def test_readonly_filter_uses_absolute_worksheet_columns_in_selected_range(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'offset.xlsx'
+      wb = openpyxl.Workbook()
+      ws = wb.active
+      ws.title = 'Quotes'
+      for row in (['ID', 'Cost', 'Limit'], [1, 100, 5], [2, 5, 100]):
+        ws.append(row)
+      for row_idx, row in enumerate((['Cost', 'Limit'], [100, 5], [5, 100]), start=4):
+        for col_idx, value in enumerate(row, start=27):
+          ws.cell(row=row_idx, column=col_idx, value=value)
+      wb.save(src)
+      wb.close()
+      original = _sha256(src)
+
+      for selected, first, second in (
+        ('B1:C3', ['B', 2, '2', 'Cost'], ['C', 3, '3', 'Limit']),
+        ('Quotes!$AA$4:$AB$6', ['AA', 27, '27', 'Cost'], ['AB', 28, '28', 'Limit']),
+      ):
+        for column, expected in [(key, [[100, 5]]) for key in first] + [(key, [[5, 100]]) for key in second]:
+          with self.subTest(selected=selected, column=column):
+            options = {'range': selected, 'filters': [{'column': column, 'op': 'gt', 'value': 50}]}
+            filtered = sheet.run('filter', [src], None, options)['preview']
+            inspected = sheet.run('inspect', [src], None, options)['preview']
+            self.assertEqual(filtered['rows'], expected)
+            self.assertEqual(filtered['rows'], inspected['rows'])
+            self.assertEqual(filtered['matchedRows'], 1)
+
+      for column in ('A', 1, '1', 'D', 4, '4'):
+        with self.subTest(outside=column), self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('filter', [src], None, {'range': 'B1:C3', 'filters': [{'column': column, 'op': 'gt', 'value': 50}]})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+      headerless = sheet.run('filter', [src], None, {
+        'range': 'B2:C3', 'hasHeader': False,
+        'filters': [{'column': 2, 'op': 'gt', 'value': 50}],
+      })['preview']
+      self.assertEqual(headerless['headers'], ['B', 'C'])
+      self.assertEqual(headerless['rows'], [[100, 5]])
+      self.assertEqual(_sha256(src), original)
+
+  def test_runner_readonly_filter_matches_inspect_and_staged_rows(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      for ext, options, expected in (
+        ('.xlsx', {'range': 'B1:C3'}, [[100, 5]]),
+        ('.csv', {}, [['1', '100', '5']]),
+      ):
+        source = base / ('input' + ext)
+        rows = [['ID', 'Cost', 'Limit'], [1, 100, 5], [2, 5, 100]]
+        if ext == '.xlsx':
+          wb = openpyxl.Workbook()
+          for row in rows:
+            wb.active.append(row)
+          wb.save(source)
+          wb.close()
+        else:
+          source.write_text('ID,Cost,Limit\n1,100,5\n2,5,100\n', encoding='utf-8')
+        original = _sha256(source)
+        opts = {**options, 'filters': [{'column': 'B', 'op': 'gt', 'value': 50}]}
+        dest = base / ('filtered' + ext)
+        for operation, output in (('inspect', None), ('filter', None), ('filter', dest)):
+          with self.subTest(ext=ext, operation=operation, staged=output is not None):
+            payload = {
+              'module': 'sheet', 'operation': operation, 'inputs': [str(source)],
+              'output': str(output) if output else None, 'options': opts,
+              'tempDir': str(base), 'readOnly': output is None, 'reopenInspect': True,
+            }
+            proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                  input=json.dumps(payload), text=True, capture_output=True, check=True)
+            result = json.loads(proc.stdout)
+            self.assertTrue(result['ok'])
+            if output:
+              self.assertTrue(result['outputs'][0]['verified'])
+              self.assertTrue(result['outputs'][0]['reopened']['checked'])
+            self.assertEqual(result['result']['preview']['rows'], expected)
+            self.assertEqual(_sha256(source), original)
+
   def test_filter_preserves_decimal_evidence_for_staged_csv_and_xlsx(self):
     with tempfile.TemporaryDirectory() as tmp:
       base = Path(tmp)
