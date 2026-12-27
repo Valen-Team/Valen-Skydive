@@ -596,6 +596,44 @@ test('an invalid localized calendar range cannot be saved until its invalid fiel
   assert.deepEqual(provider.created, [])
 })
 
+test('an invalid time zone remains invalid across unrelated calendar edits', async () => {
+  for (const text of [
+    '2026-12-29 14:00 America/New_York Training 60 minutes',
+    'Remind me 2026-12-29 14:00 America/New_York Training',
+    '2026-12-29 America/New_York All day training',
+  ]) {
+    const saved = []
+    const session = createCalendarSession({
+      platform: 'linux', provider: { available: false },
+      now: () => new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC',
+      saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: 'fixture.ics' } },
+    })
+    const original = await session.request({ action: 'extract', text })
+    assert.equal(original.draft.timeZone, 'America/New_York')
+    for (const badZone of ['Not/AZone', '']) {
+      let state = await session.request({ action: 'update', patch: { timeZone: badZone } })
+      assert.ok(state.draft.errors.some(e => e.code === 'INVALID_TIMEZONE'))
+      assert.equal(state.draft.timeZone, badZone)
+      state = await session.request({ action: 'update', patch: { title: 'Revised training', location: 'Room B' } })
+      assert.ok(state.draft.errors.some(e => e.code === 'INVALID_TIMEZONE'))
+      assert.equal(state.draft.timeZone, badZone)
+      assert.equal(state.ics, '')
+      await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: state.revision, approved: true }),
+        err => err.code === 'VALIDATION_ERROR')
+      assert.deepEqual(saved, [])
+    }
+    const repaired = await session.request({ action: 'update', patch: { timeZone: 'America/New_York' } })
+    assert.deepEqual(repaired.draft.errors, [])
+    assert.equal(repaired.draft.startIso, original.draft.startIso)
+    assert.equal(repaired.draft.endIso, original.draft.endIso)
+    assert.equal((await session.request({ action: 'commit', mode: 'ics', revision: repaired.revision, approved: true })).status, 'saved')
+    assert.equal(saved.length, 1)
+  }
+  const missing = normalizeCalendarDraft({ title: 'Default zone' }, { defaultTz: 'UTC' })
+  assert.equal(missing.timeZone, 'UTC')
+  assert.deepEqual(missing.errors, [])
+})
+
 test('same-name calendars refuse ambiguous title-only selection and resolve unambiguously by calendarId', () => {
   const tagged = tagDuplicateCalendars(sameNameCals)
   assert.equal(tagged[0].duplicateName, true)

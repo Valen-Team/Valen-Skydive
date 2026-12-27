@@ -980,7 +980,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   const kind = input.kind === 'reminder' ? 'reminder' : 'event'
   const errors = []
   const warnings = Array.isArray(input.warnings) ? input.warnings.map((w) => ({ ...w })) : []
-  const rawTz = typeof input.timeZone === 'string' && input.timeZone.trim() ? input.timeZone.trim() : defaultTz
+  // A missing zone can default, but preserve an explicitly invalid value
+  // in the editable draft until the user corrects it.
+  const rawTz = typeof input.timeZone === 'string' ? input.timeZone.trim() : defaultTz
   const tzValid = isValidTimeZone(rawTz)
   const timeZone = tzValid ? rawTz : defaultTz
   if (!tzValid) errors.push({ code: 'INVALID_TIMEZONE', message: `Invalid time zone: ${rawTz}` })
@@ -1038,7 +1040,7 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
       kind: 'reminder',
       title,
       allDay: !hasDueTime,
-      timeZone,
+      timeZone: rawTz,
       dueDate,
       dueTime,
       hasDueTime,
@@ -1084,7 +1086,7 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
       kind: 'event',
       title,
       allDay: true,
-      timeZone,
+      timeZone: rawTz,
       startDate,
       startTime: null,
       endDate,
@@ -1195,7 +1197,7 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     kind: 'event',
     title,
     allDay: false,
-    timeZone,
+    timeZone: rawTz,
     startDate: finalStartDate,
     startTime,
     endDate,
