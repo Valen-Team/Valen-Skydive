@@ -14,6 +14,7 @@ from unittest import mock
 
 from PIL import Image
 from pptx import Presentation
+from pptx.oxml import parse_xml
 from pptx.util import Inches, Pt
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -204,6 +205,129 @@ class SlidesModuleTests(unittest.TestCase):
         reopened = Presentation(str(out))
         title_runs = reopened.slides[0].shapes.title.text_frame.paragraphs[0].runs
         self.assertTrue(any(r.font.size and round(r.font.size.pt) == 40 for r in title_runs))
+
+    def test_fill_replacements_do_not_cross_line_breaks_or_fields(self) -> None:
+        source = self.tmp / 'boundaries.pptx'
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        tf = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(3)).text_frame
+        p = tf.paragraphs[0]
+        p.add_run().text = '120'
+        p.add_line_break()
+        p.add_run().text = '50'
+        p = tf.add_paragraph()
+        run = p.add_run()
+        run.text = 'A'
+        run.font.bold = True
+        p.add_run().text = 'B'
+        p = tf.add_paragraph()
+        p.add_run().text = 'A'
+        p._p.append(parse_xml(
+            '<a:fld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            'id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:t>1</a:t></a:fld>'
+        ))
+        p.add_run().text = 'B'
+        prs.save(source)
+        original = sha256(source)
+        out = self.tmp / 'replaced.pptx'
+        result = slides.run('fill', [source], out, {
+            'slides': [{'page': 1, 'replacements': {'12050': '999', 'AB': 'Changed'}}],
+            'renderCheck': False,
+        })
+        paragraphs = Presentation(str(out)).slides[0].shapes[0].text_frame.paragraphs
+        self.assertEqual(paragraphs[0].text, '120\x0b50')
+        self.assertEqual(paragraphs[1].text, 'Changed')
+        self.assertTrue(paragraphs[1].runs[0].font.bold)
+        self.assertEqual(paragraphs[2].text, 'A1B')
+        self.assertEqual([change['count'] for change in result['changes']], [0, 1])
+        self.assertEqual(sha256(source), original)
+
+    def test_fill_scoped_fields_cover_tables_and_notes_only_on_target_slide(self) -> None:
+        source = self.tmp / 'scoped-fields.pptx'
+        prs = Presentation()
+        for title in ('Alpha', 'Beta'):
+            slide = prs.slides.add_slide(prs.slide_layouts[1])
+            slide.shapes.title.text = title
+            textbox = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(4), Inches(0.5))
+            textbox.text_frame.text = '{{name}}'
+            table = slide.shapes.add_table(1, 1, Inches(1), Inches(3), Inches(4), Inches(0.5))
+            table.table.cell(0, 0).text = '{{name}}'
+            slide.notes_slide.notes_text_frame.text = '{{name}}'
+        prs.save(source)
+        original = sha256(source)
+        out = self.tmp / 'filled.pptx'
+        result = slides.run('fill', [source], out, {
+            'slides': [{'page': 1, 'fields': {'name': 'Alice', 'missing': 'not found'}}],
+            'renderCheck': False,
+        })
+        first, second = result['preview']['slides']
+        self.assertEqual(first['placeholders'], [])
+        self.assertEqual(first['tables'][0]['data'], [['Alice']])
+        self.assertEqual(first['notes'], 'Alice')
+        self.assertEqual(second['tables'][0]['data'], [['{{name}}']])
+        self.assertEqual(second['notes'], '{{name}}')
+        self.assertIn('name', second['placeholders'])
+        self.assertTrue(any('missing' in warning and '1' in warning for warning in result['warnings']))
+        self.assertEqual(sum(c['count'] for c in result['changes'] if c['field'] == 'name'), 3)
+        reopened = Presentation(str(out))
+        for slide, expected in zip(reopened.slides, ('Alice', '{{name}}')):
+            self.assertEqual(slide.shapes[-2].text_frame.text, expected)
+            self.assertEqual(slide.shapes[-1].table.cell(0, 0).text, expected)
+            self.assertEqual(slide.notes_slide.notes_text_frame.text, expected)
+        self.assertEqual(sha256(source), original)
+
+    def test_fill_subtitle_warns_when_layout_has_no_subtitle(self) -> None:
+        source = self.tmp / 'subtitles.pptx'
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[1]).shapes.title.text = 'No subtitle placeholder'
+        prs.slides.add_slide(prs.slide_layouts[0]).shapes.title.text = 'Has subtitle placeholder'
+        prs.save(source)
+        original = sha256(source)
+        out = self.tmp / 'filled-subtitles.pptx'
+        result = slides.run('fill', [source], out, {
+            'slides': [
+                {'page': 1, 'subtitle': 'Cannot place'},
+                {'page': 2, 'subtitle': 'Placed subtitle'},
+            ],
+            'renderCheck': False,
+        })
+        self.assertTrue(any('副标题' in warning and '1' in warning for warning in result['warnings']))
+        self.assertEqual(result['changes'], [{'type': 'subtitle_updated', 'page': 2}])
+        reopened = Presentation(str(out))
+        self.assertFalse(any(s.has_text_frame and 'Cannot place' in s.text for s in reopened.slides[0].shapes))
+        self.assertTrue(any(s.has_text_frame and s.text == 'Placed subtitle' for s in reopened.slides[1].shapes))
+        self.assertEqual(sha256(source), original)
+
+    def test_fill_image_provenance_follows_slide_identity_after_reorder(self) -> None:
+        source = self.tmp / 'image-deck.pptx'
+        prs = Presentation()
+        for title in ('Alpha', 'Beta'):
+            prs.slides.add_slide(prs.slide_layouts[1]).shapes.title.text = title
+        prs.save(source)
+        original = sha256(source)
+        images = [self.tmp / 'alpha.png', self.tmp / 'beta.png']
+        for image, size, color in zip(images, ((100, 80), (50, 90)), ('red', 'blue')):
+            Image.new('RGB', size, color).save(image)
+        hashes = [sha256(image) for image in images]
+        for options, name in (({'order': [2, 1]}, 'order'), ({'move': [2, 1]}, 'move')):
+            with self.subTest(options=options):
+                out = self.tmp / f'images-{name}.pptx'
+                result = slides.run('fill', [source, *images], out, {
+                    'slides': [{'page': 1, 'imageIndex': 0}, {'page': 2, 'imageIndex': 1}],
+                    'renderCheck': False, **options,
+                })
+                self.assertEqual(result['preview']['titles'], ['Beta', 'Alpha'])
+                self.assertEqual(
+                    [(i['page'], i['sourceIndex'], i['sourceName'], i['naturalSize']) for i in result['preview']['images']],
+                    [(1, 1, 'beta.png', [50, 90]), (2, 0, 'alpha.png', [100, 80])],
+                )
+                reopened = Presentation(str(out))
+                for slide, image in zip(reopened.slides, reversed(images)):
+                    picture = next(shape for shape in slide.shapes if shape.shape_type == slides.MSO_SHAPE_TYPE.PICTURE)
+                    self.assertEqual(picture.image.blob, image.read_bytes())
+                self.assertTrue(result['preview']['mediaRelations']['valid'])
+        self.assertEqual(sha256(source), original)
+        self.assertEqual([sha256(image) for image in images], hashes)
 
     def test_fill_role_fallback_and_webp_image_conversion(self) -> None:
         # Test 17's UI example: fields: { title: '季度汇报' } on a deck without {{title}}

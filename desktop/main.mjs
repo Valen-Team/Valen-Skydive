@@ -160,7 +160,7 @@ import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from '
 import { createUpdater, detectAppRuntime } from './updater.mjs'
 import { createUpdatePrompt, pickOfflineUpdate } from './update-prompt.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, sameWindowUrl, shouldMinimizeOnClose, watchCapsuleDrag } from './window-policy.mjs'
+import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, needsGuideEscape, sameWindowUrl, shouldMinimizeOnClose, watchCapsuleDrag } from './window-policy.mjs'
 import { readX11PrimaryButton } from './x11.mjs'
 import { trackScroll } from './undo.mjs'
 import { appBundles, layoutCommand, windowLayout } from './window-layout.mjs'
@@ -2304,9 +2304,9 @@ const session = new Session(host, (state) => {
   // Raise the panel without stealing focus. Enter in the prompt accepts a
   // review, so a key intended for the target app must stay with that app.
   if (['review', 'paused', 'done', 'error'].includes(state.phase)) refreshPanelOrder()
-  const needsEscape = control && !control.capabilities.keyState && state.walkthrough?.active && !state.walkthrough.paused
+  const needsEscape = needsGuideEscape(control, session.config, state.walkthrough)
   const registered = guideEscape(needsEscape)
-  if (needsEscape && !registered) state = { ...state, walkthrough: { ...state.walkthrough, escapeUnavailable: true } }
+  if (needsEscape && !registered && state.walkthrough) state = { ...state, walkthrough: { ...state.walkthrough, escapeUnavailable: true } }
   if (state.phase === 'paused') targets.clear()
   if (state.checkingTarget || !['thinking', 'running'].includes(state.phase)) stream.stop()
   else if (state.phase === 'thinking' && session.task?.flow && typeof session.task.flow === 'object') startStream(turns.current)
@@ -3285,15 +3285,22 @@ async function startLive(options = {}) {
       },
       onAudioChunk(chunk) {
         if (sharedLive !== live) return
+        const { sessionId, turnId, playbackSeq } = chunk
         audio.claimOutput({
           id: 'shared-live-audio',
-          stop: (reason) => send('liveAudioStop', { reason }),
+          stop: (reason) => {
+            const playback = { sessionId, turnId, playbackSeq }
+            if (sharedLive !== live || !live.notifyPlaybackStopped(playback)) return false
+            send('liveAudioStop', { reason, ...playback })
+            return true
+          },
         })
         send('liveAudioChunk', chunk)
       },
       onStopAudio(reason) {
-        if (audio.outputOwner?.id === 'shared-live-audio') audio.stopOutput(reason)
-        else send('liveAudioStop', { reason })
+        if (sharedLive !== live) return
+        audio.releaseOutput('shared-live-audio')
+        send('liveAudioStop', { reason })
       },
       onTranscript(entry) {
         if (sharedLive !== live) return
@@ -3436,6 +3443,8 @@ function dispose({ keepSpeech = false } = {}) {
   closeAxCollector()
   control?.close()
   control = null
+  guideEscape(false)
+  shortcutManager?.setControlNumbersActive(false)
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
   overlay = null
   overlayReady = false
@@ -3923,6 +3932,7 @@ async function configure(options, notify = true) {
     stableFinal.setContinuous(Boolean(effectiveSettings.continuous))
     syncStateObserver()
     controlNumbers.notifyLocalAxChanged(effectiveSettings.localAx === true)
+    shortcutManager?.setControlNumbersActive(effectiveSettings.localAx === true)
     if (effectiveSettings.localAx || effectiveSettings.axTree) getAxCollector()?.warmup()
     else closeAxCollector()
   } catch (e) {
@@ -5750,7 +5760,10 @@ else app.whenReady().then(async () => {
         hasSelection: canDictate(),
       }
     },
-    observe: (signal) => walkthroughEngine.observe(signal),
+    observe: (signal) => {
+      if (session.config.mode !== 'vision') throw Error('桌面多步引导教学需要视觉模型，请先在设置中连接视觉模型')
+      return walkthroughEngine.observe(signal)
+    },
     inspect: (ctx, obs, signal) => walkthroughEngine.inspect(ctx, obs, signal),
     overlay: (a) => (control ? mark(a) : send('walkthroughMark', a)),
     movePanel: (a, signal) => (control ? control.dodgePanelFor(a, signal) : undefined),
@@ -5920,6 +5933,7 @@ else app.whenReady().then(async () => {
     env: process.env,
     directory: app.getPath('userData'),
     controlNumbersEnabled: () => supportsAxTree(),
+    controlNumbersActive: false,
     handlers: {
       toggle: toggleShortcutHandler,
       controlNumbers: toggleControlNumbers,

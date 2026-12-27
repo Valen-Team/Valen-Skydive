@@ -2049,7 +2049,6 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
   $('launchFallbackTrial').onclick = openTrial
   $('launchDemo').onclick = $('voiceTry').onclick = $('launchPractice').onclick = (event) => {
     show(false)
-    if (caps.macOnboarding) void call('macSurface', 'studio')
     practice(event.currentTarget === $('launchDemo'))
   }
 

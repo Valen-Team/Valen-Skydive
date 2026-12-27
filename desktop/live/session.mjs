@@ -137,6 +137,10 @@ export class LiveSession {
     this.speaking = false
     this.playbackEndAt = 0
     this.playbackTimer = null
+    this.playbackSeq = 0
+    this.playbackTurnId = ''
+    this.stoppedPlaybackTurnId = ''
+    this.playbackDrained = false
     this.turnGenerationComplete = false
     this.frameContext = null
     this.lastFrameSentAt = -Infinity
@@ -283,6 +287,9 @@ export class LiveSession {
     clearTimeout(this.playbackTimer)
     this.playbackTimer = null
     this.playbackEndAt = 0
+    this.playbackTurnId = ''
+    this.stoppedPlaybackTurnId = ''
+    this.playbackDrained = false
     this.turnGenerationComplete = false
     this.bargeInSamples = 0
     this.#emitState()
@@ -564,10 +571,11 @@ export class LiveSession {
     return this.frameContext
   }
 
-  notifyPlaybackEnded({ sessionId, turnId } = {}) {
+  notifyPlaybackEnded({ sessionId, turnId, playbackSeq } = {}) {
     if (this.closed || !this.speaking) return false
-    if (sessionId && sessionId !== this.sessionId) return false
-    if (turnId && turnId !== this.playbackTurnId) return false
+    if (sessionId !== this.sessionId || turnId !== this.playbackTurnId || playbackSeq !== this.playbackSeq) return false
+    // A receipt can arrive before generation completes; a later chunk retires it.
+    this.playbackDrained = true
     if (!this.turnGenerationComplete) return false
     clearTimeout(this.playbackTimer)
     this.playbackTimer = null
@@ -577,10 +585,31 @@ export class LiveSession {
     return true
   }
 
-  stopAudio(reason = 'manual') {
+  notifyPlaybackStopped({ sessionId, turnId, playbackSeq } = {}) {
+    if (this.closed || !this.speaking) return false
+    if (sessionId !== this.sessionId || turnId !== this.playbackTurnId || playbackSeq !== this.playbackSeq) return false
+    // The main process retired this queue explicitly; no renderer drain
+    // receipt will arrive. Generation may still be running and interruptible.
+    this.stoppedPlaybackTurnId = turnId
+    this.playbackTurnId = ''
+    this.playbackDrained = false
     clearTimeout(this.playbackTimer)
     this.playbackTimer = null
     this.playbackEndAt = 0
+    if (this.turnGenerationComplete) {
+      this.speaking = false
+      this.#emitState()
+    }
+    return true
+  }
+
+  stopAudio(reason = 'manual') {
+    if (this.playbackTurnId) this.stoppedPlaybackTurnId = this.playbackTurnId
+    clearTimeout(this.playbackTimer)
+    this.playbackTimer = null
+    this.playbackEndAt = 0
+    this.playbackTurnId = ''
+    this.playbackDrained = false
     this.turnGenerationComplete = false
     const wasSpeaking = this.speaking
     this.speaking = false
@@ -859,6 +888,8 @@ export class LiveSession {
       for (const part of parts) {
         if (this.closed || this.sessionId !== sessionId || this.turnId !== activeTurn) break
         if (part?.inlineData?.data && /^audio\/pcm/i.test(String(part.inlineData.mimeType || ''))) {
+          // A locally stopped audio turn can still deliver provider chunks.
+          if (this.stoppedPlaybackTurnId === activeTurn) continue
           const sampleRate = parseSampleRate(part.inlineData.mimeType)
           const byteLen = Buffer.from(part.inlineData.data, 'base64').length
           const durationMs = Math.max(1, Math.ceil((Math.floor(byteLen / 2) / sampleRate) * 1000))
@@ -867,6 +898,8 @@ export class LiveSession {
           this.playbackTimer = null
           this.turnGenerationComplete = false
           this.playbackTurnId = activeTurn
+          this.playbackDrained = false
+          this.playbackSeq++
           this.playbackEndAt = Math.max(now, this.playbackEndAt) + durationMs
           if (!this.speaking) {
             this.speaking = true
@@ -878,6 +911,7 @@ export class LiveSession {
             sampleRate,
             sessionId,
             turnId: activeTurn,
+            playbackSeq: this.playbackSeq,
           })
         } else if (typeof part?.text === 'string' && part.text.trim()) {
           this.handlers.onText?.({
@@ -892,30 +926,22 @@ export class LiveSession {
     if (content.turnComplete === true) {
       this.#followUp?.finishModelTurn()
       this.turnGenerationComplete = true
-      const remainingMs = Math.max(0, this.playbackEndAt - Date.now())
-      if (this.speaking && remainingMs === 0) {
-        this.speaking = false
-        this.#emitState()
-      } else if (this.speaking) {
-        const expectedSession = this.sessionId
-        const expectedTurn = this.turnId
-        clearTimeout(this.playbackTimer)
-        this.playbackTimer = setTimeout(() => {
-          this.playbackTimer = null
-          if (
-            !this.closed &&
-            this.speaking &&
-            this.turnGenerationComplete &&
-            this.sessionId === expectedSession &&
-            this.playbackTurnId === expectedTurn &&
-            Date.now() >= this.playbackEndAt - 5
-          ) {
-            this.playbackEndAt = 0
-            this.speaking = false
-            this.#emitState()
-          }
-        }, remainingMs + 25)
-        this.playbackTimer.unref?.()
+      const receipt = { sessionId, turnId: this.playbackTurnId, playbackSeq: this.playbackSeq }
+      if (this.speaking && !this.playbackTurnId) this.speaking = false
+      else if (this.playbackDrained) this.notifyPlaybackEnded(receipt)
+      else if (this.speaking && !this.handlers.onAudioChunk) {
+        // Only a session without a renderer can use estimated playback time.
+        // With WebAudio, a stalled renderer can still have unplayed samples.
+        const remainingMs = Math.max(0, this.playbackEndAt - Date.now())
+        if (remainingMs === 0) this.notifyPlaybackEnded(receipt)
+        else {
+          clearTimeout(this.playbackTimer)
+          this.playbackTimer = setTimeout(() => {
+            this.playbackTimer = null
+            if (Date.now() >= this.playbackEndAt - 5) this.notifyPlaybackEnded(receipt)
+          }, remainingMs + 25)
+          this.playbackTimer.unref?.()
+        }
       }
       if (this.liveGoal) this.liveGoal.turnEnded = true
       this.handlers.onTurnComplete?.({ sessionId, turnId: this.turnId })

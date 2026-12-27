@@ -60,8 +60,12 @@ export function shortcutCandidates(platform = process.platform) {
   }
 }
 
-// Guide-only drivers never poll the keyboard. Own Escape only while guiding
-// and never unregister an accelerator another feature already owns.
+// Keep Escape available for the second press until the user leaves guide mode.
+export function needsGuideEscape(control, config, walkthrough) {
+  return Boolean(control && !control.capabilities.keyState &&
+    (config.guide || (walkthrough?.active && !walkthrough.paused)))
+}
+
 export function createGuideEscape(globalShortcut, escape) {
   let registered = false
   return (active) => {
@@ -145,7 +149,6 @@ export function watchCapsuleDrag(win, { x11 = false, isActive, primaryDown, onDr
   let timer = null
   let dragging = false
   let blocked = false
-  let expected = null
   let previous = win.getBounds()
   let disposed = false
   const active = () => !disposed && !win.isDestroyed() && win.isVisible() && !win.isMinimized?.() && isActive()
@@ -193,14 +196,13 @@ export function watchCapsuleDrag(win, { x11 = false, isActive, primaryDown, onDr
   function beforeMove(next) {
     if (win.isDestroyed()) return
     const current = win.getBounds()
-    if (samePosition(current, next) && (next.width == null || next.width === current.width) &&
-        (next.height == null || next.height === current.height)) return
+    // A resize alone has no position acknowledgement to wait for.
+    if (samePosition(current, next)) return
     clear()
     previous = current
-    expected = { x: next.x, y: next.y }
     // A configure acknowledgement can arrive asynchronously from the WM.
     // Do not start the quiet-period timer until the position actually changes.
-    // A rejected move or dimension-only resize expires without polling.
+    // A rejected move expires without polling.
     // Wake can apply geometry before it switches to active capsule mode.
     blocked = true
     timer = setTimeout(cancel, ackMs)
@@ -216,7 +218,7 @@ export function watchCapsuleDrag(win, { x11 = false, isActive, primaryDown, onDr
         return
       }
       if (!active()) return cancel()
-      if (!changed || samePosition(current, expected)) return
+      if (!changed) return
       if (!dragging && button() !== true) return
     } else if (!active()) return cancel()
     dragging = true

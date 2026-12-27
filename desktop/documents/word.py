@@ -418,7 +418,20 @@ def _p_style_id(p: ET.Element) -> str | None:
 
 
 def _p_text(p: ET.Element) -> str:
-    return "".join(t.text or "" for t in p.iter(W_T))
+    parts: list[str] = []
+    separators = {w("tab"): "\t", w("br"): "\n", w("cr"): "\n"}
+
+    stack = [(p, None)]
+    while stack:
+        node, parent_tag = stack.pop()
+        if node.tag == W_T:
+            parts.append(node.text or "")
+        elif parent_tag == W_R and node.tag in separators:
+            # A tab stop in w:pPr is not a visible separator.
+            parts.append(separators[node.tag])
+        else:
+            stack.extend((child, node.tag) for child in reversed(node))
+    return "".join(parts)
 
 
 def _p_plain_analysis(p: ET.Element) -> tuple[bool, list[tuple[str, str]]]:
@@ -1677,10 +1690,14 @@ def generate_report(output_path: Path | None, options: dict[str, Any], template_
         prefix_paras = []
         if opts.get("title"):
             prefix_paras.append({"heading": str(opts["title"]), "level": 1})
+        if opts.get("subtitle"):
+            if not prefix_paras:
+                prefix_paras.append({})
+            prefix_paras[0].setdefault("paragraphs", []).append(str(opts["subtitle"]))
         meta_parts = [p for p in (opts.get("period"), opts.get("author"), opts.get("date")) if p]
         if meta_parts:
             if prefix_paras:
-                prefix_paras[0]["paragraphs"] = [" | ".join(str(x) for x in meta_parts)]
+                prefix_paras[0].setdefault("paragraphs", []).append(" | ".join(str(x) for x in meta_parts))
             else:
                 prefix_paras.append({"paragraphs": [" | ".join(str(x) for x in meta_parts)]})
         if opts.get("summary"):

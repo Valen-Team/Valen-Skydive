@@ -445,6 +445,7 @@ export function createShortcutManager({
   directory = null,
   reservedExternal = () => [],
   controlNumbersEnabled = () => false,
+  controlNumbersActive = true,
   handlers = {},
   onChange,
 } = {}) {
@@ -529,7 +530,7 @@ export function createShortcutManager({
 
     registerSlot('globalPtt', cap.supported && prefs.globalPttEnabled === true)
     registerSlot('emergencyStop', true)
-    registerSlot('controlNumbers', controlNumbersEnabled() === true)
+    registerSlot('controlNumbers', controlNumbersActive && controlNumbersEnabled())
     // Prefer explicit bindings over default fallback keys.
     registerSlot('toggle')
     registerSlot('voiceToggle')
@@ -669,6 +670,17 @@ export function createShortcutManager({
     update,
     reset,
     setSuspended,
+    setControlNumbersActive(active) {
+      if (controlNumbersActive === active) return
+      controlNumbersActive = active
+      if (active) applyRegistrations()
+      else {
+        if (registeredBySlot.controlNumbers) globalShortcut.unregister(registeredBySlot.controlNumbers)
+        registeredBySlot.controlNumbers = ''
+        osConflicts.controlNumbers = false
+      }
+      onChange?.(status())
+    },
     isSuspended: () => suspended,
     unregisterAll: unregisterAllCustom,
     reapply: applyRegistrations,

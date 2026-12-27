@@ -1081,3 +1081,26 @@ test('panel shortcut validates, persists and keeps the working registration on O
     assert.equal(keys.has('Control+Shift+B'), false)
   }
 })
+
+test('control numbers remain configurable while the global binding follows desktop AX', () => {
+  const keys = new Set()
+  const mgr = createShortcutManager({
+    platform: 'darwin',
+    controlNumbersEnabled: () => true,
+    controlNumbersActive: false,
+    globalShortcut: { register: (key) => Boolean(keys.add(key)), unregister: (key) => keys.delete(key) },
+    handlers: { controlNumbers() {} },
+  })
+  const key = mgr.status().values.controlNumbers
+  assert(mgr.status().controlNumbersSupported)
+  assert(!keys.has(key))
+  mgr.setControlNumbersActive(true)
+  assert(keys.has(key))
+  mgr.setControlNumbersActive(false)
+  assert(!keys.has(key))
+  mgr.setSuspended(true)
+  mgr.setControlNumbersActive(true)
+  assert(!keys.has(key))
+  mgr.setSuspended(false)
+  assert(keys.has(key))
+})

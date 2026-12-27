@@ -147,6 +147,7 @@ test('runDoctor diagnoses Linux Wayland Portal, PyGObject, PipeWire, and SKYDIVE
   assert.equal(missPortal.status, 'warn')
   assert.match(missPortal.detail, /PyGObject/)
   assert.match(missPortal.fix, /xdg-desktop-portal/)
+  assert.match(missPortal.fix, /gir1\.2-gst-plugins-base-1\.0/)
 
   const disabled = await runDoctor({
     platform: 'linux',

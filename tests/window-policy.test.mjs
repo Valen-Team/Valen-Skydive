@@ -277,6 +277,13 @@ test('capsule waits for a delayed WM-adjusted acknowledgement before accepting a
     assert.equal(persisted.length, 2)
     assert.equal(persisted[1].x, 240)
 
+    // The rejected coordinates must not stay reserved after the timeout.
+    pressed = true
+    move(200, 210)
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted.map(({ x }) => x), [160, 240, 200])
+
     // Wake applies a layout before switching from tray to capsule mode.
     active = false
     setPanelPosition(win, 300, 310)
@@ -287,7 +294,17 @@ test('capsule waits for a delayed WM-adjusted acknowledgement before accepting a
     move(302, 313)
     pressed = false
     await wait(35)
-    assert.equal(persisted.length, 2)
+    assert.equal(persisted.length, 3)
+
+    // A dimension-only resize has no position acknowledgement. A real drag
+    // immediately afterwards must not be swallowed by the move guard.
+    win.setBounds = (next) => { bounds = next }
+    applyPanelBounds(win, { ...bounds, height: 100 }, { platform: 'linux' })
+    pressed = true
+    move(360, 370)
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted.map(({ x }) => x), [160, 240, 200, 360])
   } finally {
     watch.dispose()
   }

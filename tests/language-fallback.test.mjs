@@ -68,3 +68,15 @@ test('Chinese keeps its own text', () => {
   ])
     assert.match(text, /\p{Script=Han}/u)
 })
+
+test('canvas, workflow, live voice and document setup errors are localized', async () => {
+  for (const language of ['en', 'es', 'pt']) {
+    Object.defineProperty(globalThis, 'navigator', { value: { language }, configurable: true })
+    const { t } = await import(`../ui/language.mjs?errors=${language}`)
+    for (const message of [
+      '位置没有可操作的控件，请重试', '无法复核所选控件，请重新运行工作流。',
+      '画面或任务已变化，请重新下令', 'Qwen Live 连接已断开',
+      '安装和离线导入文档工具均需 Python 3.10+，请先安装后重试',
+    ]) assert.doesNotMatch(t(message), /\p{Script=Han}/u)
+  }
+})

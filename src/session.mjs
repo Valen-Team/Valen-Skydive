@@ -883,11 +883,14 @@ function buildRecordedStep(a, approvalContext, cfg, host) {
   // Never retain secret/password text or protected coordinates even in memory.
   if (sensitive) return { name: a.name, sensitiveFocused: true }
   const canvasTarget = !cfg.desktop ? findCanvasTargetAt(a, host.anchors?.()) : ''
+  // A positioned scroll targets the pointer, not necessarily the focused field.
+  const positionedScroll = cfg.desktop && a.name === 'scroll' && a.x != null
+  const recordedTarget = positionedScroll ? (approvalContext.observedLabel || approvalContext.ocrTarget) : target
   return {
     name: a.name,
-    ...(target ? { target } : canvasTarget ? { target: canvasTarget } : {}),
-    ...(role ? { role } : {}),
-    ...(context ? { context } : {}),
+    ...(recordedTarget ? { target: recordedTarget } : canvasTarget ? { target: canvasTarget } : {}),
+    ...(!positionedScroll && role ? { role } : {}),
+    ...(!positionedScroll && context ? { context } : {}),
     ...(canvasTarget ? { canvasTarget } : {}),
     ...(a.expectedEffect ? { expectedEffect: a.expectedEffect } : {}),
     ...(a.x != null && a.y != null ? { relativePos: { x: a.x, y: a.y } } : {}),
@@ -2435,7 +2438,7 @@ export class Session {
           }
           if (resolved.status === 'pause') {
             const candidates = Array.isArray(resolved.candidates) ? resolved.candidates : null
-            if (resolved.reason === 'ambiguous_target' && candidates?.length) {
+            if (['ambiguous_target', 'confirm_scroll_target'].includes(resolved.reason) && candidates?.length) {
               wf.disambiguation = {
                 workflowId: wf.id,
                 workflowName: wf.name,
@@ -3283,7 +3286,9 @@ export class Session {
         }
         signal.throwIfAborted()
         dispatchEpoch = epoch
-      } : task.checkClick ? () => task.checkClick(signal) : undefined
+      } : task.checkClick ? () => task.checkClick(signal) :
+        a.name === 'scroll' && task.workflow?.stepMeta?.recheckFocus
+          ? () => task.workflow.stepMeta.recheckFocus() : undefined
       let verifyAx
       if (axClick) {
         const resolved = resolveAxBinding(a, task.axContext)
