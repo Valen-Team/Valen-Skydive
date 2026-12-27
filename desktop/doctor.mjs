@@ -210,7 +210,7 @@ async function checkWaylandPortal(exec, env) {
     }
   }
   const installHint =
-    'Install python3, python3-gi (PyGObject), xdg-desktop-portal (plus GNOME/KDE backend), gir1.2-gstreamer-1.0, and gstreamer1.0-pipewire (e.g. Debian/Ubuntu: sudo apt install xdg-desktop-portal python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-pipewire), or switch to an X11 session.'
+    'Install python3, python3-gi (PyGObject), xdg-desktop-portal (plus GNOME/KDE backend), gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, and gstreamer1.0-pipewire (e.g. Debian/Ubuntu: sudo apt install xdg-desktop-portal python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire), or switch to an X11 session.'
   try {
     const { stdout } = await exec('python3', ['-B', waylandPortalHelperPath(), '--probe'], {
       timeout: 3000,

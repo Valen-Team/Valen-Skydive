@@ -382,9 +382,13 @@ export class Control {
       Number.isFinite(prior?.y)
     const onPanel = hasPointer ? contains(this.panel.getBounds(), current) : false
     const { panel, external: id, noForeground } = this.focusState()
-    if (this.capabilities.focusTracking && !panel) {
-      if (id) this.target = id
-      else if (noForeground) this.emptyFocusSeq++
+    // Blurring the approval panel can briefly leave no foreground window.
+    // Keep observing real focus changes and physical input during activation.
+    if (this.capabilities.focusTracking && !panel && (id || !this.restoring)) {
+      if (id) {
+        this.target = id
+        if (this.restoring && id !== this.restoring.target) this.restoring.changed = true
+      } else if (noForeground) this.emptyFocusSeq++
       else this.unknownFocusSeq++
       this.events.focus?.(id, noForeground)
     }
@@ -463,8 +467,14 @@ export class Control {
     if (!bounds && focused) {
       const top = this.driver.topWindowInArea?.(this.area)
       if (top?.ownerPid && validRect(top.bounds)) {
-        this.target = id = top.ownerPid
+        id = top.ownerPid
         bounds = { ...top.bounds }
+      } else if (!id && this.driver.trialTargetAt) {
+        const center = toPoint({ x: 500, y: 500 }, this.area)
+        if (!contains(this.panel.getBounds(), center)) {
+          id = this.driver.trialTargetAt(center)
+          bounds = this.targetWindowBounds(id)
+        }
       }
     }
     if (!id || !bounds) throw Error('请先点击共享区域内一个可滚动的普通窗口，然后再实际执行')
@@ -512,6 +522,7 @@ export class Control {
       covered = false
       const windowId = this.driver.trialWindowAt(screenPoint, id)
       if (windowId == null) continue
+      if (focused) this.target = id
       const targetName = String(this.driver.focusName?.(id) || '').trim()
       return { ok: true, targetId: id, windowId, targetName, bounds, overlap, point, screenPoint }
     }
@@ -634,21 +645,22 @@ export class Control {
     const target = this.target
     if (!target) throw Error('请先切换到需要操作的窗口')
     this.events.assertPolicyBeforeActivate?.(target)
-    if (this.os === 'win32') {
-      // Win32 activation is asynchronous. Let it finish without a second
-      // deactivation that can send the panel behind the target.
+    const pending = this.restoring = { target, changed: false }
+    try {
+      // Explicit blur on Win32 can send the panel behind the target.
+      if (this.os !== 'win32') this.panel.blur()
       this.driver.activate(target)
-    } else {
-      this.panel.blur()
-      this.driver.activate(target)
+      for (let i = 0; i < 20; i++) {
+        await delay(25, signal)
+        const { panel, external } = this.focusState()
+        if (pending.changed) break
+        if (!panel && external === target) return
+        if ((this.os === 'win32' || (this.os === 'linux' && this.hasNativeFocusState())) && external && external !== target) break
+      }
+      throw Error('无法确认目标窗口，已取消输入')
+    } finally {
+      if (this.restoring === pending) this.restoring = null
     }
-    for (let i = 0; i < 20; i++) {
-      await delay(25, signal)
-      const { panel, external } = this.focusState()
-      if (!panel && external === target) return
-      if ((this.os === 'win32' || (this.os === 'linux' && this.hasNativeFocusState())) && external && external !== target) break
-    }
-    throw Error('无法确认目标窗口，已取消输入')
   }
 
   release() {
@@ -796,6 +808,11 @@ export class Control {
         if (a.name === 'move') return
         assertFocus?.()
         if (a.name === 'scroll') {
+          if (beforePress) {
+            await beforePress()
+            check(targetPoint)
+            assertFocus?.()
+          }
           this.wheelSeq++
           this.events.scroll?.()
           return this.driver.wheel(a.dy ?? 0, a.dx)
@@ -1123,6 +1140,9 @@ export class Control {
         if (beforePress) {
           await beforePress()
           this.observe()
+          // The hit test verified a single point; even a one-pixel drift may cross a pane boundary.
+          if (targetPoint && pointDistance(targetPoint, this.sample) > 0)
+            throw Error('指针偏离目标，已停止')
         }
         signal.throwIfAborted()
         this.assertDisplay()

@@ -88,6 +88,21 @@ test('an explicit reopen before the dismissal acknowledgement stays open and rea
   assert.equal(f.ui.getState().status, 'suggestions')
 })
 
+test('a late dismissal leaves practice available after desktop access is revoked', async () => {
+  const f = await guideRenderer({ desktop: false })
+  f.guide.revoke('revoked')
+  await f.settle()
+  f.button('stop').dispatch('click')
+  f.toggle()
+  await f.settle()
+  assert.equal(f.slot.hidden, false)
+  assert.equal(f.button('teachNext').disabled, false)
+  assert.equal(f.button('suggestWindow').disabled, false)
+  f.button('suggestWindow').dispatch('click')
+  assert.equal(f.ui.getState().status, 'suggestions')
+  assert.equal(f.requests.length, 0)
+})
+
 test('an external revocation after a dismissal and explicit reopen is still visible', async () => {
   const f = await guideRenderer()
   f.toggle()

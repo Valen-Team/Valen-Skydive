@@ -66,6 +66,7 @@ import {
 } from './companion.mjs'
 import { mountDocumentTools, openDocumentToolsDialog } from './document-tools.mjs'
 import { mountModelEffort } from './model-effort.mjs'
+import { isStarterTemplate, planQuickActionExecution, renderQuickActionTemplate } from '../src/quick-actions.mjs'
 import { mountOneShotGuide } from './one-shot-guide.mjs'
 import { mountPreferences } from './preferences.mjs'
 import { mountProgressBubble } from './progress-bubble.mjs'
@@ -302,7 +303,7 @@ function triggerLocalWorkflow(idOrName, { params = {}, voice = false, source = '
 async function call(op, data) {
   if (native) {
     const result = await native.call(op, data)
-    if (result?.error) throw Error(result.error)
+    if (result?.error) throw Error(op === 'documentTools' ? t(result.error) : result.error)
     return result
   }
   switch (op) {
@@ -842,7 +843,9 @@ function render(state) {
   if (disambigBox) {
     disambigBox.hidden = !disambigCandidates
     if (disambigCandidates) {
-      $('wfDisambigHint').textContent = t('找到多个同名控件，请选择要操作的目标后再继续：')
+      $('wfDisambigHint').textContent = t(state.workflowPause.reason === 'confirm_scroll_target'
+        ? '工作流记录的滚动位置与当前控件不符，请确认目标。'
+        : '找到多个同名控件，请选择要操作的目标后再继续：')
       const listEl = $('wfDisambigList')
       listEl.replaceChildren()
       for (const c of disambigCandidates) {
@@ -2356,6 +2359,16 @@ function event(op, data) {
       }
       break
     case 'liveAudioStop':
+      if (data?.sessionId && data?.turnId) {
+        // A buffered tail may belong to the previous turn, even though the
+        // current Live state is already waiting for the next one.
+        if (data.sessionId !== liveState.sessionId) break
+        const ownsQueue = liveAudio.sessionId === data.sessionId && liveAudio.turnId === data.turnId
+        if (ownsQueue && liveAudio.playbackSeq > data.playbackSeq) break
+        if (data.turnId === liveState.turnId) blockedAudioTurn = `${data.sessionId}:${data.turnId}`
+        if (ownsQueue) liveAudio.stop()
+        break
+      }
       if (liveState.sessionId && liveState.turnId) {
         blockedAudioTurn = `${liveState.sessionId}:${liveState.turnId}`
       }
@@ -2465,8 +2478,10 @@ function event(op, data) {
       if (localDismissal && guideSlot?.dataset.guideDismissal === 'reopened') {
         // Accept the stopped state, but do not close an explicitly reopened panel
         // or replace a newer guide state with the old dismissal acknowledgement.
-        if (oneShotGuideUi?.getState?.()?.generationId > data.generationId) return
-        data = { ...data, status: 'ready', reason: '', message: '' }
+        const current = oneShotGuideUi?.getState()
+        if (current?.status !== 'ready' || current.generationId > data.generationId) return
+        oneShotGuideUi.update({ ...data, status: 'ready', reason: '', message: '' })
+        return
       } else if (guideSlot && data?.status && data.status !== 'idle') {
         guideSlot.hidden = localDismissal
       }
@@ -2518,6 +2533,7 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot', lang)
+  setupJourneyUi?.update({ platform: caps.platform })
   speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
   if (caps.speechPack) speechPack = caps.speechPack
   if (caps.speechLanguage) speechLanguage = caps.speechLanguage
@@ -3245,6 +3261,8 @@ function refreshLive() {
   pill.dataset.speaking = String(speaking)
   pill.dataset.paused = String(livePaused)
   renderLivePaused()
+  // Voice ownership can change even when there is no paused task to render.
+  if (!livePaused) syncCapsuleAndCompanion()
 }
 
 function isLivePaused() {
@@ -3631,12 +3649,19 @@ if (native) {
         }
       }
     },
-    practice(demo) {
-      // The first local command can arrive before ResizeObserver delivers the new layout.
-      const points = anchors()
-      if (points) call('anchors', points).catch(report)
-      field.focus({ preventScroll: true })
-      if (demo) $('runDemo').click()
+    async practice(demo) {
+      try {
+        if (caps.macOnboarding) {
+          await call('macSurface', 'studio')
+          await new Promise(requestAnimationFrame)
+        }
+        const points = anchors()
+        if (points) await call('anchors', points)
+        field.focus({ preventScroll: true })
+        if (demo) $('runDemo').click()
+      } catch (error) {
+        report(error)
+      }
     },
   })
   $('home').onclick = async () => {
@@ -5275,54 +5300,57 @@ $('mic').onclick = () => {
   }
   listen()
 }
-$('mic').addEventListener('pointerdown', (e) => {
-  if (!native || voiceTriggerMode !== 'ptt' || e.button !== 0 || $('mic').disabled) return
-  if (globalPttState === 'starting' || globalPttState === 'holding') {
-    e.preventDefault()
-    void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
-    return
-  }
-  if (micOn && !pttController.isActive()) {
-    e.preventDefault()
-    call('mic', false)
-    return
-  }
-  e.preventDefault()
-  try {
-    $('mic').setPointerCapture?.(e.pointerId)
-  } catch {}
-  void pttController.start('pointer', e.pointerId)
-})
-$('mic').addEventListener('pointerup', (e) => {
-  if (pttController.triggerKind() === 'pointer') {
-    e.preventDefault()
-    void pttController.release('pointer', e.pointerId)
-  }
-})
-$('mic').addEventListener('pointercancel', () => {
-  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-cancel')
-})
-$('mic').addEventListener('lostpointercapture', () => {
-  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-capture-lost')
-})
-$('mic').addEventListener('pointermove', (e) => {
-  if (pttController.triggerKind() === 'pointer') pttController.handlePointerMove(e.buttons)
-})
-$('mic').addEventListener('keydown', (e) => {
-  if (!native || voiceTriggerMode !== 'ptt' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('mic').disabled) return
-  if (e.code === 'Space' || e.code === 'Enter') {
-    e.preventDefault()
+function bindPttEvents(button, canStart = () => true) {
+  button.addEventListener('pointerdown', (e) => {
+    if (button.disabled || !canStart() || !native || voiceTriggerMode !== 'ptt' || e.button !== 0 || $('mic').disabled) return
     if (globalPttState === 'starting' || globalPttState === 'holding') {
+      e.preventDefault()
       void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
       return
     }
     if (micOn && !pttController.isActive()) {
+      e.preventDefault()
       call('mic', false)
       return
     }
-    void pttController.start('key', e.code)
-  }
-})
+    e.preventDefault()
+    try {
+      button.setPointerCapture?.(e.pointerId)
+    } catch {}
+    void pttController.start('pointer', e.pointerId)
+  })
+  button.addEventListener('pointerup', (e) => {
+    if (pttController.triggerKind() === 'pointer') {
+      e.preventDefault()
+      void pttController.release('pointer', e.pointerId)
+    }
+  })
+  button.addEventListener('pointercancel', () => {
+    if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-cancel')
+  })
+  button.addEventListener('lostpointercapture', () => {
+    if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-capture-lost')
+  })
+  button.addEventListener('pointermove', (e) => {
+    if (pttController.triggerKind() === 'pointer') pttController.handlePointerMove(e.buttons)
+  })
+  button.addEventListener('keydown', (e) => {
+    if (button.disabled || !canStart() || !native || voiceTriggerMode !== 'ptt' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('mic').disabled) return
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault()
+      if (globalPttState === 'starting' || globalPttState === 'holding') {
+        void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
+        return
+      }
+      if (micOn && !pttController.isActive()) {
+        call('mic', false)
+        return
+      }
+      void pttController.start('key', e.code)
+    }
+  })
+}
+bindPttEvents($('mic'))
 $('leave').onclick = () => call('exit')
 for (const id of ['quit', 'minimize', 'maximize']) $(id).onclick = () => call(id)
 for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
@@ -5442,6 +5470,10 @@ function setShellMode(mode, { fromHost = false } = {}) {
 
 function syncCapsuleAndCompanion() {
   const st = lastRenderedState || { phase }
+  const livePaused = isLivePaused()
+  const resumeControl = $(livePaused ? 'liveContinue' : 'resume')
+  const reviseControl = $(livePaused ? 'liveRevise' : 'revise')
+  const liveConnected = liveState.ready || liveState.state === 'connecting'
   capsuleShellUi?.update?.({
     phase: st.phase || phase,
     id: st.id,
@@ -5450,7 +5482,9 @@ function syncCapsuleAndCompanion() {
     messageReview: st.messageReview,
     backgroundApproval: st.backgroundApproval,
     countdownMs: st.countdownMs,
-    canRevise: st.canRevise,
+    uncertain: st.uncertain,
+    canResume: !resumeControl.hidden && !resumeControl.disabled,
+    canRevise: !reviseControl.hidden && !reviseControl.disabled,
     desktop: cfg.desktop,
     guide: cfg.guide,
     scope: $('scope')?.textContent || '',
@@ -5459,6 +5493,9 @@ function syncCapsuleAndCompanion() {
     globalPttState,
     partialTranscript,
     liveState,
+    micLabel: liveConnected ? pick('Disconnect Live', '断开实时语音', 'Desconectar Live') : $('mic').title,
+    micDisabled: liveBusy || (liveConnected ? $('liveVoiceToggle').disabled : $('mic').disabled),
+    micBusy: $('mic').getAttribute('aria-busy') === 'true' || liveBusy,
     language: lang,
     existingReviewEl: $('review'),
   })
@@ -5613,17 +5650,9 @@ async function triggerQuickActionById(id) {
   }
   const item = cachedQuickActions.find((a) => a.id === id)
   if (!item) return null
-  const slots = Array.isArray(item.slots) ? item.slots : []
-  const placeholders =
-    slots.length > 0
-      ? slots
-      : [...String(item.template || '').matchAll(/\{\{\s*([^}\s]+)\s*\}\}/g)].map((m) => ({
-          name: m[1],
-          label: m[1],
-          required: true,
-        }))
-  if (placeholders.length > 0) {
-    qaFillCardUi?.open({ token: `local:${item.id}`, action: item, slots: placeholders, values: {}, source: 'ui' })
+  const plan = planQuickActionExecution(item)
+  if (plan.status === 'needs_input') {
+    qaFillCardUi?.open({ ...plan, token: `local:${item.id}`, source: 'ui' })
     return { status: 'needs_form' }
   }
   const text = String(item.template || item.name || '')
@@ -5924,12 +5953,27 @@ function initIntegratedWidgets() {
     capsuleShellUi = mountCapsule(
       $('capsuleHost'),
       {
-        onMicToggle: () => $('mic').click(),
-        onStop: () => $('stop').click(),
+        onMicToggle: () => {
+          if (liveState.ready || liveState.state === 'connecting') $('liveVoiceToggle').click()
+          else $('mic').click()
+        },
+        onStop: (reason) => {
+          // The document-level Escape handler cancels PTT without stopping the task.
+          if (reason === 'escape' && (pttController.isActive() || globalPttState !== 'idle')) return
+          $('stop').click()
+        },
         onApprove: () => $('allow').click(),
         onDeny: () => $('deny').click(),
-        onResume: () => $('resume').click(),
-        onRevise: () => $('revise').click(),
+        onResume: () => {
+          const button = $(isLivePaused() ? 'liveContinue' : 'resume')
+          if (!button.hidden && !button.disabled) button.click()
+        },
+        onRevise: () => {
+          const button = $(isLivePaused() ? 'liveRevise' : 'revise')
+          if (button.hidden || button.disabled) return
+          setShellMode('panel')
+          button.click()
+        },
         onToggleMode: (mode) => setShellMode(mode),
         onHideToTray: () => setShellMode('tray'),
         onLayoutNeed: ({ mode, popoverOpen, height }) => {
@@ -5947,6 +5991,7 @@ function initIntegratedWidgets() {
         existingReviewEl: $('review'),
       },
     )
+    bindPttEvents(capsuleShellUi.elements.micBtn, () => !liveState.ready && liveState.state !== 'connecting')
   }
   for (const id of ['narrowCapsule', 'studioCapsuleBtn', 'settingsCapsuleToggle']) {
     if ($(id)) {
@@ -6043,31 +6088,29 @@ function initIntegratedWidgets() {
           ? call('quickActionReadClipboard')
           : navigator.clipboard?.readText?.().then((text) => ({ text })).catch(() => ({ text: '' })),
       onSubmit: async (payload) => {
+        const action = qaFillCardUi.getState().action
+        if (cfg.mode === 'local' && isStarterTemplate(action)) {
+          throw Error(pick('Connect a model in Settings to run this shortcut. Your entries are still here.',
+            '请先在设置中连接模型，再运行此快捷动作。已保留填写内容。',
+            'Conecta un modelo en Ajustes para ejecutar este atajo. Tus datos siguen aquí.'))
+        }
         if (native) {
           if (payload.kind === 'workflow') {
             await call('workflowRun', { id: payload.workflowId, params: payload.values, voice: payload.voice, fromPending: true })
           } else {
-            await call('quickActionSubmitForm', payload)
+            const result = await call('quickActionSubmitForm', payload)
+            if (result.status !== 'started') throw Error(t(result.message))
           }
-          qaFillCardUi?.close()
           return
         }
-        const rendered = String(payload?.prompt || payload?.renderedText || payload?.text || '')
-        qaFillCardUi?.close()
-        if (rendered) {
-          if (payload?.autoRun === false) {
-            field.value = rendered
-            field.focus({ preventScroll: true })
-            refresh()
-          } else {
-            await submit(rendered)
-          }
-        }
+        const { prompt } = renderQuickActionTemplate(action, { values: payload.values, clipboard: payload.clipboardText })
+        await submit(prompt)
       },
       onCancel: () => {
         if (native) call('quickActionCancelPending', { reason: 'cancel' }).catch(() => {})
       },
     })
+    qaFillCardUi.update({ language: lang })
   }
   if ($('qaPanelMount')) {
     qaPanelUi = mountQuickActionsPanel($('qaPanelMount'), {
@@ -6238,43 +6281,36 @@ function initIntegratedWidgets() {
     if (native) void call('oneShotGuide', { action: 'stop', reason: 'dismiss' }).catch(() => {})
     $('oneShotGuideSlot').hidden = true
   }
-  const showPracticeGuide = ({ step, language }) =>
-    oneShotGuideUi.update({
-      status: 'guiding',
-      mode: 'teachNext',
-      stepNumber: 1,
-      instruction: `${step.title}. ${step.detail}`,
-      language,
-    })
   if ($('oneShotGuideSlot')) {
     oneShotGuideUi = mountOneShotGuide($('oneShotGuideSlot'), {
       language: en ? 'en' : 'zh',
       onTeachNext: ({ goal, entry }) =>
-        native
+        native && cfg.desktop
           ? call('oneShotGuide', { action: 'teachNext', goal, entry })
-          : showPracticeGuide({
-              step: {
-                title: pick('Try switching the poster theme', '试着切换海报配色', 'Prueba cambiar el tema del póster'),
-                detail: pick(
-                  'Click Dusk or Forest below the poster. Guide mode highlights without taking control.',
-                  '点击海报下方的“日落”或“松林”按钮。只教我模式只提示，不代操作。',
-                  'Haz clic en Atardecer o Bosque debajo del póster. El modo guía solo sugiere.',
-                ),
-              },
-              language: en ? 'en' : 'zh',
-            }),
-      onSuggestWindow: ({ entry }) =>
-        native
-          ? call('oneShotGuide', { action: 'suggestWindow', entry })
           : oneShotGuideUi.update({
-              status: 'suggestions',
-              mode: 'suggestWindow',
-              suggestions: [
-                { id: 's1', title: pick('Switch to Dusk theme', '切换为日落配色', 'Cambiar a tema Atardecer'), prompt: t('把配色换成日落') },
-                { id: 's2', title: pick('Circle Favorite button', '圈出收藏按钮', 'Marcar botón Favorito'), prompt: t('圈出收藏按钮') },
-              ],
+              status: 'guiding',
+              suggestions: [],
+              instruction: pick(
+                'Click Dusk or Forest below the poster. Guide mode highlights without taking control.',
+                '点击海报下方的“日落”或“松林”按钮。只教我模式只提示，不代操作。',
+                'Haz clic en Atardecer o Bosque debajo del póster. El modo guía solo sugiere.',
+              ),
               language: en ? 'en' : 'zh',
             }),
+      onSuggestWindow: ({ entry }) => {
+        if (shellMode === 'capsule') setShellMode('panel')
+        if (native && cfg.desktop) return call('oneShotGuide', { action: 'suggestWindow', entry })
+        oneShotGuideUi.update({
+          status: 'suggestions',
+          mode: 'suggestWindow',
+          message: '',
+          suggestions: [
+            { id: 's1', title: pick('Switch to Dusk theme', '切换为日落配色', 'Cambiar a tema Atardecer'), prompt: t('把配色换成日落') },
+            { id: 's2', title: pick('Circle Favorite button', '圈出收藏按钮', 'Marcar botón Favorito'), prompt: t('圈出收藏按钮') },
+          ],
+          language: en ? 'en' : 'zh',
+        })
+      },
       onFromSelection: ({ entry }) =>
         native
           ? call('oneShotGuide', { action: 'fromSelection', entry })
@@ -6287,9 +6323,9 @@ function initIntegratedWidgets() {
               language: en ? 'en' : 'zh',
             }),
       onSelectSuggestion: (item) => {
-        if (native) return call('oneShotGuide', { action: 'chooseSuggestion', id: item.id })
+        if (native && cfg.desktop) return call('oneShotGuide', { action: 'chooseSuggestion', id: item.id })
         if (item.prompt === 'calendar') openCalendarDraftPreview()
-        else if (item.prompt) void submit(item.prompt)
+        else if (item.prompt) oneShotGuideUi.update({ status: 'guiding', instruction: item.prompt, suggestions: [] })
       },
       onResume: () => (native ? call('oneShotGuide', { action: 'resume' }) : null),
       onStop: dismissGuide,
@@ -6308,8 +6344,10 @@ function initIntegratedWidgets() {
             status: 'ready',
             language: en ? 'en' : 'zh',
             compact: shellMode === 'capsule',
-            authorized: Boolean(cfg.desktop || !native),
-            hasSelection: !$('selectionPreview').hidden || Boolean(field.value.trim()),
+            authorized: true,
+            message: '',
+            suggestions: [],
+            hasSelection: (cfg.desktop || !native) && (!$('selectionPreview').hidden || Boolean(field.value.trim())),
           })
         }
       }

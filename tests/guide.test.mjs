@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildOneShotGuideTrayItems,
+  buildWindowSuggestionPrompt,
   createOneShotGuide,
   createSelectionSuggester,
   parseSuggestionResponse,
 } from '../desktop/one-shot-guide.mjs'
+import { parseResult } from '../src/actions.mjs'
 import { mountOneShotGuide, ONE_SHOT_GUIDE_STYLE_ID } from '../ui/one-shot-guide.mjs'
 import { createGuideFixture, createMockDocument } from './fixtures/guide/scenarios.mjs'
 
@@ -476,4 +478,12 @@ test('ui/one-shot-guide mounts, renders capsule compact stop button, 1-2 suggest
   stopBtn.dispatch('click')
   assert.equal(calls.at(-1)[0], 'stop')
   assert.equal(calls.length, 3)
+})
+
+test('window suggestion example round-trips through the native action parser', () => {
+  const prompt = buildWindowSuggestionPrompt()
+  const actions = parseResult(prompt.slice(prompt.indexOf('{"actions"'), prompt.lastIndexOf('}') + 1))
+  assert.equal(actions.length, 1)
+  assert.equal(actions[0].name, 'done')
+  assert.equal(parseSuggestionResponse(actions)[0].goal, 'Guide goal')
 })

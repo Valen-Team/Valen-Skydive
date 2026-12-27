@@ -807,6 +807,11 @@ function starterDefinitions(language) {
   return STARTER_DEFINITIONS.map((def) => ({ ...def, ...text[def.id] }))
 }
 
+export function isStarterTemplate(action) {
+  return Boolean(action && (STARTER_DEFINITIONS.some((def) => def.id === action.id && def.template === action.template) ||
+    Object.values(STARTER_TEXT).some((text) => text[action.id]?.template === action.template)))
+}
+
 export function createStarterQuickActions(timestamp = new Date().toISOString(), language) {
   const list = []
   for (const def of starterDefinitions(language)) {

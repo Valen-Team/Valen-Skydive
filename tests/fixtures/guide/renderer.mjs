@@ -26,7 +26,7 @@ const applyEvent = new Function('$', 'data', 'oneShotGuideUi', 'lang', 'en', 'sh
 const tray = between(host, "trayController.registerMenuContributor?.('suggestions',", '\n  )')
 const trayItems = new Function('oneShotGuide', 'updateLanguage', 'en', 'return (' + tray.replace(/,\s*$/, '') + ')({ en })')
 
-export async function guideRenderer({ locale = 'en', osLocale = locale, native = true, suggestionError = null } = {}) {
+export async function guideRenderer({ locale = 'en', osLocale = locale, native = true, desktop = true, suggestionError = null } = {}) {
   const previous = globalThis.location
   globalThis.location = { search: '?lang=' + locale }
   let language
@@ -72,7 +72,7 @@ export async function guideRenderer({ locale = 'en', osLocale = locale, native =
     calls.push(data)
     return (pending = handleIpc(data, { getLocale: () => osLocale }, guide, lang))
   }
-  const cfg = { desktop: true }
+  const cfg = { desktop }
   const shellMode = 'panel'
   const ui = mount($, mountOneShotGuide, lang, en, native, call, pick, t, cfg, $('prompt'), shellMode)
   // IPC messages arrive asynchronously after the renderer callback returns.

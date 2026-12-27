@@ -557,6 +557,43 @@ test('deriveCapsuleState covers all 8 states, keeps review & stop priority, and 
   }
 })
 
+test('active microphone never hides a task result, error, approval or takeover', () => {
+  for (const phase of ['thinking', 'running', 'review', 'paused', 'error', 'done']) {
+    const view = deriveCapsuleState({ phase, micOn: true, text: 'Current task', partialTranscript: 'Listening' })
+    assert.equal(view.state, { thinking: 'planning', paused: 'takeover' }[phase] || phase, phase)
+    assert.equal(view.micActive, true, phase)
+    assert.equal(view.hasBubbleContent, true, phase)
+    assert.equal(view.canStop, true, phase)
+    if (phase === 'paused' || phase === 'review') assert.equal(view.allowDismiss, false)
+  }
+})
+
+test('Live takeover outranks listening and stale completion, including uncertain input', () => {
+  for (const phase of ['idle', 'done']) {
+    const view = deriveCapsuleState({
+      phase, text: phase === 'done' ? 'Previous task completed' : '',
+      liveState: { ready: true, micActive: true, paused: { active: true, uncertain: true, goal: 'Finish form' } },
+    })
+    assert.equal(view.state, 'takeover')
+    assert.equal(view.micActive, true)
+    assert.equal(view.hasBubbleContent, true)
+    assert.equal(view.allowDismiss, false)
+    assert.equal(view.canStop, true)
+    assert.equal(view.canResume, false)
+    assert.equal(view.canRevise, false)
+    assert.equal(view.replyText, 'Finish form')
+  }
+})
+
+test('Stop stays available while PTT arms or commits over a completed task', () => {
+  for (const audio of [{ pttState: 'arming' }, { pttState: 'committing' },
+    { globalPttState: 'starting' }, { globalPttState: 'committing' }]) {
+    const view = deriveCapsuleState({ phase: 'done', text: 'Previous result', ...audio })
+    assert.equal(view.state, 'done')
+    assert.equal(view.canStop, true)
+  }
+})
+
 function detectChromiumExecutable() {
   const candidates = [
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
