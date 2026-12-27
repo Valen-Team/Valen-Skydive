@@ -11,7 +11,7 @@ const AX_ERR_SUCCESS = 0
 const MAC_KEY_G = 5
 const MAC_FLAG_CMD_SHIFT = (1 << 20) | (1 << 17)
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
-const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
+const WINDOWS_UNC_OR_DEVICE_RE = /^[\\/]{2}/
 const GO_TO_FOLDER_RE = /go\s*to\s*(?:the\s*)?folder|前往文件夹|前往目录/i
 const OVERWRITE_ALERT_RE = /already\s+exists|replace\b|overwrite|已存在|替换|覆盖/i
 const SAVE_BUTTON_RE = /^(?:save|export|存储|保存|导出)(?:\.\.\.|…)?$/i
@@ -187,11 +187,10 @@ function validatePathString(filePath, { requireBasename = true, platform = proce
   if (typeof filePath !== 'string' || !filePath.trim() || CONTROL_CHAR_RE.test(filePath)) {
     return { ok: false, reason: 'invalid_path', error: '路径为空或包含非法字符' }
   }
-  const trimmed = filePath.trim()
-  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(trimmed)) {
+  if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(filePath.trimStart())) {
     return { ok: false, reason: 'invalid_path', error: '路径不能为网络共享或设备路径' }
   }
-  const resolved = path.resolve(trimmed)
+  const resolved = path.resolve(filePath)
   if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(resolved)) {
     return { ok: false, reason: 'invalid_path', error: '路径不能为网络共享或设备路径' }
   }

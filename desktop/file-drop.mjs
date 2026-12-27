@@ -5,7 +5,7 @@ import { macAxApi } from './ax-macos.mjs'
 import { isWaylandSession } from './wayland.mjs'
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
-const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
+const WINDOWS_UNC_OR_DEVICE_RE = /^[\\/]{2}/
 const UNSUPPORTED_DRAG_KINDS = new Set(['browser-background-media', 'selected-text'])
 
 function isPathWithinRoot(targetPath, rootDir, platform = process.platform) {
@@ -171,11 +171,10 @@ export function validateDropFiles(
     if (typeof raw !== 'string' || !raw.trim() || CONTROL_CHAR_RE.test(raw)) {
       return { ok: false, reason: 'invalid_file_path', error: '文件路径无效' }
     }
-    const trimmed = raw.trim()
-    if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(trimmed)) {
+    if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(raw.trimStart())) {
       return { ok: false, reason: 'invalid_file_path', error: '文件路径不能为网络共享或设备路径' }
     }
-    const resolved = path.resolve(trimmed)
+    const resolved = path.resolve(raw)
     if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(resolved)) {
       return { ok: false, reason: 'invalid_file_path', error: '文件路径不能为网络共享或设备路径' }
     }

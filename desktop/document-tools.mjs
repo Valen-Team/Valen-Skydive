@@ -41,7 +41,7 @@ export const MAX_RUNTIME_ARCHIVE_BYTES = 512 * 1024 * 1024
 const MAX_RUNNER_STDOUT_BYTES = 2 * 1024 * 1024
 const OPERATION_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
 const MACOS_SYSTEM_LINKS = new Set(['/tmp', '/var'])
-const WINDOWS_UNC_OR_DEVICE_RE = /^(?:\\\\|\/\/)/
+const WINDOWS_UNC_OR_DEVICE_RE = /^[\\/]{2}/
 
 function assertNotWindowsUncOrDevice(rawPath, platform = process.platform) {
   if (platform === 'win32' && WINDOWS_UNC_OR_DEVICE_RE.test(String(rawPath || '').trim())) {
@@ -1428,7 +1428,10 @@ export function createDocumentToolsService({
       rawTargets = [destination]
     } else if (stagedOutputs.length > 1 && destination) {
       // Save multi-output split parts into a chosen directory without clobbering.
-      const dirInfo = lstatSync(resolve(destination), { throwIfNoEntry: false })
+      assertNotWindowsUncOrDevice(destination, platform)
+      const resolvedDir = resolve(destination)
+      assertNotWindowsUncOrDevice(resolvedDir, platform)
+      const dirInfo = lstatSync(resolvedDir, { throwIfNoEntry: false })
       if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
         throw new DocumentServiceError('INVALID_DESTINATION', '多文件拆分保存请选择已存在的目标目录或分别提供保存路径')
       }

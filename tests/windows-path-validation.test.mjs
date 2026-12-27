@@ -1,10 +1,12 @@
 import test from 'node:test'
+import path from 'node:path'
 import assert from 'node:assert/strict'
 import { validateDropFiles } from '../desktop/file-drop.mjs'
 import { verifySavedFile } from '../desktop/native-file-ops.mjs'
 import { createDocumentToolsService, isWithinDir } from '../desktop/document-tools.mjs'
 
 const UNC_AND_DEVICE_PATHS = [
+  '/\\server/share/report.csv',
   '\\\\attacker.example\\share\\doc.txt',
   '  \\\\attacker.example\\share\\doc.txt',
   '//attacker.example/share/doc.txt',
@@ -138,4 +140,18 @@ test('document-tools isWithinDir accepts ..-prefixed filenames, handles Windows 
   } finally {
     service.dispose()
   }
+})
+
+test('drop and verification preserve significant spaces in local filenames', () => {
+  const requested = path.resolve('report.csv ')
+  const stat = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false, size: 1 }
+  const inspect = file => {
+    assert.equal(file, requested)
+    return stat
+  }
+  const drop = validateDropFiles([requested], { lstat: inspect, realpath: file => file, platform: 'darwin' })
+  assert.equal(drop.files[0].path, requested)
+  const saved = verifySavedFile(requested, { fsOps: { lstatSync: inspect }, platform: 'darwin' })
+  assert.equal(saved.ok, true)
+  assert.equal(saved.path, requested)
 })
