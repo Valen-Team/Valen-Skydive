@@ -601,6 +601,78 @@ test('native panel ownership wins over stale Electron focus during review and re
   assert.equal(seen.at(-1), 11)
 })
 
+test('X11 native panel ownership preserves the external target despite stale Electron focus', async (t) => {
+  let native = 10
+  const panelHandle = Buffer.alloc(8)
+  panelHandle.writeUInt32LE(77)
+  const seen = []
+  const { control, state } = harness(t, {
+    os: 'linux',
+    callbacks: { focus: (id) => seen.push(id) },
+    panel: { getNativeWindowHandle: () => panelHandle },
+    driver: {
+      foreground: () => native,
+      focusState: () => ({ panel: native === 77, external: native === 77 ? null : native }),
+      activate(id) {
+        assert.equal(id, 10)
+        native = id
+        state.panelFocused = true // delayed Electron blur
+      },
+    },
+  })
+  native = 77
+  assert.equal(state.panelFocused, false) // delayed Electron focus
+  state.sample.typing = true
+  control.observe()
+  assert.deepEqual(seen, [])
+  assert.deepEqual(state.takes, [])
+  assert.equal(control.focusToken(), 10)
+  state.sample.typing = false
+  await control.perform({ name: 'type', text: 'Alpine journal' }, {}, new AbortController().signal)
+  assert.deepEqual(state.events, [['type', 'Alpine journal']])
+  assert.equal(control.focusToken(), 10)
+  assert.equal(state.panelFocused, true)
+  state.sample.typing = true
+  control.observe()
+  assert.equal(state.takes.at(-1).keyboardOnly, true)
+  assert.equal(state.takes.at(-1).changedFocus, true)
+})
+
+test('X11 native panel focus at startup is not an approved external typing target', async (t) => {
+  const { control, state } = harness(t, {
+    os: 'linux',
+    panel: { getNativeWindowHandle: () => Buffer.from([77, 0, 0, 0]) },
+    driver: {
+      foreground: () => 77,
+      focusState: () => ({ panel: true, external: null }),
+    },
+  })
+  assert.equal(control.target, null)
+  assert.equal(control.focusToken(), null)
+  await assert.rejects(control.perform({ name: 'type', text: 'Alpine journal' }, {}), /请先切换/)
+  assert.deepEqual(state.events, [])
+})
+
+test('X11 native restore rejects a third external window before dispatch', async (t) => {
+  let native = 10
+  const { control, state } = harness(t, {
+    os: 'linux',
+    panel: { getNativeWindowHandle: () => Buffer.from([77, 0, 0, 0]) },
+    driver: {
+      foreground: () => native,
+      focusState: () => ({ panel: native === 77, external: native === 77 ? null : native }),
+      activate(id) {
+        assert.equal(id, 10)
+        native = 11
+      },
+    },
+  })
+  native = 77
+  state.panelFocused = false
+  await assert.rejects(control.perform({ name: 'key', key: 'enter' }, {}), /无法确认目标窗口/)
+  assert.deepEqual(state.events, [])
+})
+
 test('a third window during restoration vetoes input even if the original returns', async (t) => {
   let restoring = false
   let samples = 0
