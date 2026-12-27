@@ -1115,7 +1115,8 @@ export class OpenAiRealtimeSession {
   #handleResponseDone(event, sessionId) {
     const response = event.response
     if (!response?.id || response.id !== this.activeResponseId || this.cancelledResponseIds.has(response.id)) return
-    this.#readOnlyResponse ||= this.#staleFollowUp(response)
+    const staleFollowUp = this.#staleFollowUp(response)
+    this.#readOnlyResponse ||= staleFollowUp
     // A late reply to a superseded request must not consume its successor.
     if (response.metadata?.skydive_follow_up === this.#followUpRequestId) this.#followUpRequestId = null
 
@@ -1129,7 +1130,8 @@ export class OpenAiRealtimeSession {
     }
     this.responseActive = false
     this.activeResponseId = null
-    if (response.status === 'failed') {
+    // A superseded response must not present its failure as the current reply.
+    if (response.status === 'failed' && !staleFollowUp) {
       const error = response.status_details?.error
       const quota = error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota'
       this.handlers.onError?.(quota

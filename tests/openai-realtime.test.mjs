@@ -534,6 +534,33 @@ test('manual and VAD interrupts exclude audio underruns and use the renderer clo
   player.close()
 })
 
+test('a failed response with queued audio reports once and drains without disconnect or automatic retry', async (t) => {
+  const chunks = [], errors = [], transcripts = []
+  let turns = 0
+  const { live, conn } = await connectedRealtime(t, {
+    onAudioChunk: chunk => chunks.push(chunk), onError: reason => errors.push(reason),
+    onTurnComplete: () => turns++, onTranscript: ({ text }) => transcripts.push(text),
+  })
+  const id = 'audio-failed'
+  conn.sendJson({ type: 'response.created', response: { id } })
+  conn.sendJson({ type: 'response.output_audio.delta', response_id: id, item_id: 'audio', content_index: 0,
+    delta: Buffer.alloc(4800).toString('base64') })
+  await waitUntil(() => chunks.length === 1)
+  const response = { id, status: 'failed', status_details: null, output: [] }
+  conn.sendJson({ type: 'response.done', response })
+  conn.sendJson({ type: 'response.done', response })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'failure barrier' })
+  await waitUntil(() => transcripts.includes('failure barrier'))
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+  assert.equal(turns, 1)
+  assert.equal(live.speaking, true)
+  assert.equal(live.notifyPlaybackEnded(chunks[0]), true)
+  assert.equal(live.speaking, false)
+  assert.equal(live.ready, true)
+  assert.equal(live.closed, false)
+  assert.equal(conn.received.some(m => m.type === 'response.create'), false)
+})
+
 test('a final renderer receipt arriving before response.done still drains the turn', async (t) => {
   const { FakeAudioContext, created } = createFakeAudioContext()
   const player = new LiveAudioPlayer(FakeAudioContext, { onIdle: (meta) => live.notifyPlaybackEnded(meta) })
@@ -1065,6 +1092,33 @@ for (const timing of ['no new speech', 'before new transcript', 'after new trans
     assert.deepEqual(proposals, ['original', 'save'])
   })
 }
+
+test('an obsolete failed follow-up cannot report a failure for the newer request', async (t) => {
+  const { live, conn, click, result, proposals, transcripts, request: first } = await requestedFollowUp(t)
+  const errors = []
+  live.handlers.onError = reason => errors.push(reason)
+  conn.sendJson({ type: 'input_audio_buffer.speech_started', item_id: 'next' })
+  transcribe(conn, 'next', 'Click Save.')
+  click('save')
+  assert.equal((await result('save')).reason, 'mock_review')
+  const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
+  const old = { id: 'obsolete-failure', metadata: first.response.metadata }
+  conn.sendJson({ type: 'response.created', response: old })
+  conn.sendJson({ type: 'response.done', response: { ...old, status: 'failed',
+    status_details: { error: { code: 'insufficient_quota' } } } })
+  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'old failure barrier' })
+  await waitUntil(() => transcripts.includes('old failure barrier'))
+  assert.deepEqual(errors, [])
+  const current = { id: 'current-failure', metadata: next.response.metadata }
+  conn.sendJson({ type: 'response.created', response: current })
+  conn.sendJson({ type: 'response.done', response: { ...current, status: 'failed' } })
+  await waitUntil(() => errors.length === 1)
+  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+  transcribe(conn, 'retry', 'Click Save.')
+  click('new')
+  assert.equal((await result('new')).reason, 'mock_review')
+  assert.deepEqual(proposals, ['original', 'save', 'new'])
+})
 
 test('OpenAI ignores an obsolete tool reply without retiring the current request', async (t) => {
   const { conn, click, result, proposals, request: first } = await requestedFollowUp(t)
