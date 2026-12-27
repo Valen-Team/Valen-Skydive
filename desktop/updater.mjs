@@ -321,7 +321,10 @@ function validateWindowsInstallRoot(installRoot) {
   if (!value.trim() || /^\s|\s$/.test(value) || /["\r\n\x00-\x1f\x7f]/.test(value)) {
     throw Error('无效的 Windows 安装目录')
   }
-  return value
+  // Strip redundant trailing separators (preserving bare drive roots like C:\)
+  // so NSIS /D= and Win32 CommandLineToArgvW never see a dangling backslash.
+  if (/^[A-Za-z]:[\\/]+$/.test(value)) return value.slice(0, 2) + '\\'
+  return value.replace(/[\\/]+$/, '')
 }
 
 function parseContentRange(header) {
@@ -1386,7 +1389,7 @@ export function createUpdater({
           '$ErrorActionPreference = "Stop"',
           'if ($Launch) {',
           '  $paths = @($SelfScript, $OldPid, $Installer, $ExpectedSha, $TargetExe, $InstallRoot, $SelfScript)',
-          `  $quoted = $paths | ForEach-Object { '"{0}"' -f $_ }`,
+          `  $quoted = $paths | ForEach-Object { '"{0}"' -f ([string]$_ -replace '(\\\\*)\\"', '$1$1\\"' -replace '(\\\\+)$', '$1$1') }`,
           '  $params = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File") + $quoted',
           '  Start-Process -FilePath (Join-Path $PSHOME "powershell.exe") -ArgumentList $params -WindowStyle Hidden',
           '  exit 0',

@@ -12,7 +12,7 @@ function readOnlyAfterInterruption(text) {
 
 test('a clear Portuguese or Spanish request is accepted after an interruption', () => {
   for (const text of [
-    'Abra a calculadora', 'Abre a calculadora.', 'Por favor, abra a calculadora', 'Abra a calculadora, por favor.',
+    'Limpar marcações', 'Limpe as anotações', 'Abra a calculadora', 'Abre a calculadora.', 'Por favor, abra a calculadora', 'Abra a calculadora, por favor.',
     'Pode abrir a calculadora?', 'Você pode fechar a janela?', 'Clique em Salvar', 'Clica no botão Cancelar',
     'Clique no botão que diz Enviar', 'Pesquise o preço do dólar', 'Pesquise como fazer pão', 'Digite bom dia',
     'Selecione a segunda opção', 'Role para baixo', 'Clique no X', 'Agora feche a aba', 'Clique em Salvar, feche a janela',

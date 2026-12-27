@@ -24,11 +24,7 @@ function field(list, label, value) {
 function details(preview, copy) {
   const list = element('dl', 'wfr-data')
   field(list, copy.target, preview.target || preview.canvasTarget)
-  field(list, copy.role, preview.role)
-  field(list, copy.context, preview.context)
-  field(list, copy.text, preview.text)
-  field(list, copy.key, preview.key)
-  field(list, copy.label, preview.label)
+  for (const key of ['role', 'context', 'text', 'key', 'label']) field(list, copy[key], preview[key])
   if (preview.ms) field(list, copy.wait, preview.ms + ' ms')
   if (preview.name === 'scroll') {
     field(list, copy.scroll, 'X ' + (preview.dx ?? 0) + ' · Y ' + (preview.dy ?? 0))
@@ -124,7 +120,7 @@ function openRehearsal(workflow, copy, desktop) {
   close.autofocus = true
   header.append(titles, close)
   const body = element('div', 'wfr-scroll')
-  const scope = element('p', 'wfr-scope', copy.scope + ' · ' + copy[template.scope])
+  const scope = element('p', 'wfr-scope')
   body.append(intro, scope)
   const content = element('div', 'wfr-content')
   const progress = element('progress')

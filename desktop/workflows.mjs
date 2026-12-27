@@ -1,5 +1,6 @@
 // Desktop private persistence (atomic 0600 workflows.json) and stepwise
 // semantic relocation + verification runner aligned with local AX access.
+import { assertImportCurrent } from '../src/workflow-import.mjs'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -80,7 +81,7 @@ export function createWorkflowStore({
   }
   const filePath = join(directory, fileName)
 
-  function readStore() {
+  function readStore(strict = false) {
     const dirProbe = lstatSync(directory, { throwIfNoEntry: false })
     if (!dirProbe) return { version: WORKFLOW_SCHEMA_VERSION, workflows: [] }
     if (dirProbe.isSymbolicLink() || !dirProbe.isDirectory()) {
@@ -129,6 +130,7 @@ export function createWorkflowStore({
       throw Error('工作流文件 JSON 已损坏')
     }
     assertSafeObjectTree(parsed)
+    if (strict && !Array.isArray(parsed?.workflows)) throw Error('WORKFLOW_IMPORT_STALE')
     return validateWorkflowStore(parsed)
   }
 
@@ -227,10 +229,12 @@ export function createWorkflowStore({
     return exportWorkflowJson(selected)
   }
 
-  function importJson(rawJson, { replace = false } = {}) {
+  function importJson(rawJson, { replace = false, expected } = {}) {
     const imported = importWorkflowJson(rawJson)
-    const store = replace ? { version: WORKFLOW_SCHEMA_VERSION, workflows: [] } : readStore()
+    if (replace && expected !== undefined) throw Error('WORKFLOW_IMPORT_STALE')
+    const store = replace ? { version: WORKFLOW_SCHEMA_VERSION, workflows: [] } : readStore(expected !== undefined)
     const byId = new Map(store.workflows.map((w) => [w.id, w]))
+    if (expected !== undefined) assertImportCurrent(store.workflows, imported, expected)
     const nowIso = new Date().toISOString()
     const merged = []
     for (const wf of imported) {

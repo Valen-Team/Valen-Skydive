@@ -68,6 +68,48 @@ for (const [text, phase] of [['暂停', 'paused'], ['pause', 'paused'], ['Wait.'
   })
 }
 
+test('PTT and queued offline finals recognize split Hindi and Bengali task controls', async t => {
+  for (const [first, last, phase] of [
+    ['बंद', 'करें।', 'idle'],
+    ['थोड़ा', 'रुकें', 'paused'],
+    ['অপেক্ষা', 'করুন।', 'paused'],
+    ['বাতিল', 'করুন', 'idle'],
+  ]) {
+    for (const offline of [false, true]) {
+      const { session, ptt, turns, onset, run, inputs, commands, approve } = await fixture(t)
+      if (offline) {
+        onset()
+        approve()
+        onset(2)
+        turns.local(first, true, { offline: true, onsetId: 1 })
+        turns.local(last, true, { offline: true, onsetId: 2 })
+      } else {
+        ptt.begin(1)
+        approve()
+        ptt.onTranscript(first, true)
+        ptt.onTranscript(last, true)
+        await ptt.commit(1)
+      }
+      await run
+      assert.equal(session.state.phase, phase, first + ' ' + last)
+      assert.deepEqual(inputs, [])
+      assert.deepEqual(commands, [])
+    }
+  }
+})
+
+test('PTT keeps Polish word boundaries without adding spaces to Mandarin or before punctuation', async () => {
+  const ptt = new PttSession()
+  ptt.begin(1)
+  for (const part of ['Proszę', 'otworzyć', 'środowisko', '.']) ptt.onTranscript(part, true)
+  assert.equal(ptt.previewText(), 'Proszę otworzyć środowisko.')
+  assert.equal((await ptt.commit(1)).text, 'Proszę otworzyć środowisko.')
+  ptt.begin(2)
+  ptt.onTranscript('向下', true)
+  ptt.onTranscript('滚动', true)
+  assert.equal((await ptt.commit(2)).text, '向下滚动')
+})
+
 test('offline speech holds a typed approval past 4.5 s without a partial, model call or early release', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const dual of [false, true]) {

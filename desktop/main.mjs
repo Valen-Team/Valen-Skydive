@@ -173,6 +173,7 @@ import { selectionReview } from './selection.mjs'
 import { bindInsertion, createMacInputVerifier } from './ax-macos.mjs'
 import { dictionary } from './dictation.mjs'
 import { extractWorkflowDraft, parseWorkflowTrigger } from '../src/workflows.mjs'
+import { requireReviewedImport } from '../src/workflow-import.mjs'
 import { demonstrate } from './demonstration.mjs'
 import { createWorkflowRunner, createWorkflowStore } from './workflows.mjs'
 import { createBackgroundBrowser } from './background-browser.mjs'
@@ -4846,8 +4847,8 @@ function register() {
           return workflowStore.exportJson(Array.isArray(data) ? data : data ? [data] : null)
         case 'workflowImport': {
           if (!workflowStore) throw Error('工作流存储未初始化')
-          const rawJson = typeof data === 'string' ? data : data?.json
-          const imported = workflowStore.importJson(rawJson, { replace: data?.replace === true })
+          const { json, expected } = requireReviewedImport(data)
+          const imported = workflowStore.importJson(json, { expected })
           send('workflowsChanged', imported.workflows)
           return imported
         }

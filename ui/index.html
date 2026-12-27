@@ -180,6 +180,7 @@
             <option value="bn">বাংলা · 孟加拉语 (bn)</option>
             <option value="hi">हिन्दी · 印地语 (hi)</option>
             <option value="pl">Polski · 波兰语 (pl)</option>
+            <option value="pt">Português · 葡萄牙语 (pt)</option>
             <option value="auto">自动识别 · 多语 (auto)</option>
           </select>
         </div>
@@ -468,6 +469,7 @@
             <option value="bn">বাংলা · 孟加拉语 (bn)</option>
             <option value="hi">हिन्दी · 印地语 (hi)</option>
             <option value="pl">Polski · 波兰语 (pl)</option>
+            <option value="pt">Português · 葡萄牙语 (pt)</option>
             <option value="auto">自动识别 · 多语 (auto)</option>
           </select></div>
         <div class="setting" id="speechPackBox" hidden><label for="speechPack">离线语音引擎</label>
@@ -524,6 +526,10 @@
         <div class="setting"><label id="speedLabel" for="speed">鼠标速度</label>
           <button id="fastVoice" type="button" hidden aria-describedby="incrementalNote">启用快速 + 边说边规划</button>
           <select id="speed"><option value="slow">慢速</option><option value="normal">适中</option><option value="fast">快速</option></select></div>
+        <div class="setting" id="pointerSpeedBox" hidden>
+          <label for="pointerSpeed">鼠标速度</label>
+          <select id="pointerSpeed"><option value="">跟随速度设置</option><option value="slow">慢速</option><option value="normal">适中</option><option value="fast">快速</option></select>
+        </div>
         <div id="incrementalBox" hidden>
           <label class="setting" for="incremental">边说边规划<input type="checkbox" id="incremental" autocomplete="off" aria-describedby="incrementalNote"></label>
           <p id="incrementalNote"></p>
@@ -959,10 +965,13 @@
       </section>
       <section id="wfJsonView" hidden>
         <h3 id="wfJsonTitle">导入 / 导出无敏 JSON</h3>
+        <section id="wfReview" hidden></section>
+        <div id="wfExportParts" hidden></div>
         <textarea id="wfJsonArea" rows="6" spellcheck="false" aria-label="工作流 JSON" placeholder="粘贴无敏工作流 JSON…"></textarea>
         <div class="between wfActions">
           <button id="wfJsonClose" type="button">关闭</button>
           <div class="row">
+            <button id="wfReviewBack" type="button" hidden></button>
             <button id="wfJsonCopy" type="button" class="outline" hidden>复制 JSON</button>
             <button id="wfJsonImportSubmit" type="button" class="solid" hidden>导入工作流</button>
           </div>

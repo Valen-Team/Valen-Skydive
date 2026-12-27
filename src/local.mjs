@@ -48,7 +48,7 @@ export function shortcut(text) {
   const key = shortcuts.find(([pattern]) => pattern.test(s))
   if (key) return { name: 'key', key: key[1] }
   if (
-    /^(?:清除标注|清空标注|clear marks|limpiar marcas|borrar marcas|limpi[aá] las marcas|borr[aá] las marcas|(?:সব )?(?:চিহ্ন|দাগ|মার্ক) মুছ(?:ুন|ে ফেলুন)|(?:निशान|मार्क) (?:हटाए[ंँ]|मिटाए[ंँ]|सा\u092B\u093C? करें))$/iu.test(
+    /^(?:清除标注|清空标注|clear marks|limp(?:e|ar) +(?:as +)?(?:marcações|anotações)|limpiar marcas|borrar marcas|limpi[aá] las marcas|borr[aá] las marcas|(?:সব )?(?:চিহ্ন|দাগ|মার্ক) মুছ(?:ুন|ে ফেলুন)|(?:निशान|मार्क) (?:हटाए[ंँ]|मिटाए[ंँ]|सा\u092B\u093C? करें))$/iu.test(
       s,
     )
   )

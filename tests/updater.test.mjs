@@ -240,6 +240,7 @@ test('createUpdater verifies SHA-256, supports legacy release fallback, blocks T
     const scriptText = readFileSync(spawned[0].args[7], 'utf8')
     assert.equal(scriptText.includes('Open Skydive $1'), false)
     assert.match(scriptText, /param\(\[int\]\$OldPid, \[string\]\$Installer, \[string\]\$ExpectedSha, \[string\]\$TargetExe, \[string\]\$InstallRoot, \[string\]\$SelfScript, \[switch\]\$Launch\)/)
+    assert.match(scriptText, /-replace '\(\\\\\+\)\$', '\$1\$1'/)
     assert.match(scriptText, /-ArgumentList "\/S \/D=\$InstallRoot"/)
 
     const { cmd, args, opts } = spawned[0]
@@ -267,6 +268,18 @@ test('createUpdater verifies SHA-256, supports legacy release fallback, blocks T
       })
       assert.equal(worker.status, 1)
       assert.match(worker.stderr, /SHA-256 mismatch/)
+      assert.equal(existsSync(args[7]), false)
+
+      // Trailing backslash in $InstallRoot must be escaped for CommandLineToArgvW
+      // when -Launch forwards arguments to the detached worker.
+      writeFileSync(args[7], scriptText)
+      const trailingArgs = args.slice()
+      trailingArgs[trailingArgs.length - 2] = installRoot + '\\'
+      const trailingLauncher = spawn(cmd, trailingArgs, opts)
+      const [tCode, tSignal] = await once(trailingLauncher, 'exit', { signal: AbortSignal.timeout(45000) })
+      assert.equal(tSignal, null)
+      assert.equal(tCode, 0)
+      for (let i = 0; i < 200 && existsSync(args[7]); i++) await delay(100)
       assert.equal(existsSync(args[7]), false)
     }
 
@@ -654,7 +667,7 @@ test('createUpdater rejects unsafe Windows installRoot and blocks concurrent/pos
         assetKey: 'win32-x64-installer',
         canInstallInPlace: true,
         targetPath: customExe,
-        installRoot: customRoot,
+        installRoot: customRoot + '\\',
       },
       spawnImpl(cmd, args, opts) {
         spawned.push({ cmd, args, opts })
