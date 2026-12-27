@@ -481,9 +481,11 @@ function noticeText(snapshot) {
       // explicit example marker for that verb.
       const discussesNotice = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\s+(?:describes?|explains?|illustrates?)\s+(?:(?:the|an?)\s+)?(?:(?:message|error|example|label)\s+)?$/i
       const showsExample = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\s+shows?\s+(?:(?:the|an?)\s+)?(?:(?:message|error|label)\s+)?$/i
+      const labelsExample = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\s+shows?\s+(?:the|an)\s+example\s+$/i
       const explicitExample = /^\s+as an example\b/i.test(suffix)
       const prescribesNotice = /\bshould\s+(?:show|display|use)\s+(?:(?:the|an?)\s+)?(?:message|error|label)\s+$/i
-      return discussesNotice.test(prefix) || (showsExample.test(prefix) && explicitExample) || prescribesNotice.test(prefix)
+      return discussesNotice.test(prefix) || labelsExample.test(prefix) || (showsExample.test(prefix) && explicitExample) ||
+        prescribesNotice.test(prefix)
         ? '' : quote
     })).join('\n')
   return [snapshot.title || '', ...(snapshot.headings || []), body].join('\n')

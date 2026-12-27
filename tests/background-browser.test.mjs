@@ -1078,10 +1078,21 @@ test('quoted status messages in documentation do not establish the state of the 
     assert.equal(result.status, 'matched', text)
     assert.equal(result.sources[0].url, req.entryUrl)
   }
+  for (const text of [
+    'The documentation shows the example “No results found”.',
+    'The documentation shows an example “Login required”.',
+  ]) {
+    const request = normalizeBackgroundSearchRequest({ url: snapshot.url, query: 'documentation' })
+    const result = verifyBackgroundSnapshot({ ...snapshot, text }, request)
+    assert.equal(result.status, 'matched', text)
+    assert.equal(result.sources[0].url, request.entryUrl)
+    if (text.includes('Login required')) assert.equal(result.stopAfterSnapshot, true)
+  }
   for (const [query, text, status] of [
     ['release notes', 'The documentation search currently shows “No results found” for release notes.', 'no_results'],
     ['release notes', 'The documentation search shows the message “No results found” for release notes.', 'no_results'],
     ['release notes', 'The docs show the message “No results found” for release notes.', 'no_results'],
+    ['release notes', 'The documentation search shows the example “No results found” for release notes.', 'no_results'],
     ['release notes', 'The documentation search currently shows “Login required” for release notes.', 'blocked'],
     ['release notes', 'The documentation shows the message “Login required” for release notes.', 'blocked'],
   ]) {
@@ -1109,6 +1120,7 @@ test('notices stop background navigation without claiming suggested links as res
   for (const [query, status, text] of [
     ['documentation', 'matched', 'The documentation explains the “login required” error.'],
     ['potatoes', 'unrelated', 'The documentation explains the “login required” error.'],
+    ['documentation', 'matched', 'The documentation shows an example “Login required”.'],
     ['release notes', 'no_results', 'The documentation search currently shows “No results found” for release notes.'],
     ['release notes', 'blocked', 'The documentation search currently shows “Login required” for release notes.'],
   ]) {
