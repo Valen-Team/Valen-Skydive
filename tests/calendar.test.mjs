@@ -884,7 +884,7 @@ test(
     delay = 300
     await field('title').fill('Slow title')
     await field('location').focus()
-    await page.keyboard.press('Control+A')
+    await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.press('Delete')
     await page.waitForTimeout(400)
     assert.equal(await field('location').inputValue(), '')
