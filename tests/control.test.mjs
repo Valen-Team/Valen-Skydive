@@ -1964,3 +1964,34 @@ test('a focus change mid-drag releases the button once and stops pointer travel'
   assert.equal(state.sample.x, 300)
   assert.equal(control.activePointerInput, false)
 })
+
+test('positioned scroll rejects pointer drift during the final native check', async (t) => {
+  for (const drift of [0, 1, -499]) {
+    const { control, state } = harness(t, { driver: { capabilities: { pointerSample: true } } })
+    const target = { name: 'scroll', x: 800, y: 500, dy: 500 }
+    let checked = 0
+    const operation = control.perform(target, { speed: 'fast' }, new AbortController().signal, undefined, async () => {
+      checked++
+      assert.deepEqual({ x: state.sample.x, y: state.sample.y }, { x: 799, y: 500 })
+      state.sample.x += drift
+    })
+    if (drift) await assert.rejects(operation, /指针偏离目标/)
+    else await operation
+    assert.equal(checked, 1)
+    assert.deepEqual(state.events.filter(([kind]) => kind === 'wheel'), drift ? [] : [['wheel', 500]])
+  }
+})
+
+test('portal positioned scroll honors a final input check before emitting wheel input', async (t) => {
+  const { control, state } = harness(t, { driver: { capabilities: { pointerSample: false } } })
+  let checked = 0
+  await assert.rejects(control.perform(
+    { name: 'scroll', x: 800, y: 500, dy: 500 }, { speed: 'fast' },
+    new AbortController().signal, undefined, async () => {
+      checked++
+      throw Error('target changed')
+    },
+  ), /target changed/)
+  assert.equal(checked, 1)
+  assert.deepEqual(state.events.filter(([kind]) => kind === 'wheel'), [])
+})

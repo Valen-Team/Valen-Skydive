@@ -842,7 +842,9 @@ function render(state) {
   if (disambigBox) {
     disambigBox.hidden = !disambigCandidates
     if (disambigCandidates) {
-      $('wfDisambigHint').textContent = t('找到多个同名控件，请选择要操作的目标后再继续：')
+      $('wfDisambigHint').textContent = t(state.workflowPause.reason === 'confirm_scroll_target'
+        ? '工作流记录的滚动位置与当前控件不符，请确认目标。'
+        : '找到多个同名控件，请选择要操作的目标后再继续：')
       const listEl = $('wfDisambigList')
       listEl.replaceChildren()
       for (const c of disambigCandidates) {

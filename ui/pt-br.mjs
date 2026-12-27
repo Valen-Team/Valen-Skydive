@@ -42,6 +42,7 @@ export const ptBR = {
   'Switch to the desktop to run this workflow.': 'Mude para o computador para executar este fluxo.',
   'Switch to the app used to record this workflow and try again.': 'Mude para o app usado na gravação deste fluxo e tente de novo.',
   'The selected control has changed. Please choose again.': 'O controle selecionado mudou. Escolha novamente.',
+  'The saved scroll position does not match the current control. Confirm the intended target.': 'A posição de rolagem salva não corresponde ao controle atual. Confirme o alvo desejado.',
   'The workflow has changed. Please run it again.': 'O fluxo mudou. Execute-o novamente.',
   'Several workflows have that name. Choose one in Workflows.': 'Há vários fluxos com esse nome. Escolha um em Fluxos de trabalho.',
   'The focused field does not match the recorded control. Workflow stopped.': 'O campo em foco não corresponde ao controle gravado. Fluxo interrompido.',
