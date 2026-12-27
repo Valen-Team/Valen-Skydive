@@ -170,3 +170,30 @@ test('Chrome rehearses a saved workflow locally, supports keyboard exit and drop
   assert.equal(await page.evaluate(key => localStorage.getItem(key), key), store)
   assert.deepEqual(errors, [])
 })
+
+test('optional placeholders without defaults can stay empty in a rehearsal', () => {
+  const template = rehearsalTemplate({
+    name: 'Report',
+    params: [
+      { name: 'note', required: false },
+      { name: 'saved', required: false, defaultValue: 'Private default' },
+    ],
+    steps: [
+      { name: 'type', text: 'Report{{note}}' },
+      { name: 'type', text: '{{heading}}:{{note}}' },
+      { name: 'type', text: 'Saved: {{saved}}' },
+      { name: 'type', text: '{{note}}' },
+    ],
+  })
+  for (const values of [{}, { note: '' }, Object.create({ note: 'inherited' })]) {
+    const plan = planRehearsal(template, values)
+    assert.equal(plan.params.find(p => p.name === 'note').problem, null)
+    assert.equal(plan.steps[0].preview?.text, 'Report')
+    assert.deepEqual(plan.steps[1].pending, ['heading'])
+    assert.deepEqual(plan.steps[2].pending, ['saved'])
+    assert.equal(plan.steps[3].problem, 'substitution') // Empty type actions are still invalid
+    assert.equal(JSON.stringify({ template, plan }).includes('Private default'), false)
+  }
+  assert.equal(planRehearsal(template, { note: '!', heading: 'A' }).steps[1].preview.text, 'A:!')
+  assert.equal(planRehearsal(template, { note: 'a'.repeat(241) }).steps[0].problem, 'pending')
+})

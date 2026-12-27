@@ -13,10 +13,11 @@ export function rehearsalTemplate(raw) {
   const workflow = validateWorkflow(raw)
   const { missing } = resolveWorkflowParams(workflow)
   const required = new Set(missing.map(param => param.name))
-  const params = workflow.params.map(({ name, label }) => ({
+  const params = workflow.params.map(({ name, label, required: declaredRequired, defaultValue }) => ({
     name,
     label,
     required: required.has(name),
+    allowEmpty: !declaredRequired && !defaultValue,
     usedBy: [],
   }))
   const byName = new Map(params.map(param => [param.name, param]))
@@ -49,10 +50,11 @@ function checkStep(step) {
 }
 
 export function planRehearsal(template, values = {}, desktop = false) {
-  const params = template.params.map(param => ({
-    ...param,
-    problem: valueProblem(Object.hasOwn(values, param.name) ? values[param.name] : ''),
-  }))
+  const params = template.params.map(param => {
+    const value = Object.hasOwn(values, param.name) ? values[param.name] : ''
+    return { ...param, problem: value === '' && param.allowEmpty ? null : valueProblem(value) }
+  })
+  const allowEmpty = new Set(params.filter(p => p.allowEmpty).map(p => p.name))
   const invalid = new Set(params.filter(p => p.problem).map(p => p.name))
   const steps = template.steps.map(({ step, names }, index) => {
     const pending = names.filter(name => invalid.has(name))
@@ -60,8 +62,9 @@ export function planRehearsal(template, values = {}, desktop = false) {
     if (pending.length) return { ...base, problem: 'pending' }
     try {
       // A bad substitution in one step must not hide unrelated steps.
-      const args = Object.fromEntries(names.map(name => [name, values[name]]))
-      const [preview] = renderWorkflowSteps({ name: template.name, id: 'rehearsal', steps: [step] }, args)
+      const args = Object.fromEntries(names.filter(name => Object.hasOwn(values, name)).map(name => [name, values[name]]))
+      const stepParams = names.map(name => ({ name, required: !allowEmpty.has(name) }))
+      const [preview] = renderWorkflowSteps({ name: template.name, id: 'rehearsal', params: stepParams, steps: [step] }, args)
       // Individually harmless examples can assemble a sensitive payload.
       if (containsSecretOrSensitive(JSON.stringify(preview))) return { ...base, problem: 'sensitive' }
       return { ...base, problem: null, checks: checkStep(preview), preview }
