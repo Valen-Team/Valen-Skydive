@@ -6,15 +6,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadConfig } from '../desktop/config.mjs'
+import { openPractice, Session } from '../src/session.mjs'
 import { appPreferences } from '../desktop/app-preferences.mjs'
 import {
   collectRedactedDiagnostics,
   formatDiagnosticsSummary,
   redactDiagnosticText,
   runDoctor,
+  setupPermissions,
   summarizePermissionNeeds,
 } from '../desktop/doctor.mjs'
 import { createUpdater } from '../desktop/updater.mjs'
+import { pickOfflineUpdate } from '../desktop/update-prompt.mjs'
 import {
   VoiceSourceError,
   clearPartialDownload,
@@ -158,6 +161,78 @@ function createFakeDom() {
   const root = new FakeElement('div', doc)
   return { doc, root }
 }
+
+test('late source probes cannot restore a previously selected speech pack', async () => {
+  const { root } = createFakeDom()
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const { controller } = mountSetupJourney(root, {
+    initialState: { currentStep: 'components' },
+    probeSources: (id) => (id === 'zh-en' ? first : second).promise,
+  })
+  const probe = () => root.find((n) => n.getAttribute('data-action') === 'probe-sources').click()
+  probe()
+  controller.update({ download: { componentId: 'qwen3', phase: 'idle' } })
+  probe()
+  first.resolve({ ranked: [{ id: 'old' }] })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.getState().download.phase, 'probing')
+  second.resolve({ ranked: [{ id: 'current' }] })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.getState().download.componentId, 'qwen3')
+  assert.equal(controller.getState().selectedSourceId, 'current')
+})
+
+test('component actions preserve pack and mirror, and only complete on confirmed installation', async () => {
+  const { root } = createFakeDom()
+  const storage = createMemoryStorage()
+  const calls = []
+  const download = Promise.withResolvers()
+  const outcomes = [download.promise, { voice: false, offerMirrors: true }, { voice: true }]
+  const imports = [{ canceled: true }, { voice: true }]
+  const { controller } = mountSetupJourney(root, {
+    storage,
+    initialState: { currentStep: 'components', download: { componentId: 'multilingual', phase: 'idle' } },
+    ...createSkyCallbacks(async (op, data) => {
+      calls.push([op, data])
+      if (op === 'probeVoiceSources') return { ranked: [{ id: 'direct' }, { id: 'mirror.example' }] }
+      if (op === 'installVoice') return outcomes.shift()
+      if (op === 'cancelVoiceInstall') download.resolve({ canceled: true, voice: false })
+      if (op === 'importVoice') return imports.shift()
+    }),
+  })
+  const action = (id) => root.find((n) => n.getAttribute('data-action') === id)
+  const click = async (id) => {
+    action(id).click()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  const state = controller.getState
+  await click('probe-sources')
+  const select = root.find((n) => n.getAttribute('data-field') === 'source')
+  select.value = 'mirror.example'
+  select.dispatchEvent({ type: 'change' })
+  await click('download-component')
+  assert.deepEqual(calls.at(-1), ['installVoice', { pack: 'multilingual', sourceId: 'mirror.example', resume: true }])
+  assert.equal(action('import-offline-component').disabled, true)
+  controller.update({ download: { received: 32, total: 128, progress: 25, resumable: true } })
+  await click('cancel-download')
+  assert.equal(state().download.phase, 'paused')
+  assert.equal(state().download.progress, 25)
+  assert.equal(createSetupJourneyController({ storage }).getState().selectedSourceId, 'mirror.example')
+  await click('download-component')
+  assert.equal(state().download.phase, 'failed')
+  assert.ok(state().error)
+  await click('import-offline-component')
+  assert.deepEqual(calls.at(-1), ['importVoice', { pack: 'multilingual' }])
+  assert.equal(state().steps.components.status, 'pending')
+  assert.equal(state().download.phase, 'failed')
+  await click('download-component')
+  assert.equal(state().steps.components.detail, 'installed')
+  assert.equal(state().download.resumable, false)
+  controller.update({ offline: true })
+  await click('import-offline-component')
+  assert.equal(state().steps.components.detail, 'offline-import')
+})
 
 test('offline component import verifies SHA-256 without network and rejects corrupt files and symlinks', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'skydive-offline-pkg-'))
@@ -374,30 +449,34 @@ test('updater supports cancel, breakpoint resume, source switching, offline impo
     },
     fetchImpl: async () => { throw Error('network must not be called') },
   })
-  const offlineReady = await offlineUpdater.importOfflineUpdate({
-    filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-    version: '0.7.0',
-    expectedSha256: fixtureSha256,
+  const filePath = join(dir, assetName)
+  writeFileSync(filePath, fixturePayload)
+  writeFileSync(join(dir, 'latest.json'), manifestFor(primaryBase))
+  const { root } = createFakeDom()
+  let picked
+  const journey = mountSetupJourney(root, {
+    initialState: { currentStep: 'components', offline: true, updater: offlineUpdater.status() },
+    ...createSkyCallbacks((op, data) => {
+      assert.equal(op, 'importOfflineUpdate')
+      assert.equal(data, undefined)
+      picked = pickOfflineUpdate({ updater: offlineUpdater, platform: 'darwin', show: () => ({ filePaths: [filePath] }) })
+      return picked
+    }),
   })
+  const offlineButton = () => root.find((n) => n.getAttribute('data-action') === 'import-offline-update')
+  offlineButton().click()
+  await picked
+  const offlineReady = journey.controller.getState().updater
   assert.equal(offlineReady.phase, 'ready')
   assert.equal(offlineReady.sourceId, 'offline')
-  await assert.rejects(
-    offlineUpdater.importOfflineUpdate({
-      filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-      version: '0.7.0',
-      expectedSha256: '0'.repeat(64),
-    }),
-    /校验未通过/,
-  )
+  journey.controller.update({ updater: { canImportOffline: false } })
+  assert.equal(offlineButton(), null)
+  journey.dispose()
 
-  await assert.rejects(
-    offlineUpdater.importOfflineUpdate({
-      filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-      version: '0.5.0',
-      expectedSha256: fixtureSha256,
-    }),
-    /版本号/,
-  )
+  writeFileSync(filePath, 'corrupt')
+  await assert.rejects(offlineUpdater.importOfflineUpdate({ filePath }), /校验未通过/)
+  writeFileSync(join(dir, 'latest.json'), manifestFor(primaryBase).replaceAll('0.7.0', '0.5.0'))
+  await assert.rejects(offlineUpdater.importOfflineUpdate({ filePath }), /版本号/)
 
   // A failed asset download must not allow a second manifest to substitute a different digest.
   const downloads = []
@@ -470,6 +549,7 @@ test('updater supports cancel, breakpoint resume, source switching, offline impo
       return serveRanged(fixturePayload, init)
     },
     execFileSyncImpl(cmd, args) {
+      if (cmd === 'plutil') return '0.7.0'
       if (cmd === 'hdiutil' && args[0] === 'attach') {
         const mp = args[args.indexOf('-mountpoint') + 1]
         mkdirSync(join(mp, 'Open Skydive.app'), { recursive: true })
@@ -681,12 +761,13 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
         { id: 'mirror.example', label: 'mirror.example' },
       ],
     },
-    startOfflineTrial: async (cmd) => { calls.push(['offline-trial', cmd]) },
+    startOfflineTrial: async () => { calls.push(['offline-trial']); return { ok: true } },
+    checkPermissions: async () => ({ accessibility: false, screen: false, canReauthorize: true }),
     requestPermission: async (kind, opts) => {
       calls.push(['request-perm', kind, opts])
-      return { [kind]: false } // simulate denied
+      return true // Prompted, still denied.
     },
-    importOfflineComponent: async (id) => { calls.push(['import-offline', id]) },
+    importOfflineComponent: async (id) => { calls.push(['import-offline', id]); return { voice: true } },
     runDiagnostics: async () => {
       calls.push(['run-diagnostics'])
       return { redacted: true, summary: 'Open Skydive 本地诊断（已脱敏）' }
@@ -700,7 +781,7 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
   assert.ok(offlineTrialBtn)
   offlineTrialBtn.click()
   await new Promise((r) => setTimeout(r, 0))
-  assert.deepEqual(calls[0], ['offline-trial', 'scroll down a little'])
+  assert.deepEqual(calls[0], ['offline-trial'])
   assert.equal(mounted.controller.getState().steps.trial.status, 'completed')
 
   // 2. Navigating to permissions never auto-prompts; requesting permission happens ONLY on explicit click.
@@ -764,4 +845,148 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
   // 8. dispose() removes mounted DOM cleanly.
   mounted.dispose()
   assert.equal(root.children.length, 0)
+})
+
+test('practice runs a local annotation only after leaving desktop control and checks the session outcome', async () => {
+  const actions = []
+  const session = new Session({ perform: (action, cfg) => actions.push([action.name, cfg.desktop, cfg.mode]) }, () => {})
+  session.config = { ...session.config, desktop: true, mode: 'vision' }
+  assert.equal((await openPractice(session, () => {}, true)).ok, false)
+  assert.deepEqual(actions, [])
+  const callbacks = createSkyCallbacks((op, data) => {
+    assert.equal(op, 'openPractice')
+    return openPractice(session, (settings) => { session.config = settings }, data?.trial)
+  })
+  assert.equal((await callbacks.openPractice()).ok, true)
+  assert.deepEqual(actions, [])
+  assert.equal((await callbacks.startOfflineTrial()).ok, true)
+  assert.deepEqual(actions, [['mark', false, 'local']])
+  session.host.perform = () => { throw Error('canvas unavailable') }
+  assert.equal((await callbacks.startOfflineTrial()).ok, false)
+})
+
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+const action = (root, id) => root.find((n) => n.dataset.action === id)
+
+test('platform checks are passive, re-read the result of a macOS prompt, and only expose supported settings', async () => {
+  for (const platform of ['darwin', 'win32', 'linux', 'web']) {
+    const { root } = createFakeDom()
+    const calls = []
+    let accessibility = false
+    const systemPreferences = {
+      isTrustedAccessibilityClient(prompt) { assert.equal(prompt, false); return accessibility },
+      getMediaAccessStatus(kind) { return kind === 'screen' ? 'granted' : 'denied' },
+    }
+    const { controller } = mountSetupJourney(root, {
+      initialState: { platform, lang: 'es-419', currentStep: 'permissions' },
+      ...createSkyCallbacks((op, data) => {
+        calls.push([op, data])
+        if (op === 'permissions') return setupPermissions({ platform, env: { DISPLAY: ':0' }, arch: 'x64', systemPreferences })
+        if (op === 'macRequestPermission') return true
+      }),
+    })
+    await tick()
+    assert.equal(action(root, 'request-display'), null)
+    assert.equal(action(root, 'settings-display'), null)
+    assert.deepEqual(calls.map(([op]) => op), platform === 'web' ? [] : ['permissions'])
+    if (platform === 'darwin') {
+      action(root, 'request-accessibility').click()
+      await tick()
+      assert.deepEqual(calls[1], ['macRequestPermission', { kind: 'accessibility', lang: 'es' }])
+      assert.equal(controller.getState().steps.permissions.status, 'pending')
+      accessibility = true
+      action(root, 'recheck-perms').click()
+      await tick()
+      assert.equal(controller.getState().steps.permissions.status, 'completed')
+      assert.equal(action(root, 'request-accessibility'), null)
+    } else {
+      assert.equal(action(root, 'request-microphone'), null)
+      if (platform === 'win32') {
+        action(root, 'settings-microphone').click()
+        assert.deepEqual(calls.at(-1), ['openSettings', 'microphone'])
+      }
+      if (platform === 'web') {
+        controller.goTo('components')
+        assert.equal(action(root, 'import-offline-component'), null)
+        assert.equal(action(root, 'download-component'), null)
+      } else assert.equal(controller.getState().permissions.display, true)
+    }
+  }
+  const env = { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' }
+  const exec = async (cmd, args) => {
+    assert.equal(cmd, 'python3')
+    assert.equal(args.at(-1), '--probe')
+    return { stdout: '{"ok":true,"remoteDesktopVersion":2,"screenCastVersion":3}' }
+  }
+  assert.equal((await setupPermissions({ platform: 'linux', env, exec })).display, true)
+  assert.equal((await setupPermissions({ platform: 'linux', env: { ...env, SKYDIVE_WAYLAND_PORTAL: '0' } })).display, false)
+  assert.equal((await setupPermissions({ platform: 'linux', env: {} })).display, false)
+})
+
+test('all four locales keep failed actions pending and wait for actual model and registered hotkey state', async () => {
+  for (const [lang, title] of [['en', 'Draw a circle'], ['zh', '在画布上画圈'], ['pt-BR', 'Desenhar um círculo'], ['es', 'Dibujar un círculo']]) {
+    const { root } = createFakeDom()
+    const calls = []
+    const { controller } = mountSetupJourney(root, {
+      initialState: { lang, platform: 'win32', hotkey: 'Control+Shift+Space' },
+      ...createSkyCallbacks((op, data) => {
+        calls.push([op, data])
+        if (op === 'setHotkey' && data.hotkey === 'ctrl+shift+b') return { ok: true, hotkey: 'Control+Shift+B' }
+        return { ok: op === 'openModelSetup' }
+      }),
+    })
+    assert.equal(action(root, 'offline-trial').textContent, title)
+    action(root, 'offline-trial').click()
+    await tick()
+    assert.equal(controller.getState().steps.trial.status, 'pending')
+    controller.goTo('model')
+    action(root, 'connect-model').click()
+    await tick()
+    assert.equal(calls.at(-1)[0], 'openModelSetup')
+    assert.equal(controller.getState().steps.model.status, 'pending')
+    controller.update({ model: { configured: true } })
+    assert.equal(controller.getState().steps.model.status, 'completed')
+    controller.goTo('hotkey')
+    const input = () => root.find((node) => node.dataset.field === 'hotkey')
+    input().value = 'Alt+Shift+X'
+    action(root, 'save-hotkey').click()
+    await tick()
+    assert.equal(controller.getState().steps.hotkey.status, 'pending')
+    assert.equal(input().value, 'Control+Shift+Space')
+    assert.ok(controller.getState().error)
+    if (lang !== 'zh') assert.doesNotMatch(controller.getState().error, /\p{Script=Han}/u)
+    input().value = 'ctrl+shift+b'
+    action(root, 'save-hotkey').click()
+    await tick()
+    assert.equal(controller.getState().steps.hotkey.detail, 'Control+Shift+B')
+    assert.equal(input().value, 'Control+Shift+B')
+    controller.update({ hotkey: 'Control+Shift+B' })
+    assert.equal(controller.getState().steps.hotkey.status, 'completed')
+    controller.update({ hotkey: '' })
+    assert.equal(controller.getState().steps.hotkey.status, 'pending')
+  }
+})
+
+test('download and update phases use the interface language and keep their data attributes', () => {
+  for (const [lang, download, update] of [
+    ['en', 'Downloading · 40%', 'v1.0.0 · Update available'],
+    ['zh', '正在下载 · 40%', 'v1.0.0 · 有可用更新'],
+    ['es-419', 'Descargando · 40%', 'v1.0.0 · Actualización disponible'],
+    ['pt-BR', 'Baixando · 40%', 'v1.0.0 · Atualização disponível'],
+  ]) {
+    const { root } = createFakeDom()
+    mountSetupJourney(root, {
+      initialState: {
+        lang,
+        currentStep: 'components',
+        download: { componentId: 'zh-en', phase: 'downloading', total: 10, progress: 40 },
+        updater: { phase: 'available', currentVersion: '1.0.0' },
+      },
+    })
+    const phase = (name) => root.find((node) => node.getAttribute(name))
+    assert.equal(phase('data-download-phase').dataset.downloadPhase, 'downloading')
+    assert.equal(phase('data-download-phase').textContent, download)
+    assert.equal(phase('data-updater-phase').dataset.updaterPhase, 'available')
+    assert.equal(phase('data-updater-phase').textContent, update)
+  }
 })

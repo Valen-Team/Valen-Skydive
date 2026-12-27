@@ -91,6 +91,36 @@ async function connect(t, provider, host = {}) {
   return { settled: () => result, live, session, events, frame, commit, say, speak, propose, socket }
 }
 
+test('OpenAI requires a new instruction after sharing resumes, even on a new frame', async (t) => {
+  for (const when of ['before revoke', 'while unshared', 'commit while unshared', 'both delayed', 'late commit only']) {
+    const { live, session, events, socket, say, propose, settled } = await connect(t, 'OpenAI')
+    session.config.askPolicy = 'always'
+    await say('Choose Completed.')
+    const start = () => socket.deliver({ type: 'input_audio_buffer.speech_started', item_id: 'prior' })
+    const commit = () => socket.deliver({ type: 'input_audio_buffer.committed', item_id: 'prior' })
+    if (when === 'before revoke') await start()
+    live.setScreenSharing(false)
+    live.pushAudio(new Float32Array(2400).fill(0.25))
+    if (when === 'while unshared') await start()
+    if (when === 'commit while unshared') await commit()
+    live.setScreenSharing(true)
+    live.pushAudio(new Float32Array(2400))
+    if (when === 'both delayed') await start()
+    if (when !== 'commit while unshared') await commit()
+    await say('Click Completed.', 'prior')
+    await propose('stale', 'Click Completed')
+    assert.deepEqual(events, [], when)
+    assert.equal(live.liveGoal.snapshot(), undefined, when)
+    live.pushAudio(new Float32Array(2400).fill(0.25))
+    await say('Click Active.')
+    await propose('new', 'Click Active')
+    assert.equal(session.state.phase, 'review', when)
+    session.review(session.state.id, true)
+    await settled()
+    assert.deepEqual(events, ['proposal new', 'click'], when)
+  }
+})
+
 for (const [first, last] of [[false, true], [undefined, true], [undefined, undefined]]) {
   test(`Gemini summarizes split goals with finished flags ${first}, ${last}`, async (t) => {
     for (const [start, end, goal] of [
@@ -145,6 +175,7 @@ for (const provider of ['Gemini', 'OpenAI']) {
     assert.equal(live.liveGoal.snapshot(), undefined)
     live.setScreenSharing(true)
     if (provider === 'Gemini') await socket.deliver({ serverContent: { turnComplete: true } })
+    if (provider === 'OpenAI') live.pushAudio(new Float32Array(2400).fill(0.25))
     await say('Choose Active')
     await propose('old', 'Click a filter')
     assert.equal(session.state.phase, 'review')
@@ -233,6 +264,94 @@ for (const provider of ['Gemini', 'OpenAI']) {
     live.close()
     assert.equal(live.liveGoal.snapshot(), undefined)
   })
+
+  test(provider + ' requires a new instruction before using a restored share', async (t) => {
+    const { live, session, events, socket, say, propose, settled } = await connect(t, provider)
+    session.config.askPolicy = 'always'
+    await say('Choose Completed.')
+    live.setScreenSharing(false)
+    live.setScreenSharing(true)
+    if (provider === 'Gemini') {
+      await socket.deliver({ serverContent: { turnComplete: true } })
+      await socket.deliver({ serverContent: { inputTranscription: { text: 'Click Completed.', finished: true } } })
+    }
+    await propose('stale', 'Click Completed')
+    assert.deepEqual(events.filter((e) => e !== 'silence'), [])
+    assert.equal(live.liveGoal.snapshot(), undefined)
+    if (provider === 'OpenAI') live.pushAudio(new Float32Array(2400).fill(0.25))
+    await say('Click Active.')
+    await propose('new', 'Click Active')
+    assert.equal(session.state.phase, 'review')
+    session.review(session.state.id, true)
+    await settled()
+    assert.deepEqual(events.filter((e) => e !== 'silence'), ['proposal new', 'click'])
+  })
+
+  test(provider + ' opens Filters once and applies only Active after the spoken correction', async (t) => {
+    const applied = []
+    const { session, live, events, say, speak, propose, settled } = await connect(t, provider, {
+      perform(action) { applied.push([action.name, action.x, action.y]) },
+    })
+    session.config.askPolicy = 'always'
+    const click = (id, goal, x) => propose(id, goal, [{ name: 'click', x, y: 200 }])
+    await say('Choose Completed.')
+    await click('filters', 'Open Filters', 100)
+    assert.equal(session.state.phase, 'review')
+    session.review(session.state.id, true)
+    await settled()
+    await tick()
+    await click('old', 'Click Completed', 300)
+    assert.equal(session.state.phase, 'review')
+    const stale = session.state.id
+    await speak()
+    live.interrupt()
+    await say('Wait. What did you just click?')
+    await click('during-answer', 'Click Completed', 300)
+    await say('Use Active instead.')
+    await click('early', 'Click Active', 700)
+    assert.deepEqual(applied, [['click', 100, 200]])
+    await say('Continue.')
+    await click('duplicate', 'Open Filters', 100)
+    await click('obsolete', 'Click Completed', 300)
+    await click('corrected', 'Click Active', 700)
+    assert.deepEqual(events, ['proposal filters', 'proposal old', 'audio', 'silence', 'proposal corrected'])
+    assert.equal(session.state.phase, 'review')
+    const current = session.state.id
+    assert.notEqual(current, stale)
+    session.review(stale, true)
+    await tick()
+    assert.deepEqual(applied, [['click', 100, 200]])
+    session.review(current, true)
+    await settled()
+    assert.equal(session.state.phase, 'done')
+    assert.deepEqual(applied, [['click', 100, 200], ['click', 700, 200]])
+  })
+
+  for (const stop of ['Stop', 'revoking and restoring sharing']) {
+    test(provider + ' ignores late transcripts, calls and approvals after ' + stop, async (t) => {
+      const { live, session, events, say, propose, frame, commit } = await connect(t, provider)
+      await say('Choose Completed.')
+      const oldFrame = frame()
+      await propose('old', 'Click Completed', undefined, oldFrame)
+      assert.equal(session.state.phase, 'review')
+      const approval = session.state.id
+      const delayed = await commit()
+      if (stop === 'Stop') live.close('stop')
+      else {
+        live.setScreenSharing(false)
+        await propose('revoked', 'Click Completed', undefined, oldFrame)
+        live.setScreenSharing(true)
+      }
+      await say('Continue.', delayed)
+      assert.equal(live.liveGoal.snapshot(), undefined)
+      session.review(approval, true)
+      await propose('late', 'Click Completed', undefined, oldFrame)
+      if (stop !== 'Stop') await propose('fresh-frame', 'Click Completed')
+      await tick()
+      assert.deepEqual(events.filter((e) => e !== 'silence'), ['proposal old'])
+      assert.notEqual(session.state.phase, 'review')
+    })
+  }
 
   test(provider + ' continues only the corrected goal with fresh evidence, ID and approval', async (t) => {
     const { live, session, say, propose, frame, events, settled } = await connect(t, provider)
@@ -997,3 +1116,222 @@ for (const provider of ['Gemini', 'OpenAI']) {
     assert.equal(events.includes('proposal late'), false)
   })
 }
+
+async function interruptDraft(t, { verifyInput = true, check = 'prefix', cancelFirst = false } = {}) {
+  const writes = [], released = []
+  const entered = Promise.withResolvers()
+  const fixture = await connect(t, 'Gemini', {
+    captureInputRecovery: () => ({ status: 'captured', token: 'draft' }),
+    checkInputRecovery: () => writes.length === 2 ? { status: 'complete' } : { status: check, prefixLength: 4 },
+    releaseInputRecovery: token => released.push(token),
+    async perform(action, cfg, signal, assertFocus, beforePress, verifyAx, progress) {
+      if (writes.length) await beforePress()
+      writes.push(action.text)
+      if (writes.length === 1) {
+        progress({ dispatched: 4, complete: false })
+        entered.resolve()
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      }
+    },
+  })
+  const { session, say, propose, live, socket } = fixture
+  session.config.askPolicy = 'always'
+  await say('Type the draft')
+  await propose('draft', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+  assert.equal(session.state.verifyInputAvailable, true)
+  const original = session.state.id
+  session.review(original, true, { verifyInput })
+  await entered.promise
+  if (cancelFirst) {
+    await socket.deliver({ toolCallCancellation: { ids: ['draft'] } })
+    await socket.deliver({ serverContent: { interrupted: true } })
+    assert.equal(session.state.phase, 'paused')
+    assert.deepEqual(released, [])
+  }
+  await say('Pause.')
+  live.pushAudio(new Float32Array(1600))
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(live.status().paused.uncertain, true)
+  assert.equal(JSON.stringify(live.status()).includes('Meet'), false)
+  return { ...fixture, writes, released, original }
+}
+
+for (const cancelFirst of [false, true]) {
+  const cause = cancelFirst ? 'tool cancellation before interruption' : 'local interruption'
+  test('Gemini ' + cause + ' recovers only a locally verified suffix under a new approval', async (t) => {
+    const { session, live, socket, writes, released, say, original, propose } = await interruptDraft(t, { cancelFirst })
+    await say('Continue.')
+    await socket.deliver({ serverContent: { turnComplete: true } })
+    assert.equal(session.state.phase, 'review')
+    const approval = session.state.id
+    assert.notEqual(approval, original)
+    session.review(original, true)
+    await propose('replay', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+    assert.deepEqual(writes, ['Meet at ten'])
+    session.review(approval, true)
+    await tick()
+    assert.deepEqual(writes, ['Meet at ten', ' at ten'])
+    assert.deepEqual(released, ['draft'])
+    assert.equal(live.status().paused, null)
+    assert.equal(session.task, null)
+    await propose('late', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+    assert.equal(session.task, null)
+  })
+}
+
+for (const event of ['no opt-in', 'wrong field', 'question', 'new speech', 'unshare', 'disconnect']) {
+  test('Gemini cannot finish an interrupted draft after ' + event, async (t) => {
+    const { session, live, socket, writes, released, say } = await interruptDraft(t, {
+      verifyInput: event !== 'no opt-in', check: event === 'wrong field' ? 'unknown' : 'prefix',
+    })
+    await say('Continue')
+    if (event === 'question') await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+    await socket.deliver({ serverContent: { turnComplete: true } })
+    const id = session.state.id
+    if (['new speech', 'unshare', 'disconnect'].includes(event)) assert.equal(session.state.phase, 'review')
+    if (event === 'new speech') await say('Wait.')
+    if (event === 'unshare') live.setScreenSharing(false)
+    if (event === 'disconnect') live.close()
+    assert.notEqual(session.state.phase, 'review')
+    session.review(id, true)
+    await tick()
+    assert.deepEqual(writes, ['Meet at ten'])
+    if (event === 'unshare' || event === 'disconnect') assert.deepEqual(released, ['draft'])
+  })
+}
+
+async function revisedSelection(t) {
+  const fixture = await connect(t, 'Gemini')
+  const { live, session, frame, socket, say, propose, settled } = fixture
+  session.config.askPolicy = 'always'
+  await say('Click Filters.')
+  await propose('filters', 'Click Filters')
+  session.review(session.state.id, true)
+  await settled()
+  await tick()
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  await say('Click Completed.')
+  const old = frame()
+  await propose('old', 'Click Completed', undefined, old)
+  const approval = session.state.id
+  await say('What did you just click?')
+  assert.equal(live.status().paused.lastVerifiedClick, 'Filters')
+  const cancelled = socket.sent.flatMap(m => m.toolResponse?.functionResponses ?? []).find(r => r.id === 'old')
+  assert.equal(cancelled.response.lastVerifiedClick, 'Filters')
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  live.pushAudio(new Float32Array(1600))
+  await say('Use Active instead.')
+  live.pushAudio(new Float32Array(1600))
+  await say('Continue.')
+  const opened = Promise.withResolvers()
+  live.Socket = class extends Socket {
+    constructor() {
+      super()
+      opened.resolve(this)
+    }
+  }
+  live.handlers.onSelectionFrame = () => {
+    frame()
+    return { context: live.frameContext, image: 'data:image/jpeg;base64,YWJj' }
+  }
+  return { ...fixture, old, approval, opened: opened.promise }
+}
+
+test('a stale corrected click needs independent grounding and fresh review', async (t) => {
+  const { live, session, events, propose, opened, old, approval, settled } = await revisedSelection(t)
+  let tag
+  live.tagFrame = (image, id) => { tag = id; return { image, scaleY: 1 } }
+  session.config.askPolicy = 'turbo'
+  await propose('wrong-goal', 'Click Completed', undefined, old)
+  assert.equal(live.pendingCalls.size, 0)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  assert.notEqual(tag, old)
+  const messages = () => lookup.sent.filter(m => m.realtimeInput).map(m => m.realtimeInput)
+  for (let i = 0; i < 80 && !messages().some(m => m.text); i++) await new Promise(r => setTimeout(r, 20))
+  assert.equal(messages().length, 2)
+  assert.ok(messages()[0].video)
+  assert.match(messages()[1].text, /"active"/)
+  assert.doesNotMatch(messages()[1].text, /completed|filters/i)
+  assert.equal(messages().some(m => m.audio), false)
+  await lookup.deliver({ toolCall: { functionCalls: [{
+    name: LIVE_TOOL_NAME, id: 'fresh', args: {
+      frameId: tag, goal: 'Active', actions: [{ name: 'click', x: 750, y: 430 }],
+    },
+  }] } })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(session.state.phase, 'review')
+  assert.equal(session.task.live.actions[0].x, 750)
+  session.review(approval, true)
+  assert.equal(session.state.phase, 'review')
+  session.review(session.state.id, true)
+  await settled()
+  assert.deepEqual(events, ['proposal filters', 'click', 'proposal old', 'silence', 'proposal corrected', 'click'])
+})
+
+test('revoking sharing while Gemini looks up a revised selection cancels both calls', async (t) => {
+  const { live, events, propose, opened, old } = await revisedSelection(t)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  live.setScreenSharing(false)
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(live.pendingCalls.size, 0)
+  assert.deepEqual(lookup.sent, [])
+  assert.deepEqual(events, ['proposal filters', 'click', 'proposal old', 'silence'])
+})
+
+
+test('a new transcript invalidates an in-progress selection lookup before review', async (t) => {
+  const { live, socket, session, propose, opened, old } = await revisedSelection(t)
+  await propose('corrected', 'Click Active', undefined, old)
+  const lookup = await opened
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+  assert.equal(lookup.readyState, 3)
+  assert.equal(live.pendingCalls.size, 0)
+  assert.equal(session.task, null)
+})
+
+test('Gemini waits for the full turn if later speech changes a continuation', async (t) => {
+  const { session, socket, writes, say } = await interruptDraft(t)
+  await say('继续。')
+  await socket.deliver({ serverContent: { modelTurn: { parts: [{ text: 'OK' }] } } })
+  assert.notEqual(session.state.phase, 'review')
+  await socket.deliver({ serverContent: { inputTranscription: { text: '怎么做？' } } })
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.notEqual(session.state.phase, 'review')
+  await tick()
+  assert.deepEqual(writes, ['Meet at ten'])
+})
+
+test('an interrupted model turn cannot commit a partial Gemini draft continuation', async (t) => {
+  const { session, socket, writes, say } = await interruptDraft(t)
+  await say('Continue')
+  await socket.deliver({ serverContent: { interrupted: true, turnComplete: true } })
+  assert.equal(session.state.phase, 'paused')
+  await socket.deliver({ serverContent: { inputTranscription: { text: ' with what?' } } })
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(session.state.phase, 'paused')
+  assert.deepEqual(writes, ['Meet at ten'])
+})
+
+test('spoken Stop clears both the Gemini pause and the pending local approval', async (t) => {
+  const { session, live, socket, writes, released, say, propose } = await interruptDraft(t)
+  await say('Continue.')
+  await socket.deliver({ serverContent: { turnComplete: true } })
+  assert.equal(session.state.phase, 'review')
+  const approval = session.state.id
+  await say('取消。')
+  assert.equal(session.task, null)
+  assert.deepEqual(released, ['draft'])
+  assert.equal(live.status().paused, null)
+  session.review(approval, true)
+  await propose('late', 'Type the draft', [{ name: 'type', text: 'Meet at ten' }])
+  assert.equal(session.task, null)
+  assert.deepEqual(writes, ['Meet at ten'])
+})

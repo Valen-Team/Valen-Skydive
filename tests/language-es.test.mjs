@@ -38,6 +38,28 @@ async function loadLanguage(searchLang, navLang = 'en-US') {
   }
 }
 
+test('numbered control feedback and the last hit-test failure keep the UI language and reason', async () => {
+  const feedback = '已标出 2 个控件编号，请说“点击编号 1”或“圈出编号 1”'
+  const blocked = '目标实时复检未通过 (context_mismatch)'
+  const partial = feedback.replace('控件编号', '控件编号（已按阅读顺序显示前 2 个）')
+  for (const [locale, failure, first] of [
+    ['en', 'Could not verify', 'First 2'],
+    ['es-419', 'No se pudo verificar', 'Primeros 2'],
+    ['pt-BR', 'Não foi possível verificar', 'Primeiros 2'],
+  ]) {
+    const { t } = await loadLanguage(locale)
+    assert.ok(t(blocked).startsWith(failure))
+    assert.ok(t(blocked).endsWith('(context_mismatch)'))
+    assert.match(t(feedback), /2.*click 1.*mark 1/)
+    assert.doesNotMatch(t(feedback), /\p{Script=Han}/u)
+    assert.ok(t(partial).startsWith(first))
+    assert.equal(t('Quoted ' + blocked), 'Quoted ' + blocked)
+  }
+  const { t } = await loadLanguage('zh')
+  assert.equal(t(feedback), feedback)
+  assert.equal(t(blocked), blocked)
+})
+
 test('es-419 locale detection supports es, es-419, es-AR and navigator fallback', async () => {
   const esExplicit = await loadLanguage('es')
   assert.equal(esExplicit.lang, 'es')
@@ -77,6 +99,18 @@ test('es-419 translates core UI copy, dynamic messages, and falls back without l
     'El endpoint personalizado rechazó la prueba de imagen de Responses. Revisa el ID del modelo o cambia el protocolo de API a Chat Completions e inténtalo de nuevo.',
   )
   assert.equal(es.pick('EN', 'ZH', 'ES'), 'ES')
+})
+
+test('es-419 translates errors built at runtime, including their field names', async () => {
+  const { t } = await loadLanguage('es-419')
+  assert.equal(t('第 3 步目标控件不能为空'), 'Completa «Control de destino (paso 3)».')
+  assert.equal(t('第 2 步格式无效'), 'El paso 2 tiene un formato no válido.')
+  assert.equal(t('模型请求失败 (HTTP 429)，请检查模型名称、权限和额度'), 'Falló la solicitud al modelo (HTTP 429). Revisa el nombre del modelo, el acceso y la cuota.')
+  assert.equal(t('风险护栏已拦下：高风险操作'), 'La protección de riesgos bloqueó esta acción: acción de alto riesgo')
+  assert.equal(t('编号 12 超出有效范围（1–9），请重新确认或说“显示编号”'), 'El número 12 está fuera de rango (1–9). Revísalo o di «show numbers».')
+  assert.equal(t('Anthropic 45 秒内没有响应'), 'Anthropic no respondió en 45 segundos.')
+  // An unknown field name is left alone rather than half translated.
+  assert.equal(t('未知字段不能为空'), '未知字段不能为空')
 })
 
 test('es-419 covers every English translation entry in ui/language.mjs', () => {

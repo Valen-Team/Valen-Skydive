@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -287,6 +287,286 @@ test('Chinese events, overnight cross-day, all-day multi-day, reminders, and UTF
   assert.equal(enOvernight.startDate, '2026-06-10')
   assert.equal(enOvernight.endDate, '2026-06-11')
   assert.equal(enOvernight.crossesDay, true)
+})
+
+const extractAt = (selection, now = '2026-12-26T23:00:00Z') =>
+  extractCalendarDrafts({ selection, now: new Date(now), timeZone: 'America/Sao_Paulo' })[0]
+const hasWarning = (draft, code) => draft.warnings.some((w) => w.code === code)
+
+test('a date without a year that already passed moves to next year and says so', () => {
+  for (const text of ['Meeting Jan 5 at 3pm', 'Meeting 5 January at 3pm', '1月5日 15:00 开会']) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, '2027-01-05', text)
+    assert.ok(hasWarning(draft, 'date-year-inferred'), text)
+  }
+  assert.equal(extractAt('Meeting Dec 25').startDate, '2027-12-25')
+  for (const [text, date] of [['Meeting Dec 26', '2026-12-26'], ['Meeting Dec 31', '2026-12-31'], ['Meeting Jan 5, 2026', '2026-01-05']]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, date, text)
+    assert.ok(!hasWarning(draft, 'date-year-inferred'), text)
+  }
+})
+
+test('date ranges can cross the new year', () => {
+  for (const [text, now] of [
+    ['Offsite Dec 30 - Jan 2'],
+    ['Offsite Dec 30 - Jan 2', '2027-01-01T15:00:00Z'],
+    ['Offsite Dec 30 - Jan 2, 2027'],
+    ['12月30日至1月2日 团建'],
+    ['2026年12月30日至1月2日 团建'],
+    ['Férias de 30 de dezembro a 2 de janeiro'],
+  ]) {
+    const draft = extractAt(text, now)
+    assert.deepEqual([draft.startDate, draft.endDate], ['2026-12-30', '2027-01-02'], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+  const past = extractAt('Offsite Jan 5 - 7')
+  assert.deepEqual([past.startDate, past.endDate], ['2027-01-05', '2027-01-07'])
+  assert.ok(hasWarning(past, 'date-year-inferred'))
+})
+
+test('reads Portuguese and Spanish dates and times', () => {
+  const cases = [
+    ['Reunião hoje às 21h', '2026-12-26', '21:00'],
+    ['Reunião amanhã às 15h', '2026-12-27', '15:00'],
+    ['Reunião depois de amanhã às 15:00', '2026-12-28', '15:00'],
+    ['Reunión hoy a las 21:00', '2026-12-26', '21:00'],
+    ['Reunión mañana a las 15:00', '2026-12-27', '15:00'],
+    ['Reunión pasado mañana 3 de la tarde', '2026-12-28', '15:00'],
+    ['Llamada a las 9 de la mañana', '2026-12-26', '09:00'],
+    ['Llamada mañana por la mañana a las 10:00', '2026-12-27', '10:00'],
+    ['Café amanhã 3 da tarde', '2026-12-27', '15:00'],
+    ['Reunião amanhã às 20h da noite', '2026-12-27', '20:00'],
+    ['Reunião amanhã às 15h30min', '2026-12-27', '15:30'],
+    ['Cita mañana a las 9h y 30', '2026-12-27', '09:30'],
+    ['Reunião amanhã às 9h e 10 convidados', '2026-12-27', '09:00'],
+    ['Reunião amanhã às 9h e 30 convidados', '2026-12-27', '09:00'],
+    ['Reunião amanhã com 9 a 11 pessoas', '2026-12-27', null],
+    ['Cita mañana a las 20:00 de la noche', '2026-12-27', '20:00'],
+    ['Festa amanhã às 12 da noite', '2026-12-27', '00:00'],
+    ['Convite amanhã às 15 pessoas', '2026-12-27', null],
+    ['Dentista 12/01/2027 às 09:30', '2027-01-12', '09:30'],
+    ['Entrega 31/12/2026', '2026-12-31', null],
+    ['Dinner 31/12/2026', '2026-12-31', null],
+    ['5 de janeiro 20:00', '2027-01-05', '20:00'],
+    ['Consulta 5 de janeiro de 2027 às 14h30', '2027-01-05', '14:30'],
+    ['Cita 5 de enero de 2027 a las 15:00', '2027-01-05', '15:00'],
+    ['Reunião sexta-feira 14h30', '2027-01-01', '14:30'],
+    ['Reunião segunda-feira 10h', '2026-12-28', '10:00'],
+    ['Reunión el viernes a las 15:00', '2027-01-01', '15:00'],
+    ['Almoço no sábado às 12h', '2026-12-26', '12:00'],
+  ]
+  for (const [text, date, time] of cases) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startDate, draft.startTime], [date, time], text)
+  }
+  for (const text of ['Reunião dia 5 às 15h', 'Reunião na sala 2 às 15h', 'Reunião amanhã às 15', 'Cita mañana a las 15', 'Reunião às 15 horas']) assert.equal(extractAt(text).startTime, '15:00', text)
+  for (const text of ['Reunião das 14h às 16h', 'Reunião das 14 às 16', 'Reunião amanhã às 14h00min até 16h', 'Reunión mañana de 2 a 4 de la tarde']) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime], ['14:00', '16:00'], text)
+  }
+})
+
+test('minutes in a localized clock do not become the event duration', () => {
+  for (const clock of ['14h30', '14h30min', '14h e 30min', '14h y 30min']) {
+    for (const [phrase, endTime] of [
+      [`Reunião amanhã às ${clock}`, '15:30'],
+      [`Reunião amanhã às ${clock} por 45 min`, '15:15'],
+      [`Cita mañana a las ${clock}`, '15:30'],
+      [`Cita mañana a las ${clock} por 45 min`, '15:15'],
+    ]) {
+      const draft = extractAt(phrase)
+      assert.deepEqual([draft.startTime, draft.endTime], ['14:30', endTime], phrase)
+    }
+  }
+  assert.equal(extractAt('Reunião amanhã às 14h de 30min').endTime, '14:30')
+  assert.equal(extractAt('Meeting Jan 5 at 2pm, 45 min').endTime, '14:45')
+})
+
+test('a yearless February 29 resolves to the next actual leap day', () => {
+  for (const [text, now, date] of [
+    ['Meeting Feb 29', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Consulta 29 de fevereiro às 14h', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Cita 29 de febrero a las 14h', '2096-03-01T23:00:00Z', '2104-02-29'],
+    ['Meeting Feb 29', '2028-02-29T12:00:00Z', '2028-02-29'],
+  ]) {
+    const draft = extractAt(text, now)
+    assert.equal(draft.startDate, date, text)
+    assert.equal(hasWarning(draft, 'date-year-inferred'), !now.startsWith(date.slice(0, 4)), text)
+  }
+  const invalid = extractAt('Meeting Feb 29, 2027')
+  assert.equal(invalid.startDate, '2027-02-29')
+  assert.ok(invalid.errors.some((err) => err.code === 'INVALID_START'))
+})
+
+test('does not read ordinary words, durations or an unsigned numeric date as Portuguese or Spanish', () => {
+  for (const text of [
+    'Escolher a segunda opção',
+    'Revisar a sexta parte',
+    'Comprar a terça parte',
+    'Call Domingo about the set, mar and dom',
+    'Finish the 8h shift report',
+    'Reunião de 2h sobre o orçamento',
+    'Meeting 1/12/2027',
+    'Meeting with João in El Paso 1/12/2027',
+  ]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, '2026-12-26', text)
+    assert.equal(draft.allDay, true, text)
+    assert.ok(hasWarning(draft, 'date-inferred-today'), text)
+  }
+})
+
+test('an explicit Portuguese or Spanish hour duration retains its hours', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h por 1h30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 2h', '14:00', '16:00'],
+    ['Reunião amanhã por 2h às 14h', '14:00', '16:00'],
+    ['Cita mañana durante 1h30min a las 14h', '14:00', '15:30'],
+    ['Reunião amanhã de 14h às 16h', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min durante 1h30min', '14:30', '16:00'],
+    ['Cita mañana a las 14h30min por 1h 30 minutos', '14:30', '16:00'],
+    ['Reunião amanhã às 14h por 1h e 30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 1h y 30 minutos', '14:00', '15:30'],
+    ['Reunião amanhã às 14h por 2h e 30 participantes', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min por 45 min', '14:30', '15:15'],
+    ['Meeting tomorrow at 2pm for 45 minutes', '14:00', '14:45'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime], [startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})
+
+test('explicit years on both localized range endpoints and multi-day end dates are preserved', () => {
+  for (const [text, startDate, endDate, startTime, endTime] of [
+    ['Reunião de 10 a 12 de janeiro de 2027 às 14h', '2027-01-10', '2027-01-12', '14:00', '14:00'],
+    ['Reunión del 10 al 12 de enero de 2027 a las 15:00', '2027-01-10', '2027-01-12', '15:00', '15:00'],
+    ['Férias 30 de dezembro de 2026 a 2 de janeiro de 2027', '2026-12-30', '2027-01-02', null, null],
+    ['Viaje 30 de diciembre de 2026 hasta 2 de enero', '2026-12-30', '2027-01-02', null, null],
+    ['Viagem 30 de dezembro de 2026 a 2 de janeiro de 2027, 22h às 1h', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Meeting Dec 30 - Jan 2, 2027, 22:00 - 01:00', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['12月30日至1月2日 22:00-01:00 团建', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Reunião amanhã das 22h às 1h', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+    ['Meeting tomorrow 22:00 - 01:00', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.endTime], [startDate, endDate, startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})
+
+test('localized explicit durations keep spelled-out units, decimal commas and hour-minute totals', () => {
+  for (const [text, endTime] of [
+    ['Reunião amanhã às 14h por 2 horas', '16:00'],
+    ['Reunião amanhã às 14h por 1,5 horas', '15:30'],
+    ['Reunião amanhã às 14h durante 1 hora e 30 minutos', '15:30'],
+    ['Reunião amanhã às 14h por 1 hora e 5 minutos', '15:05'],
+    ['Reunião amanhã às 14h por 2 horas e 30 participantes', '16:00'],
+    ['Reunião amanhã às 14h por 45 minutos', '14:45'],
+    ['Reunião amanhã durante 2 horas às 14h', '16:00'],
+    ['Cita mañana a las 14h por 2 horas', '16:00'],
+    ['Cita mañana a las 14h durante 1,5 horas', '15:30'],
+    ['Cita mañana a las 14h durante 1 hora y 30 minutos', '15:30'],
+    ['Cita mañana durante 45 minutos a las 14h', '14:45'],
+    ['Reunião amanhã às 14 horas', '15:00'],
+    ['Meeting tomorrow at 2pm for 2 hours', '16:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime, draft.errors], ['14:00', endTime, []], text)
+  }
+})
+
+test('invalid localized clock or range endpoints do not silently become a valid event', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h99', '14:99', null],
+    ['Reunião amanhã das 14h às 25h', '14:00', '25:00'],
+    ['Cita mañana de 14h a 25h', '14:00', '25:00'],
+    ['Reunião amanhã das 25h às 14h', '25:00', '14:00'],
+    ['Cita mañana a las 14:99', '14:99', null],
+    ['Reunião amanhã às 25 horas', '25:00', null],
+    ['Reunião amanhã das 14h às 14h99', '14:00', '14:99'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, startTime, endTime], text)
+    assert.ok(draft.errors.length, text)
+  }
+  const overnight = extractAt('Reunião amanhã das 22h às 1h')
+  assert.deepEqual([overnight.startTime, overnight.endTime, overnight.errors], ['22:00', '01:00', []])
+})
+
+test('a clock after a date separator is not a second date or a time range', () => {
+  for (const [clock, expected] of [['00:30', '00:30'], ['10:30', '10:30'], ['10 am', '10:00']]) {
+    const draft = extractAt('Meeting Feb 5 - ' + clock)
+    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.errors],
+      ['2027-02-05', '2027-02-05', expected, []])
+  }
+})
+
+test('impossible dates never default to today, even for all-day reminders', () => {
+  for (const [text, expected] of [
+    ['Reunião 31 de fevereiro de 2027 às 14h', '2027-02-31'],
+    ['Reunión 29 de febrero de 2027', '2027-02-29'],
+    ['Reunião 31/02/2027', '2027-02-31'],
+  ]) {
+    const draft = extractAt(text)
+    assert.equal(draft.startDate, expected)
+    assert.ok(draft.errors.length)
+    assert.ok(!hasWarning(draft, 'date-inferred-today'))
+    const [reminder] = extractCalendarDrafts({ text, defaultKind: 'reminder' })
+    assert.equal(reminder.dueDate, expected)
+    assert.ok(reminder.errors.length)
+  }
+})
+
+test('unresolvable localized date ranges retain invalid endpoints for correction rather than collapsing', () => {
+  for (const [text, startSuffix, endSuffix] of [
+    ['Reunião de 12 a 10 de janeiro de 2027 às 14h', '-01-12', '-01-10'],
+    ['Férias de 28 de fevereiro a 31 de fevereiro', '-02-28', '-02-31'],
+    ['2027-02-28 to 2027-02-31', '-02-28', '-02-31'],
+    ['Feb 28-31, 2027', '-02-28', '-02-31'],
+    ['2027年2月28日至2月31日', '-02-28', '-02-31'],
+    ['Viaje de 31 de febrero a 2 de marzo', '-02-31', '-03-02'],
+    ['Férias de 31 de dezembro de 2027 a 2 de janeiro de 2027', '-12-31', '-01-02'],
+  ]) {
+    const draft = extractAt(text)
+    assert.ok(draft.startDate.endsWith(startSuffix), text)
+    assert.ok(draft.endDate.endsWith(endSuffix), text)
+    assert.ok(draft.errors.length, text)
+  }
+})
+
+test('an invalid localized calendar range cannot be saved until its invalid field is repaired', async () => {
+  const provider = createMockProvider()
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'darwin', provider, now: () => new Date('2026-12-26T23:00:00Z'), timeZone: 'America/Sao_Paulo',
+    saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: '/tmp/fixture.ics' } },
+  })
+  for (const [text, repair] of [
+    ['Reunião 31 de fevereiro de 2027 às 14h', { startDate: '2027-02-28', endDate: '2027-02-28' }],
+    ['Reunião amanhã das 14h às 25h', { endTime: '16:00' }],
+    ['Reunião amanhã às 14h99', { startTime: '14:30' }],
+    ['Férias de 28 de fevereiro a 31 de fevereiro', { endDate: '2027-03-01' }],
+  ]) {
+    let state = await session.request({ action: 'extract', text })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    state = await session.request({ action: 'update', patch: { title: 'Revised fixture title' } })
+    assert.ok(state.draft.errors.length, text)
+    await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: state.revision, approved: true }),
+      (err) => err.code === 'VALIDATION_ERROR')
+    state = await session.request({ action: 'update', patch: { [Object.keys(repair)[0]]: '' } })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    for (const [field, value] of Object.entries(repair)) {
+      state = await session.request({ action: 'update', patch: { [field]: value } })
+    }
+    assert.deepEqual(state.draft.errors, [], text)
+    assert.ok(state.ics.length, text)
+  }
+  assert.deepEqual(saved, [])
+  assert.deepEqual(provider.created, [])
 })
 
 test('same-name calendars refuse ambiguous title-only selection and resolve unambiguously by calendarId', () => {
@@ -805,4 +1085,450 @@ test('non-macOS platforms fall back cleanly to .ics preview and Save As without 
   assert.equal(icsRes.status, 'saved')
   assert.equal(saved.length, 1)
   assert.match(saved[0].content, /BEGIN:VTODO/)
+})
+
+const chromiumPath = [
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].find((path) => path && existsSync(path))
+
+test(
+  'editing the preview keeps focus, and the first click on Save uses the edit',
+  { skip: !chromiumPath ? 'No local Chromium binary found' : false },
+  async (t) => {
+    const { chromium } = await import('playwright-core')
+    const browser = await chromium.launch({ executablePath: chromiumPath })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ locale: 'en-US' })
+    const saved = []
+    const session = createCalendarSession({
+      platform: 'linux',
+      provider: { available: false },
+      saveFile: async (payload) => {
+        saved.push(payload.draft)
+        return { canceled: false, filePath: 'x.ics' }
+      },
+      now: () => new Date('2026-05-10T02:00:00Z'),
+      timeZone: 'UTC',
+    })
+    let delay = 40
+    let failing = false
+    await page.exposeFunction('calendarCall', async (data) => {
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      if (failing && data.action === 'update') {
+        failing = false
+        throw new Error('Update failed')
+      }
+      return session.request(data)
+    })
+    await page.setContent('<body></body>')
+    const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+    await page.addScriptTag({
+      type: 'module',
+      content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), { selection: 'Sync tomorrow 10:00 - 11:00' })`,
+    })
+    const field = (name) => page.locator(`[data-field="${name}"]`)
+    const focused = () => page.evaluate(() => document.activeElement?.dataset?.field || document.activeElement?.tagName)
+    const settle = () => page.waitForTimeout(200)
+    await field('title').waitFor()
+    await settle()
+
+    await field('title').fill('New title')
+    await page.keyboard.press('Tab')
+    await settle()
+    assert.equal(await focused(), 'startDate')
+
+    // One key at a time; 06/06 reads the same in day-first and month-first locales.
+    for (const key of '06062027') {
+      await page.keyboard.type(key)
+      await page.waitForTimeout(60)
+      assert.equal(await focused(), 'startDate', `focus after typing ${key}`)
+    }
+    await settle()
+    assert.equal(await field('startDate').inputValue(), '2027-06-06')
+    await field('endDate').fill('2027-06-06')
+    await settle()
+
+    await field('location').fill('Room 9')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.equal(saved.length, 1)
+    assert.deepEqual(
+      [saved[0].title, saved[0].location, saved[0].startDate, saved[0].endDate],
+      ['New title', 'Room 9', '2027-06-06', '2027-06-06'],
+    )
+
+    // The answers now arrive after the next field was cleared, and after the click.
+    delay = 300
+    await field('title').fill('Slow title')
+    await field('location').focus()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.press('Delete')
+    await page.waitForTimeout(400)
+    assert.equal(await field('location').inputValue(), '')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(1200)
+    assert.equal(saved.length, 2)
+    assert.deepEqual([saved[1].title, saved[1].location || ''], ['Slow title', ''])
+
+    // An edit made while Save waits for the previous one is saved too.
+    await field('title').fill('Waiting')
+    await page.locator('[data-action="commit-ics"]').click()
+    await field('location').fill('Late room')
+    await page.waitForTimeout(1500)
+    assert.equal(saved.length, 3)
+    assert.deepEqual([saved[2].title, saved[2].location], ['Waiting', 'Late room'])
+
+    // A cleared date is reported and not replaced by the old one.
+    await field('startDate').fill('')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(400)
+    assert.equal(saved.length, 3)
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /incomplete/)
+    // Deliberately re-entering the previous date resolves the rejection too.
+    await field('startDate').fill('2027-06-05')
+    await field('startDate').fill('2027-06-06')
+    await field('location').focus()
+    await page.locator('[data-testid="errors"]').waitFor({ state: 'hidden' })
+
+    // A later edit does not hide one that failed.
+    failing = true
+    await field('title').fill('Lost title')
+    await field('location').fill('Room 10')
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(1200)
+    assert.equal(saved.length, 3)
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /Update failed/)
+    await field('title').fill('New title')
+    await field('location').focus()
+    await page.waitForTimeout(400)
+    delay = 40
+
+    await field('allDay').check()
+    await settle()
+    assert.equal(await field('startTime').count(), 0)
+    await field('allDay').uncheck()
+    await settle()
+    assert.equal(await field('startTime').count(), 1)
+
+    await field('timeZone').fill('Nowhere/City')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.match(await page.locator('[data-testid="errors"]').textContent(), /Invalid time zone/)
+    assert.equal(saved.length, 3, 'an edit that leaves errors is not saved')
+    await field('timeZone').fill('Europe/Paris')
+    await field('title').focus()
+    await settle()
+    assert.equal(await page.locator('[data-testid="errors"]').count(), 0)
+
+    await field('attendees').fill('a@example.test')
+    await field('title').focus()
+    await settle()
+    await field('inviteDecision').selectOption('send-invites')
+    await field('inviteApproved').check()
+    await field('attendees').fill('b@example.test')
+    await page.locator('[data-action="commit-ics"]').click({ delay: 150 })
+    await settle()
+    assert.equal(saved.length, 3, 'a changed attendee list needs a new confirmation')
+    assert.equal(await field('inviteApproved').isChecked(), false)
+
+    // Changing the kind also checks the calendar status; typing meanwhile is kept.
+    await field('kind').selectOption('reminder')
+    await field('title').press('End')
+    await page.keyboard.type(' 2', { delay: 60 })
+    await settle()
+    assert.equal(await field('title').inputValue(), 'New title 2')
+  },
+)
+
+test('correcting a rejected date before Save uses the corrected date on the first click', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux',
+    provider: { available: false },
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'x.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', (data) => session.request(data))
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), { selection: 'Sync tomorrow 10:00 - 11:00' })`,
+  })
+  const field = (name) => page.locator(`[data-field="${name}"]`)
+  const errors = page.locator('[data-testid="errors"]')
+  await field('startDate').waitFor()
+
+  // Blurring an incomplete date rejects it, but fixing that field resolves the error.
+  await field('startDate').fill('')
+  await field('location').focus()
+  await errors.waitFor({ state: 'visible' })
+  assert.match(await errors.textContent(), /incomplete/)
+  assert.equal(await field('startDate').inputValue(), '2026-05-11')
+
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden', timeout: 5000 })
+  assert.equal(await field('startDate').inputValue(), '2026-05-10')
+  await page.locator('[data-action="commit-ics"]').click()
+  await page.locator('[data-testid="notice"]').waitFor({ state: 'visible', timeout: 5000 })
+  assert.equal(saved.length, 1, 'the corrected date must save on the first click')
+  assert.equal(saved[0].startDate, '2026-05-10')
+  assert.equal(await errors.count(), 0)
+})
+
+test('a confirmation covers only the attendees on screen', { skip: !chromiumPath ? 'No local Chromium binary found' : false }, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const commits = []
+  const drafts = ['a', 'b'].map((name) => ({
+    kind: 'event', title: name, startDate: '2027-06-06', endDate: '2027-06-06', startTime: '10:00', endTime: '11:00',
+    timeZone: 'UTC', attendees: [{ email: `${name}@example.test` }], warnings: [], errors: [],
+  }))
+  let answer
+  await page.exposeFunction('calendarCall', async (data) => {
+    if (data.action === 'status') return { calendars: [] }
+    if (data.action === 'commit') return commits.push(data), { status: 'cancelled' }
+    if (data.action === 'update') await new Promise((resolve) => { answer = resolve })
+    const activeIndex = data.activeIndex ?? 0
+    return { revision: 1, activeIndex, drafts, draft: drafts[activeIndex], ics: '' }
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), {})`,
+  })
+  const field = (name) => page.locator(`[data-field="${name}"]`)
+  const settle = () => page.waitForTimeout(150)
+  await field('inviteDecision').selectOption('send-invites')
+  const box = await field('inviteApproved').boundingBox()
+  await field('activeIndex').selectOption('1')
+  await settle()
+  assert.equal(await field('title').isDisabled(), true, 'the form belongs to the previous candidate')
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  answer()
+  await settle()
+  await page.mouse.up()
+  await settle()
+  assert.equal(await field('attendees').inputValue(), 'b@example.test')
+  assert.equal(await field('inviteApproved').isChecked(), false)
+  assert.equal(await page.locator('[data-action="commit-ics"]').isDisabled(), true)
+  assert.deepEqual(commits, [])
+})
+
+test('an edit and Save during the initial native status check wait for that check', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const calls = []
+  let releaseStatus
+  let markStatusStarted
+  const statusGate = new Promise((resolve) => { releaseStatus = resolve })
+  const statusStarted = new Promise((resolve) => { markStatusStarted = resolve })
+  const provider = createMockProvider()
+  const authorizationStatus = provider.authorizationStatus.bind(provider)
+  provider.authorizationStatus = async (...args) => {
+    markStatusStarted()
+    await statusGate
+    return authorizationStatus(...args)
+  }
+  const session = createCalendarSession({
+    platform: 'darwin',
+    provider,
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'fixture.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', async (data) => {
+    calls.push(data.action)
+    return session.request(data)
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: source + '\nwindow.preview = openCalendarPreview((op, data) => window.calendarCall(data), { selection: "Meeting tomorrow 10:00 - 11:00" })',
+  })
+  await statusStarted
+  const title = page.locator('[data-field="title"]')
+  const location = page.locator('[data-field="location"]')
+  let callsBeforeStatusCompleted
+  try {
+    assert.equal(await title.isDisabled(), false, 'typing should be possible while status is pending')
+    await title.fill('Edited during native status')
+    await location.focus()
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(100)
+    callsBeforeStatusCompleted = [...calls]
+  } finally {
+    releaseStatus()
+  }
+  await page.waitForFunction(() => {
+    const state = window.preview.getState()
+    return Boolean(state.notice || state.error)
+  }, null, { timeout: 5000 })
+  assert.deepEqual(callsBeforeStatusCompleted, ['extract', 'status'], 'the edit and Save must not race the status request')
+  assert.equal(await page.evaluate(() => window.preview.getState().error), '')
+  assert.equal(saved.length, 1, 'first Save must not lose the typed edit')
+  assert.equal(saved[0].title, 'Edited during native status')
+  assert.deepEqual(calls, ['extract', 'status', 'update', 'commit'])
+  assert.deepEqual(provider.created, [], 'no native event may be created by the fixture')
+})
+
+async function mountPreviewInChromium(t, input, holdUpdate = null) {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux',
+    provider: { available: false },
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'x.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', async (data) => {
+    if (data.action === 'update' && holdUpdate) await holdUpdate(data)
+    return session.request(data)
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: source + '\nopenCalendarPreview((op, data) => window.calendarCall(data), ' + JSON.stringify(input) + ')',
+  })
+  const field = (name) => page.locator('[data-field="' + name + '"]')
+  await field('title').waitFor()
+  return { page, field, saved, save: page.locator('[data-action="commit-ics"]'), errors: page.locator('[data-testid="errors"]') }
+}
+
+test('switching a candidate during a delayed edit cannot alter or save the next candidate', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  let releaseUpdate
+  let markStarted
+  const started = new Promise((resolve) => { markStarted = resolve })
+  const gate = new Promise((resolve) => { releaseUpdate = resolve })
+  const { page, field, save, saved } = await mountPreviewInChromium(t, {
+    html: '<h1>Schedule</h1><article><h2>First</h2><time>Tomorrow 10:00 - 11:00</time><small>First room</small></article>'
+      + '<article><h2>Second</h2><time>Tomorrow 12:00 - 13:00</time><small>Second room</small></article>',
+  }, async (data) => {
+    if (data.patch?.title === 'Edited first') {
+      markStarted()
+      await gate
+    }
+  })
+
+  await field('title').fill('Edited first')
+  await save.click()
+  await started
+  await field('activeIndex').selectOption('1')
+  // This is still the old candidate until the queued update and selection complete.
+  const wasLocked = await page.locator('[data-field]').evaluateAll((fields) => fields.every((field) => field.disabled))
+  if (!wasLocked) {
+    await field('location').fill('First candidate only')
+    await field('title').focus()
+  }
+  releaseUpdate()
+  await page.waitForFunction(() => document.querySelector('[data-field="title"]')?.value.includes('Second'))
+  await page.waitForTimeout(350)
+  assert.equal(saved.length, 0, 'a Save on the first draft must not save the second')
+  assert.equal(wasLocked, true, 'the old form must stop accepting edits immediately')
+  assert.equal(await field('location').inputValue(), 'Second room')
+
+  // A rejection on the first candidate must not leak into the second or disappear.
+  const errors = page.locator('[data-testid="errors"]')
+  await field('activeIndex').selectOption('0')
+  await page.waitForFunction(() => document.querySelector('[data-field="title"]')?.value === 'Edited first')
+  await field('startDate').fill('')
+  await field('location').focus()
+  await errors.waitFor()
+  await field('activeIndex').selectOption('1')
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.locator('[data-testid="notice"]').waitFor()
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].location, 'Second room')
+  assert.match(saved[0].title, /Second/)
+  await field('activeIndex').selectOption('0')
+  await errors.waitFor()
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 1, 'the first candidate still has its rejected date')
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 2)
+  assert.equal(saved[1].title, 'Edited first')
+  assert.equal(saved[1].startDate, '2026-05-10')
+})
+
+test('an empty clock or rejected date cannot be saved by clicking again before repair', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { page, field, save, errors, saved } = await mountPreviewInChromium(t, {
+    selection: 'Sync tomorrow 10:00 - 11:00',
+  })
+  await field('startTime').fill('')
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'clearing a clock must not silently substitute a default time')
+  await errors.waitFor()
+  assert.match(await errors.textContent(), /incomplete/)
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'a repeated Save must not approve a rejected edit')
+  await field('startTime').fill('10:30')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+
+  // Fixing one rejected field must not forget another, even across repeated Save clicks.
+  await field('startDate').fill('')
+  await field('endDate').fill('')
+  await field('location').focus()
+  await errors.waitFor()
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await save.click()
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'the unresolved end date still prevents Save')
+  await field('endDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.locator('[data-testid="notice"]').waitFor()
+  assert.equal(saved.length, 1)
+  assert.deepEqual([saved[0].startDate, saved[0].endDate, saved[0].startTime], ['2026-05-10', '2026-05-10', '10:30'])
 })

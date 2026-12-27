@@ -43,14 +43,14 @@ const COPY = {
       `更新至 v${u.toVersion} 未生效，已安全回退至 v${u.currentVersion}，原有偏好与工作流未受影响。`,
     acknowledge: '知道了',
     steps: {
-      trial: { label: '免密钥试用', title: '先完成一次离线任务', desc: '无需网络、密钥或系统权限，直接在离线画布或预演模式验证操作。' },
+      trial: { label: '免密钥试用', title: '先完成一次离线任务', desc: '在练习画布中央画一个圈，无需网络、密钥或系统权限。' },
       permissions: { label: '权限自检', title: '按需检查与申请权限', desc: '仅在启用真实桌面控制或语音输入时按需索权；拒绝权限仍可离线练习。' },
       model: { label: '模型连接', title: '按需连接视觉模型', desc: '可选连接云端或本机模型；跳过后仍保持免密钥本地指令模式。' },
-      hotkey: { label: '唤醒键', title: '确认唤醒与紧急停止键', desc: '随时唤出或收起控制条；存在快捷键冲突时可改键或使用面板入口。' },
+      hotkey: { label: '唤醒键', title: '设置面板唤醒键', desc: '随时唤出或收起控制条；存在快捷键冲突时可改键或使用面板入口。' },
       components: { label: '组件与诊断', title: '可选组件、更新与本地诊断', desc: '支持源测速、切换源、断点恢复、离线包导入、更新回退与脱敏诊断导出。' },
     },
     status: { pending: '待完成', completed: '已完成', skipped: '已跳过' },
-    runOfflineTrial: '运行离线预演',
+    runOfflineTrial: '在画布上画圈',
     openPractice: '打开离线练习画布',
     recheckPerms: '重新检测',
     requestPerm: '按需授权',
@@ -60,7 +60,7 @@ const COPY = {
     connectModel: '配置模型连接',
     keepLocal: '保持免密钥本地模式',
     applyHotkey: '应用唤醒键',
-    probeSources: '测速并排序源',
+    probeSources: '测速 GitHub 和第三方镜像',
     download: '下载组件',
     resumeDownload: '断点续传',
     cancel: '取消',
@@ -74,7 +74,22 @@ const COPY = {
     sourceLabel: '下载源',
     perms: { accessibility: '辅助功能', screen: '屏幕录制', microphone: '麦克风', display: '桌面会话' },
     granted: '已就绪',
+    unavailable: '不可用',
     denied: '未授权',
+    checking: '待检查',
+    desktopOnly: '此步骤仅适用于桌面应用。你可以继续离线练习。',
+    windows: '桌面控制需要 64 位 Windows。请让目标应用与 Open Skydive 使用相同的权限级别。',
+    linux: '请使用 X11 或启用桌面门户的 Wayland 会话。',
+    wayland: 'Wayland 每次共享屏幕时都需要确认。键盘输入不可用。',
+    portalDisabled: 'Wayland 门户已关闭。请取消 SKYDIVE_WAYLAND_PORTAL=0 或切换到 X11。',
+    configured: '模型已配置',
+    shortcutFailure: '无法保存此唤醒键。请使用有效且未占用的组合键。',
+    failure: '操作未完成，请重试。',
+    phases: {
+      idle: '未开始', probing: '正在测速', downloading: '正在下载', importing: '正在导入', paused: '已暂停', ready: '已就绪',
+      failed: '失败', checking: '正在检查', available: '有可用更新', 'up-to-date': '已是最新版本', error: '出错',
+      cancelled: '已取消', restarting: '正在重启',
+    },
   },
   en: {
     title: 'Setup & Maintenance',
@@ -93,14 +108,14 @@ const COPY = {
       `Update to v${u.toVersion} did not apply; safely rolled back to v${u.currentVersion} with preferences and workflows intact.`,
     acknowledge: 'Dismiss',
     steps: {
-      trial: { label: 'Keyless Trial', title: 'Complete your first offline task', desc: 'No network, API key, or OS permission needed. Verify controls on the practice canvas or in dry-run.' },
+      trial: { label: 'Keyless Trial', title: 'Complete your first offline task', desc: 'Draw a circle on the practice canvas without a network, API key or desktop access.' },
       permissions: { label: 'Permissions', title: 'On-demand permission check', desc: 'Permissions are requested only when you enable real desktop control or voice. Denial keeps offline mode working.' },
       model: { label: 'Model', title: 'Connect a model (optional)', desc: 'Connect a cloud or local model when ready, or skip to stay in keyless local mode.' },
-      hotkey: { label: 'Hotkey', title: 'Wake & emergency stop keys', desc: 'Summon or hide the bar anytime. Change keys if a conflict is detected.' },
+      hotkey: { label: 'Hotkey', title: 'Set the panel shortcut', desc: 'Summon or hide the bar anytime. Change keys if a conflict is detected.' },
       components: { label: 'Components', title: 'Optional components, updates & diagnostics', desc: 'Source probing, switching, resumable downloads, offline imports, update rollback, and redacted diagnostics.' },
     },
     status: { pending: 'Pending', completed: 'Done', skipped: 'Skipped' },
-    runOfflineTrial: 'Run offline dry-run',
+    runOfflineTrial: 'Draw a circle',
     openPractice: 'Open offline practice',
     recheckPerms: 'Recheck',
     requestPerm: 'Request access',
@@ -110,7 +125,7 @@ const COPY = {
     connectModel: 'Configure model',
     keepLocal: 'Stay in keyless local mode',
     applyHotkey: 'Save hotkey',
-    probeSources: 'Probe sources',
+    probeSources: 'Probe GitHub and third-party mirrors',
     download: 'Download',
     resumeDownload: 'Resume download',
     cancel: 'Cancel',
@@ -124,8 +139,152 @@ const COPY = {
     sourceLabel: 'Source',
     perms: { accessibility: 'Accessibility', screen: 'Screen Recording', microphone: 'Microphone', display: 'Display session' },
     granted: 'Ready',
+    unavailable: 'Unavailable',
     denied: 'Not granted',
+    checking: 'Not checked',
+    desktopOnly: 'This step requires the desktop app. You can continue offline practice.',
+    windows: 'Use 64-bit Windows and run Open Skydive and the target app at the same privilege level.',
+    linux: 'Use X11 or a Wayland session with XDG Desktop Portal.',
+    wayland: 'Wayland asks before each screen share. Keyboard input is unavailable.',
+    portalDisabled: 'Wayland Portal is off. Unset SKYDIVE_WAYLAND_PORTAL=0 or switch to X11.',
+    configured: 'Model configured',
+    shortcutFailure: 'Could not save this shortcut. Choose a valid, available key combination.',
+    failure: 'Could not finish this action. Try again.',
+    phases: {
+      idle: 'Not started', probing: 'Testing sources', downloading: 'Downloading', importing: 'Importing', paused: 'Paused', ready: 'Ready',
+      failed: 'Failed', checking: 'Checking', available: 'Update available', 'up-to-date': 'Up to date', error: 'Error',
+      cancelled: 'Canceled', restarting: 'Restarting',
+    },
   },
+  es: {
+    title: 'Configuración y mantenimiento',
+    subtitle: 'Puedes omitir y retomar cada paso. Para practicar sin conexión no necesitas una clave.',
+    skipStep: 'Omitir paso',
+    skipAll: 'Continuar después',
+    resumeJourney: 'Retomar la guía',
+    next: 'Siguiente',
+    prev: 'Atrás',
+    done: 'Finalizar',
+    offlineBanner: 'Sin conexión. Puedes practicar o importar paquetes locales.',
+    upgradedBanner: (u) => `Actualizado de v${u.fromVersion} a v${u.currentVersion}. Se conservaron las preferencias y los flujos.` +
+      (u.reauthRecommended ? ' Si los permisos de macOS dejaron de funcionar, vuelve a concederlos.' : ''),
+    rollbackBanner: (u) => `No se pudo instalar v${u.toVersion}. Se restauró v${u.currentVersion} con tus preferencias y flujos.`,
+    acknowledge: 'Entendido',
+    steps: {
+      trial: { label: 'Prueba sin clave', title: 'Prueba una tarea sin conexión', desc: 'Dibuja un círculo en el lienzo de práctica sin conexión, clave ni permisos de escritorio.' },
+      permissions: { label: 'Permisos', title: 'Comprueba los permisos', desc: 'Solo necesitas permisos para controlar el escritorio o usar la voz. Puedes practicar sin ellos.' },
+      model: { label: 'Modelo', title: 'Conecta un modelo opcional', desc: 'Elige un modelo local o en la nube, o sigue usando comandos locales sin clave.' },
+      hotkey: { label: 'Atajo', title: 'Configura el atajo del panel', desc: 'Muestra u oculta el panel. Si hay un conflicto, elige otra combinación.' },
+      components: { label: 'Componentes', title: 'Componentes, actualizaciones y diagnóstico', desc: 'Compara fuentes, reanuda descargas, importa paquetes y exporta un informe sin datos privados.' },
+    },
+    runOfflineTrial: 'Dibujar un círculo',
+    openPractice: 'Abrir el lienzo de práctica',
+    recheckPerms: 'Volver a comprobar',
+    requestPerm: 'Solicitar permiso',
+    reauthorizePerm: 'Restablecer y solicitar',
+    openSettings: 'Abrir ajustes',
+    continueOffline: 'Continuar sin conexión',
+    connectModel: 'Configurar modelo',
+    keepLocal: 'Seguir sin clave',
+    applyHotkey: 'Guardar atajo',
+    probeSources: 'Probar GitHub y sitios espejo de terceros',
+    download: 'Descargar',
+    resumeDownload: 'Reanudar descarga',
+    cancel: 'Cancelar',
+    importOffline: 'Importar paquete local',
+    checkUpdate: 'Buscar actualizaciones',
+    cancelUpdate: 'Cancelar actualización',
+    applyUpdate: 'Instalar y reiniciar',
+    importOfflineUpdate: 'Importar actualización local',
+    runDiagnostics: 'Ejecutar diagnóstico',
+    exportDiagnostics: 'Exportar informe sin datos privados',
+    sourceLabel: 'Fuente',
+    perms: { accessibility: 'Accesibilidad', screen: 'Grabación de pantalla', microphone: 'Micrófono', display: 'Sesión de escritorio' },
+    granted: 'Listo',
+    unavailable: 'No disponible',
+    denied: 'Sin permiso',
+    checking: 'Sin comprobar',
+    desktopOnly: 'Este paso requiere la aplicación de escritorio. Puedes seguir practicando sin conexión.',
+    windows: 'Usa Windows de 64 bits. Ejecuta Open Skydive y la aplicación de destino con el mismo nivel de permisos.',
+    linux: 'Usa X11 o una sesión de Wayland con XDG Desktop Portal.',
+    wayland: 'Wayland pide confirmación cada vez que compartes la pantalla. El teclado no está disponible.',
+    portalDisabled: 'El portal de Wayland está desactivado. Elimina SKYDIVE_WAYLAND_PORTAL=0 o cambia a X11.',
+    configured: 'Modelo configurado',
+    shortcutFailure: 'No se pudo guardar el atajo. Elige una combinación válida y disponible.',
+    failure: 'No se pudo terminar la acción. Inténtalo de nuevo.',
+    phases: {
+      idle: 'Sin iniciar', probing: 'Probando fuentes', downloading: 'Descargando', importing: 'Importando', paused: 'En pausa', ready: 'Listo',
+      failed: 'Falló', checking: 'Buscando', available: 'Actualización disponible', 'up-to-date': 'Actualizado', error: 'Error',
+      cancelled: 'Cancelado', restarting: 'Reiniciando',
+    },
+  },
+  pt: {
+    title: 'Configuração e manutenção',
+    subtitle: 'Você pode pular e retomar qualquer etapa. Para praticar offline, não precisa de chave.',
+    skipStep: 'Pular etapa',
+    skipAll: 'Continuar depois',
+    resumeJourney: 'Retomar o guia',
+    next: 'Avançar',
+    prev: 'Voltar',
+    done: 'Concluir',
+    offlineBanner: 'Sem conexão. Você pode praticar ou importar pacotes locais.',
+    upgradedBanner: (u) => `Atualizado da v${u.fromVersion} para a v${u.currentVersion}. Suas preferências e fluxos foram mantidos.` +
+      (u.reauthRecommended ? ' Se as permissões do macOS pararam de funcionar, conceda-as novamente.' : ''),
+    rollbackBanner: (u) => `Não foi possível instalar a v${u.toVersion}. A v${u.currentVersion} foi restaurada com suas preferências e fluxos.`,
+    acknowledge: 'Entendi',
+    steps: {
+      trial: { label: 'Teste sem chave', title: 'Faça uma tarefa offline', desc: 'Desenhe um círculo na tela de prática sem internet, chave ou permissões de controle.' },
+      permissions: { label: 'Permissões', title: 'Verifique as permissões', desc: 'Só é preciso autorizar o controle da área de trabalho ou o uso da voz. Você pode praticar sem permissões.' },
+      model: { label: 'Modelo', title: 'Conecte um modelo opcional', desc: 'Escolha um modelo local ou na nuvem ou continue com comandos locais sem chave.' },
+      hotkey: { label: 'Atalho', title: 'Configure o atalho do painel', desc: 'Mostre ou oculte o painel. Se houver conflito, escolha outra combinação.' },
+      components: { label: 'Componentes', title: 'Componentes, atualizações e diagnóstico', desc: 'Compare fontes, retome downloads, importe pacotes e exporte um relatório sem dados privados.' },
+    },
+    runOfflineTrial: 'Desenhar um círculo',
+    openPractice: 'Abrir a tela de prática',
+    recheckPerms: 'Verificar novamente',
+    requestPerm: 'Solicitar permissão',
+    reauthorizePerm: 'Redefinir e solicitar',
+    openSettings: 'Abrir ajustes',
+    continueOffline: 'Continuar offline',
+    connectModel: 'Configurar modelo',
+    keepLocal: 'Continuar sem chave',
+    applyHotkey: 'Salvar atalho',
+    probeSources: 'Testar o GitHub e espelhos de terceiros',
+    download: 'Baixar',
+    resumeDownload: 'Retomar download',
+    cancel: 'Cancelar',
+    importOffline: 'Importar pacote local',
+    checkUpdate: 'Buscar atualizações',
+    cancelUpdate: 'Cancelar atualização',
+    applyUpdate: 'Instalar e reiniciar',
+    importOfflineUpdate: 'Importar atualização local',
+    runDiagnostics: 'Executar diagnóstico',
+    exportDiagnostics: 'Exportar relatório sem dados privados',
+    sourceLabel: 'Fonte',
+    perms: { accessibility: 'Acessibilidade', screen: 'Gravação de tela', microphone: 'Microfone', display: 'Sessão da área de trabalho' },
+    granted: 'Pronto',
+    unavailable: 'Indisponível',
+    denied: 'Sem permissão',
+    checking: 'Não verificado',
+    desktopOnly: 'Esta etapa exige o aplicativo para computador. Você pode continuar praticando offline.',
+    windows: 'Use o Windows de 64 bits. Execute o Open Skydive e o aplicativo de destino com o mesmo nível de permissão.',
+    linux: 'Use X11 ou uma sessão Wayland com XDG Desktop Portal.',
+    wayland: 'O Wayland pede confirmação sempre que você compartilha a tela. A entrada pelo teclado está indisponível.',
+    portalDisabled: 'O portal do Wayland está desativado. Remova SKYDIVE_WAYLAND_PORTAL=0 ou mude para o X11.',
+    configured: 'Modelo configurado',
+    shortcutFailure: 'Não foi possível salvar o atalho. Escolha uma combinação válida e disponível.',
+    failure: 'Não foi possível concluir a ação. Tente novamente.',
+    phases: {
+      idle: 'Não iniciado', probing: 'Testando fontes', downloading: 'Baixando', importing: 'Importando', paused: 'Pausado', ready: 'Pronto',
+      failed: 'Falhou', checking: 'Verificando', available: 'Atualização disponível', 'up-to-date': 'Atualizado', error: 'Erro',
+      cancelled: 'Cancelado', restarting: 'Reiniciando',
+    },
+  },
+}
+
+function journeyLanguage(lang) {
+  const code = lang?.toLowerCase().split('-')[0]
+  return Object.hasOwn(COPY, code) ? code : 'en'
 }
 
 function isPermGranted(permissions, kind) {
@@ -193,6 +352,11 @@ export function createSetupJourneyController({
       }
     }
   }
+  // Older builds marked these steps complete without checking the outcome.
+  if (mergedSteps.trial.status === 'completed' && mergedSteps.trial.detail !== 'canvas-mark') mergedSteps.trial = defaultSteps().trial
+  if (initialState.model?.configured) mergedSteps.model = { status: 'completed', updatedAt: Date.now(), detail: 'configured' }
+  else if (mergedSteps.model.status === 'completed') mergedSteps.model = defaultSteps().model
+  if (mergedSteps.hotkey.status === 'completed' && mergedSteps.hotkey.detail !== initialState.hotkey) mergedSteps.hotkey = defaultSteps().hotkey
   const initialStep = STEP_SET.has(initialState.currentStep)
     ? initialState.currentStep
     : STEP_SET.has(saved?.currentStep)
@@ -200,24 +364,19 @@ export function createSetupJourneyController({
       : SETUP_JOURNEY_STEPS[0]
 
   let state = {
-    lang: initialState.lang === 'en' ? 'en' : 'zh',
+    lang: journeyLanguage(initialState.lang),
     platform: initialState.platform || 'darwin',
     offline: Boolean(initialState.offline),
     currentStep: initialStep,
     dismissed: typeof initialState.dismissed === 'boolean' ? initialState.dismissed : Boolean(saved?.dismissed),
     steps: mergedSteps,
-    permissions: initialState.permissions ? { ...initialState.permissions } : {
-      accessibility: false,
-      screen: false,
-      microphone: 'not-determined',
-      canReauthorize: false,
-    },
-    model: initialState.model ? { ...initialState.model } : { connected: false, label: '' },
-    hotkey: initialState.hotkey || 'CommandOrControl+Shift+Space',
+    permissions: { ...initialState.permissions },
+    model: { ...initialState.model },
+    hotkey: initialState.hotkey || '',
     voiceHotkey: initialState.voiceHotkey || '',
     shortcutConflicts: initialState.shortcutConflicts ? { ...initialState.shortcutConflicts } : {},
     sources: Array.isArray(initialState.sources) ? initialState.sources.map((s) => ({ ...s })) : [],
-    selectedSourceId: initialState.selectedSourceId || 'direct',
+    selectedSourceId: initialState.selectedSourceId || saved?.resumableDownload?.sourceId || 'direct',
     download: initialState.download
       ? { ...initialState.download }
       : saved?.resumableDownload
@@ -360,7 +519,7 @@ export function createSetupJourneyController({
     if (!patch || typeof patch !== 'object') return snapshot()
     let shouldPersist = false
     const nextState = { ...state }
-    if (patch.lang === 'en' || patch.lang === 'zh') nextState.lang = patch.lang
+    if (patch.lang) nextState.lang = journeyLanguage(patch.lang)
     if (typeof patch.platform === 'string' && patch.platform) nextState.platform = patch.platform
     if (typeof patch.offline === 'boolean') nextState.offline = patch.offline
     if (typeof patch.dismissed === 'boolean') {
@@ -376,8 +535,20 @@ export function createSetupJourneyController({
     }
     if (patch.model && typeof patch.model === 'object') {
       nextState.model = { ...state.model, ...patch.model }
+      if (typeof patch.model.configured === 'boolean' && patch.model.configured !== state.model.configured) {
+        nextState.steps = { ...state.steps, model: patch.model.configured
+          ? { status: 'completed', updatedAt: Date.now(), detail: 'configured' }
+          : defaultSteps().model }
+        shouldPersist = true
+      }
     }
-    if (typeof patch.hotkey === 'string') nextState.hotkey = patch.hotkey
+    if (typeof patch.hotkey === 'string') {
+      nextState.hotkey = patch.hotkey
+      if (state.steps.hotkey.status === 'completed' && state.steps.hotkey.detail !== patch.hotkey) {
+        nextState.steps = { ...nextState.steps, hotkey: defaultSteps().hotkey }
+        shouldPersist = true
+      }
+    }
     if (typeof patch.voiceHotkey === 'string') nextState.voiceHotkey = patch.voiceHotkey
     if (patch.shortcutConflicts && typeof patch.shortcutConflicts === 'object') {
       nextState.shortcutConflicts = { ...patch.shortcutConflicts }
@@ -452,6 +623,7 @@ export function createSetupJourneyController({
     goTo,
     next,
     prev,
+    setStepStatus,
     completeStep,
     skipStep,
     skipAll,
@@ -468,7 +640,7 @@ export function createSetupJourneyController({
 
 export function createSkyCallbacks(call) {
   return {
-    startOfflineTrial: (command) => call('configure', { mode: 'local', desktop: false, dryRun: true, command }),
+    startOfflineTrial: () => call('openPractice', { trial: true }),
     openPractice: () => call('openPractice'),
     checkPermissions: () => call('permissions'),
     requestPermission: (kind, { reset = false, lang = 'zh' } = {}) =>
@@ -480,7 +652,7 @@ export function createSkyCallbacks(call) {
     downloadComponent: ({ componentId, sourceId, resume = true }) =>
       call('installVoice', { pack: componentId, sourceId, resume }),
     cancelDownload: (componentId) => call('cancelVoiceInstall', { pack: componentId }),
-    importOfflineComponent: (componentId) => call('installVoice', { pack: componentId, mode: 'offline' }),
+    importOfflineComponent: (componentId) => call('importVoice', { pack: componentId }),
     checkUpdate: ({ sourceId, resume = true } = {}) => call('checkUpdate', { sourceId, resume }),
     cancelUpdate: () => call('cancelUpdate'),
     applyUpdate: () => call('applyUpdate'),
@@ -580,16 +752,31 @@ export function mountSetupJourney(root, callbacks = {}) {
   })
 
   let disposed = false
+  let showingPermissions = false
+  let permissionCheck = 0
+
+  async function refreshPermissions() {
+    const id = ++permissionCheck
+    const permissions = await callbacks.checkPermissions()
+    if (disposed || id !== permissionCheck) return
+    if (!permissions) throw Error(COPY[controller.getState().lang].failure)
+    const snap = controller.update({ permissions })
+    const ready = requiredPermissionsFor('vision-control', permissions, snap.platform).canProceed
+    controller.setStepStatus('permissions', ready ? 'completed' : 'pending', ready ? 'granted' : '')
+  }
+
   const container = el(doc, 'section', { className: 'sd-journey', 'aria-label': 'Setup Journey' })
   root.appendChild(container)
 
   async function runAction(fn, errorFallback) {
     if (typeof fn !== 'function') return
-    controller.clearError()
+    if (controller.getState().error) controller.clearError()
     try {
       return await fn()
     } catch (err) {
-      controller.setError(err?.message || errorFallback)
+      const { lang } = controller.getState()
+      const message = err?.message || errorFallback
+      controller.setError(lang !== 'zh' && /\p{Script=Han}/u.test(message) ? COPY[lang].failure : message)
     }
   }
 
@@ -608,6 +795,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     return bar
   }
 
+  let sourceProbe
   function renderStepBody(snap, copy) {
     const body = el(doc, 'div', { className: 'sd-journey__body', 'data-step': snap.currentStep })
     const meta = copy.steps[snap.currentStep]
@@ -619,14 +807,17 @@ export function mountSetupJourney(root, callbacks = {}) {
       const actions = el(doc, 'div', { className: 'sd-journey__actions' })
       const dryBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'offline-trial' }, copy.runOfflineTrial)
       dryBtn.addEventListener('click', () => runAction(async () => {
-        await callbacks.startOfflineTrial?.('scroll down a little')
-        controller.completeStep('trial', 'offline-dry-run')
-      }, '离线预演失败'))
+        const result = await callbacks.startOfflineTrial?.()
+        if (!result?.ok) throw Error(copy.failure)
+        callbacks.onPractice?.()
+        controller.completeStep('trial', 'canvas-mark')
+      }, copy.failure))
       const practiceBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'open-practice' }, copy.openPractice)
       practiceBtn.addEventListener('click', () => runAction(async () => {
-        await callbacks.openPractice?.()
-        controller.completeStep('trial', 'practice-canvas')
-      }, '打开练习画布失败'))
+        const result = await callbacks.openPractice?.()
+        if (!result?.ok) throw Error(copy.failure)
+        callbacks.onPractice?.()
+      }, copy.failure))
       actions.appendChild(dryBtn)
       actions.appendChild(practiceBtn)
       card.appendChild(actions)
@@ -634,31 +825,41 @@ export function mountSetupJourney(root, callbacks = {}) {
       return body
     }
 
+    if (snap.platform === 'web') {
+      body.appendChild(renderBanner(copy.desktopOnly, 'info'))
+      return body
+    }
+
     if (snap.currentStep === 'permissions') {
-      const kinds = snap.platform === 'darwin' ? ['accessibility', 'screen', 'microphone'] : ['display']
+      const mac = snap.platform === 'darwin'
+      const kinds = mac ? ['accessibility', 'screen', 'microphone'] : snap.platform === 'win32' ? ['display', 'microphone'] : ['display']
       const card = el(doc, 'div', { className: 'sd-journey__card' })
+      if (!mac) {
+        const hint = snap.platform === 'win32' ? copy.windows : snap.permissions.portalDisabled ? copy.portalDisabled
+          : snap.permissions.wayland && snap.permissions.display ? copy.wayland : copy.linux
+        card.appendChild(el(doc, 'p', { className: 'sd-journey__sub' }, hint))
+      }
       for (const kind of kinds) {
         const granted = isPermGranted(snap.permissions, kind)
         const row = el(doc, 'div', { className: 'sd-journey__row', 'data-perm': kind })
-        row.appendChild(el(doc, 'span', {}, `${copy.perms[kind] || kind}: ${granted ? copy.granted : copy.denied}`))
+        const status = snap.permissions[kind] == null ? copy.checking : granted ? copy.granted : kind === 'display' ? copy.unavailable : copy.denied
+        row.appendChild(el(doc, 'span', {}, `${copy.perms[kind]}: ${status}`))
         const btns = el(doc, 'div', { className: 'sd-journey__actions' })
-        if (!granted) {
-          const reqBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': `request-${kind}` }, copy.requestPerm)
-          reqBtn.addEventListener('click', () => runAction(async () => {
-            const next = await callbacks.requestPermission?.(kind, { reset: false, lang: snap.lang })
-            if (next && typeof next === 'object') controller.update({ permissions: next })
-          }, '权限申请未完成'))
-          btns.appendChild(reqBtn)
-          if (snap.permissions.canReauthorize || snap.updater?.lastUpgrade?.reauthRecommended) {
-            const resetBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': `reauth-${kind}` }, copy.reauthorizePerm)
-            resetBtn.addEventListener('click', () => runAction(async () => {
-              const next = await callbacks.requestPermission?.(kind, { reset: true, lang: snap.lang })
-              if (next && typeof next === 'object') controller.update({ permissions: next })
-            }, '重新授权失败'))
-            btns.appendChild(resetBtn)
+        if (!granted && kind !== 'display') {
+          if (mac) {
+            for (const reset of snap.permissions.canReauthorize ? [false, true] : [false]) {
+              const action = reset ? 'reauth' : 'request'
+              const btn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': `${action}-${kind}` }, reset ? copy.reauthorizePerm : copy.requestPerm)
+              btn.addEventListener('click', () => runAction(async () => {
+                // The request result only says whether macOS was prompted.
+                await callbacks.requestPermission(kind, { reset, lang: snap.lang })
+                await refreshPermissions()
+              }, copy.failure))
+              btns.appendChild(btn)
+            }
           }
           const openBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': `settings-${kind}` }, copy.openSettings)
-          openBtn.addEventListener('click', () => runAction(() => callbacks.openSystemSettings?.(kind), '无法打开系统设置'))
+          openBtn.addEventListener('click', () => runAction(() => callbacks.openSystemSettings(kind), copy.failure))
           btns.appendChild(openBtn)
         }
         row.appendChild(btns)
@@ -666,15 +867,7 @@ export function mountSetupJourney(root, callbacks = {}) {
       }
       const footerActions = el(doc, 'div', { className: 'sd-journey__actions' })
       const recheckBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'recheck-perms' }, copy.recheckPerms)
-      recheckBtn.addEventListener('click', () => runAction(async () => {
-        const next = await callbacks.checkPermissions?.()
-        if (next && typeof next === 'object') {
-          controller.update({ permissions: next })
-          if (requiredPermissionsFor('local-control', next, snap.platform).canProceed) {
-            controller.completeStep('permissions', 'granted')
-          }
-        }
-      }, '权限检测失败'))
+      recheckBtn.addEventListener('click', () => runAction(refreshPermissions, copy.failure))
       const offlineBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'continue-offline' }, copy.continueOffline)
       offlineBtn.addEventListener('click', () => controller.skipStep('permissions', 'permission-deferred'))
       footerActions.appendChild(recheckBtn)
@@ -686,13 +879,10 @@ export function mountSetupJourney(root, callbacks = {}) {
 
     if (snap.currentStep === 'model') {
       const card = el(doc, 'div', { className: 'sd-journey__card' })
-      card.appendChild(el(doc, 'div', {}, snap.model.connected ? `✓ ${snap.model.label || 'Connected'}` : copy.keepLocal))
+      card.appendChild(el(doc, 'div', {}, snap.model.configured ? `✓ ${copy.configured}` : copy.keepLocal))
       const actions = el(doc, 'div', { className: 'sd-journey__actions' })
-      const connectBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'connect-model', disabled: snap.offline }, copy.connectModel)
-      connectBtn.addEventListener('click', () => runAction(async () => {
-        await callbacks.connectModel?.()
-        controller.completeStep('model', 'connected')
-      }, '打开模型配置失败'))
+      const connectBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'connect-model' }, copy.connectModel)
+      connectBtn.addEventListener('click', () => runAction(callbacks.connectModel, copy.failure))
       const localBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'keep-local' }, copy.keepLocal)
       localBtn.addEventListener('click', () => controller.skipStep('model', 'keyless-local'))
       actions.appendChild(connectBtn)
@@ -705,21 +895,21 @@ export function mountSetupJourney(root, callbacks = {}) {
     if (snap.currentStep === 'hotkey') {
       const card = el(doc, 'div', { className: 'sd-journey__card' })
       const input = el(doc, 'input', { type: 'text', value: snap.hotkey, 'aria-label': copy.steps.hotkey.label, 'data-field': 'hotkey' })
-      const conflict = Object.values(snap.shortcutConflicts || {}).some(Boolean)
+      const conflict = snap.shortcutConflicts.toggle
       const actions = el(doc, 'div', { className: 'sd-journey__actions' })
       const saveBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'save-hotkey' }, copy.applyHotkey)
       saveBtn.addEventListener('click', () => runAction(async () => {
         const nextKey = input.value.trim()
-        if (!nextKey) return
-        await callbacks.configureHotkey?.(nextKey)
-        controller.update({ hotkey: nextKey })
-        controller.completeStep('hotkey', nextKey)
-      }, '快捷键设置失败'))
+        const result = nextKey && await callbacks.configureHotkey?.(nextKey)
+        if (!result?.ok || !result.hotkey) throw Error(copy.shortcutFailure)
+        controller.update({ hotkey: result.hotkey, shortcutConflicts: { ...snap.shortcutConflicts, toggle: false } })
+        controller.completeStep('hotkey', result.hotkey)
+      }, copy.shortcutFailure))
       actions.appendChild(input)
       actions.appendChild(saveBtn)
       card.appendChild(actions)
       if (conflict) {
-        card.appendChild(renderBanner(snap.lang === 'en' ? 'Shortcut conflict detected. Pick another key or use the tray/panel.' : '检测到快捷键冲突，请更换快捷键或使用面板/托盘入口。', 'warn'))
+        card.appendChild(renderBanner(copy.shortcutFailure, 'warn'))
       }
       body.appendChild(card)
       return body
@@ -728,10 +918,12 @@ export function mountSetupJourney(root, callbacks = {}) {
     // Step 5: Optional components, updates, and local redacted diagnostics.
     const compCard = el(doc, 'div', { className: 'sd-journey__card', 'data-section': 'components' })
     const dl = snap.download || {}
+    const componentId = dl.componentId || 'zh-en'
+    const busy = ['downloading', 'importing', 'probing'].includes(dl.phase)
     const sourceRow = el(doc, 'div', { className: 'sd-journey__row' })
-    sourceRow.appendChild(el(doc, 'span', {}, `${copy.sourceLabel}: ${snap.selectedSourceId}`))
+    sourceRow.appendChild(el(doc, 'span', {}, `${componentId} · ${copy.sourceLabel}: ${snap.selectedSourceId}`))
     if (snap.sources.length) {
-      const select = el(doc, 'select', { 'aria-label': copy.sourceLabel, 'data-field': 'source' })
+      const select = el(doc, 'select', { 'aria-label': copy.sourceLabel, 'data-field': 'source', disabled: busy })
       for (const s of snap.sources) {
         const opt = el(doc, 'option', { value: s.id }, s.label || s.id)
         if (s.id === snap.selectedSourceId) opt.selected = true
@@ -742,35 +934,56 @@ export function mountSetupJourney(root, callbacks = {}) {
     }
     compCard.appendChild(sourceRow)
     if (dl.phase && dl.phase !== 'idle') {
-      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${dl.componentId || 'zh-en'} · ${dl.phase} (${dl.progress || 0}%)`))
+      const progress = dl.total || dl.phase === 'ready' ? `${dl.progress || 0}%` : `${((dl.received || 0) / 1048576).toFixed(1)} MB`
+      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${copy.phases[dl.phase] ?? dl.phase} · ${progress}`))
     }
     const compActions = el(doc, 'div', { className: 'sd-journey__actions' })
-    const probeBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'probe-sources', disabled: snap.offline }, copy.probeSources)
+    const probeBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'probe-sources', disabled: snap.offline || busy || !callbacks.probeSources }, copy.probeSources)
     probeBtn.addEventListener('click', () => runAction(async () => {
-      const res = await callbacks.probeSources?.(dl.componentId || 'zh-en')
-      if (Array.isArray(res?.ranked)) {
-        controller.update({ sources: res.ranked, selectedSourceId: res.ranked[0]?.id || snap.selectedSourceId })
+      const probe = callbacks.probeSources(componentId)
+      sourceProbe = probe
+      controller.update({ download: { phase: 'probing' } })
+      const isCurrent = () => {
+        const current = controller.getState().download
+        return sourceProbe === probe && current.componentId === componentId && current.phase === 'probing'
+      }
+      try {
+        const { ranked } = await probe
+        if (!isCurrent()) return
+        if (!ranked.length) throw Error()
+        controller.update({ download: dl, sources: ranked, selectedSourceId: ranked[0].id })
+      } catch (error) {
+        if (!isCurrent()) return
+        controller.update({ download: dl })
+        throw error
       }
     }, '源测速失败'))
+    async function installComponent(offline) {
+      const sourceId = snap.selectedSourceId
+      controller.update({ download: { phase: offline ? 'importing' : 'downloading', sourceId, error: '' } })
+      try {
+        const result = offline
+          ? await callbacks.importOfflineComponent(componentId)
+          : await callbacks.downloadComponent({ componentId, sourceId, resume: true })
+        if (result?.canceled) {
+          controller.update({ download: offline ? dl : { phase: 'paused' } })
+          return
+        }
+        if (!result?.voice) throw Error(result?.error)
+        controller.update({ download: { phase: 'ready', progress: 100, resumable: false } })
+        controller.completeStep('components', offline ? 'offline-import' : 'installed')
+      } catch (error) {
+        controller.update({ download: offline ? dl : { phase: 'failed' } })
+        throw error
+      }
+    }
     const dlLabel = dl.resumable ? copy.resumeDownload : copy.download
-    const dlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'download-component', disabled: snap.offline || dl.phase === 'downloading' }, dlLabel)
-    dlBtn.addEventListener('click', () => runAction(async () => {
-      controller.update({ download: { ...dl, phase: 'downloading', error: '' } })
-      await callbacks.downloadComponent?.({ componentId: dl.componentId || 'zh-en', sourceId: snap.selectedSourceId, resume: true })
-      controller.update({ download: { ...dl, phase: 'ready', progress: 100, resumable: false, error: '' } })
-      controller.completeStep('components', 'installed')
-    }, '组件下载失败'))
+    const dlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'download-component', disabled: snap.offline || busy || !callbacks.downloadComponent }, dlLabel)
+    dlBtn.addEventListener('click', () => runAction(() => installComponent(false), '组件下载失败'))
     const cancelDlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'cancel-download', disabled: dl.phase !== 'downloading' }, copy.cancel)
-    cancelDlBtn.addEventListener('click', () => runAction(async () => {
-      await callbacks.cancelDownload?.(dl.componentId || 'zh-en')
-      controller.update({ download: { ...dl, phase: 'paused', resumable: (dl.received || 0) > 0 } })
-    }, '取消下载失败'))
-    const offlinePkgBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-component' }, copy.importOffline)
-    offlinePkgBtn.addEventListener('click', () => runAction(async () => {
-      await callbacks.importOfflineComponent?.(dl.componentId || 'zh-en')
-      controller.update({ download: { ...dl, phase: 'ready', progress: 100, resumable: false, error: '' } })
-      controller.completeStep('components', 'offline-import')
-    }, '离线包导入失败'))
+    cancelDlBtn.addEventListener('click', () => runAction(() => callbacks.cancelDownload(componentId), '取消下载失败'))
+    const offlinePkgBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-component', disabled: busy || !callbacks.importOfflineComponent }, copy.importOffline)
+    offlinePkgBtn.addEventListener('click', () => runAction(() => installComponent(true), '离线包导入失败'))
     compActions.appendChild(probeBtn)
     compActions.appendChild(dlBtn)
     compActions.appendChild(cancelDlBtn)
@@ -780,7 +993,7 @@ export function mountSetupJourney(root, callbacks = {}) {
 
     const updCard = el(doc, 'div', { className: 'sd-journey__card', 'data-section': 'updater' })
     const upd = snap.updater || {}
-    updCard.appendChild(el(doc, 'div', { 'data-updater-phase': upd.phase || 'idle' }, `v${upd.currentVersion || '0.0.0'} · ${upd.phase || 'idle'}${upd.progress != null ? ` (${upd.progress}%)` : ''}`))
+    updCard.appendChild(el(doc, 'div', { 'data-updater-phase': upd.phase || 'idle' }, `v${upd.currentVersion || '0.0.0'} · ${copy.phases[upd.phase || 'idle'] ?? upd.phase}${upd.progress != null ? ` (${upd.progress}%)` : ''}`))
     const updActions = el(doc, 'div', { className: 'sd-journey__actions' })
     const checkUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'check-update', disabled: snap.offline }, copy.checkUpdate)
     checkUpdBtn.addEventListener('click', () => runAction(async () => {
@@ -794,7 +1007,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     }, '取消更新失败'))
     const applyUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'apply-update', disabled: upd.phase !== 'ready' && upd.phase !== 'available' }, copy.applyUpdate)
     applyUpdBtn.addEventListener('click', () => runAction(() => callbacks.applyUpdate?.(), '应用更新失败'))
-    const offlineUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-update' }, copy.importOfflineUpdate)
+    const offlineUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-update', disabled: ['checking', 'downloading'].includes(upd.phase) }, copy.importOfflineUpdate)
     offlineUpdBtn.addEventListener('click', () => runAction(async () => {
       const next = await callbacks.importOfflineUpdate?.()
       if (next && typeof next === 'object') controller.update({ updater: next })
@@ -802,7 +1015,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     updActions.appendChild(checkUpdBtn)
     updActions.appendChild(cancelUpdBtn)
     updActions.appendChild(applyUpdBtn)
-    updActions.appendChild(offlineUpdBtn)
+    if (upd.canImportOffline && callbacks.importOfflineUpdate) updActions.appendChild(offlineUpdBtn)
     updCard.appendChild(updActions)
     body.appendChild(updCard)
 
@@ -830,7 +1043,12 @@ export function mountSetupJourney(root, callbacks = {}) {
 
   function render(snap = controller.getState()) {
     if (disposed) return
-    const copy = COPY[snap.lang] || COPY.zh
+    const copy = COPY[snap.lang]
+    container.setAttribute('aria-label', copy.title)
+    const wasShowing = showingPermissions
+    showingPermissions = !snap.dismissed && snap.currentStep === 'permissions' && snap.platform !== 'web'
+    if (wasShowing && !showingPermissions) permissionCheck++
+    if (!wasShowing && showingPermissions && callbacks.checkPermissions) void runAction(refreshPermissions, copy.failure)
     container.replaceChildren()
     container.dataset.dismissed = snap.dismissed ? 'yes' : 'no'
     container.dataset.step = snap.currentStep

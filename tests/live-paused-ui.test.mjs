@@ -246,6 +246,7 @@ test('ui/app.mjs renderLivePaused handles speaking interrupt, uncertain warning,
       reason: 'barge_in',
       wasSpeaking: true,
       goal: 'Choose Completed token=sk-secret99999999',
+      lastVerifiedClick: 'Filters sk-private99999999',
       pendingAction: 'Click Completed',
       uncertain: false,
       unclearIntent: false,
@@ -260,6 +261,8 @@ test('ui/app.mjs renderLivePaused handles speaking interrupt, uncertain warning,
   assert.equal($('livePausedBadge').hidden, false)
   assert.equal($('livePausedBadge').textContent, 'Interrupted while speaking')
   assert.match($('livePausedDetail').textContent, /Choose Completed/)
+  assert.match($('livePausedDetail').textContent, /Last verified click · Filters/)
+  assert.doesNotMatch($('livePausedDetail').textContent, /sk-private/)
   assert.match($('livePausedDetail').textContent, /\[redacted\]/)
   assert.doesNotMatch($('livePausedDetail').textContent, /sk-secret99999999/)
   assert.equal($('livePausedWarning').hidden, true)

@@ -13,6 +13,7 @@ import {
   defaultShortcuts,
   normalizeShortcutConfig,
   resolveAccelerator,
+  validateShortcut,
   validateShortcutMap,
 } from '../src/shortcuts.mjs'
 import { createMacKeyStateReader } from './macos.mjs'
@@ -99,7 +100,10 @@ export function loadShortcutPreferences(
   if (!directory) return defaultShortcutConfig(platform)
   try {
     const raw = JSON.parse(readFileSync(join(directory, SHORTCUTS_FILE), 'utf8'))
-    return normalizeShortcutConfig(raw, { platform, activeSlots })
+    const prefs = normalizeShortcutConfig(raw, { platform, activeSlots })
+    const toggle = validateShortcut(raw?.toggle, { platform, slot: 'toggle' })
+    if (toggle.ok) prefs.toggle = toggle.normalized
+    return prefs
   } catch {
     return defaultShortcutConfig(platform)
   }
@@ -119,6 +123,7 @@ export function saveShortcutPreferences(
       version: 1,
       globalPttEnabled: normalized.globalPttEnabled === true,
       shortcuts: normalized.shortcuts,
+      toggle: prefs.toggle,
     },
     null,
     2,
@@ -440,6 +445,7 @@ export function createShortcutManager({
   directory = null,
   reservedExternal = () => [],
   controlNumbersEnabled = () => false,
+  controlNumbersActive = true,
   handlers = {},
   onChange,
 } = {}) {
@@ -463,11 +469,15 @@ export function createShortcutManager({
     emergencyStop: false,
     controlNumbers: false,
   }
+  if (handlers.toggle) {
+    registeredBySlot.toggle = ''
+    osConflicts.toggle = false
+  }
   let saveError = ''
   let suspended = false
 
   function unregisterAllCustom() {
-    for (const slot of SHORTCUT_SLOTS) {
+    for (const slot of Object.keys(registeredBySlot)) {
       const prev = registeredBySlot[slot]
       registeredBySlot[slot] = ''
       osConflicts[slot] = false
@@ -501,13 +511,13 @@ export function createShortcutManager({
 
     const registerSlot = (slot, enabled = true) => {
       if (!enabled) return
-      const accel = prefs.shortcuts[slot]
+      const accel = slot === 'toggle' ? prefs.toggle : prefs.shortcuts[slot]
       const handler = handlers[slot]
-      if (!accel || typeof handler !== 'function') return
-      const candidates =
-        slot === 'voiceToggle' && accel === defaultShortcuts(platform).voiceToggle
-          ? shortcutCandidates(platform).voice
-          : [accel]
+      if (typeof handler !== 'function') return
+      let candidates = [accel]
+      if (slot === 'toggle' && !accel) candidates = shortcutCandidates(platform).toggle
+      if (slot === 'voiceToggle' && accel === defaultShortcuts(platform).voiceToggle)
+        candidates = shortcutCandidates(platform).voice
       for (const candidate of candidates) {
         if (externalResolved.has(resolveAccelerator(candidate, platform))) continue
         if (tryRegister(candidate, handler)) {
@@ -520,8 +530,9 @@ export function createShortcutManager({
 
     registerSlot('globalPtt', cap.supported && prefs.globalPttEnabled === true)
     registerSlot('emergencyStop', true)
-    registerSlot('controlNumbers', controlNumbersEnabled() === true)
-    // A default voice fallback must never take an explicitly bound key.
+    registerSlot('controlNumbers', controlNumbersActive && controlNumbersEnabled())
+    // Prefer explicit bindings over default fallback keys.
+    registerSlot('toggle')
     registerSlot('voiceToggle')
   }
 
@@ -543,6 +554,30 @@ export function createShortcutManager({
 
   applyRegistrations()
 
+  function setHotkey(input) {
+    const key = validateShortcut(input, { platform, slot: 'toggle' })
+    if (!key.ok) return { ok: false, reason: key.reason }
+    const old = registeredBySlot.toggle
+    const same = resolveAccelerator(old, platform) === key.resolved
+    const check = validateShortcutMap(prefs.shortcuts, {
+      platform, activeSlots: activeSlots(), globalPttEnabled: prefs.globalPttEnabled, reservedExternal: [key.normalized],
+    })
+    // Acquire the new key before retiring the last working way to summon the panel.
+    if (!check.ok || (!same && !tryRegister(key.normalized, handlers.toggle))) return { ok: false, reason: 'conflict' }
+    const next = { ...prefs, toggle: same ? old : key.normalized }
+    if (directory && !saveShortcutPreferences(directory, next, { platform, activeSlots: activeSlots() })) {
+      if (!same) globalShortcut.unregister(next.toggle)
+      return { ok: false, reason: 'save' }
+    }
+    if (old && !same) globalShortcut.unregister(old)
+    prefs = next
+    saveError = ''
+    registeredBySlot.toggle = prefs.toggle
+    osConflicts.toggle = false
+    onChange?.(status())
+    return { ok: true, hotkey: prefs.toggle }
+  }
+
   function update(patch = {}) {
     const nextEnabled =
       typeof patch.globalPttEnabled === 'boolean'
@@ -557,7 +592,7 @@ export function createShortcutManager({
       platform,
       activeSlots: activeSlots(),
       globalPttEnabled: nextEnabled || patch.shortcuts?.globalPtt !== undefined,
-      reservedExternal: ext,
+      reservedExternal: [...ext, registeredBySlot.toggle || prefs.toggle],
     })
     if (!check.ok) {
       return {
@@ -573,6 +608,7 @@ export function createShortcutManager({
       merged[slot] = check.normalized[slot]
     }
     prefs = {
+      ...prefs,
       globalPttEnabled: nextEnabled,
       shortcuts: merged,
     }
@@ -621,15 +657,30 @@ export function createShortcutManager({
     if (suspended === want) return suspended
     suspended = want
     if (suspended) unregisterAllCustom()
-    else applyRegistrations()
+    else {
+      applyRegistrations()
+      onChange?.(status())
+    }
     return suspended
   }
 
   return {
     status,
+    setHotkey,
     update,
     reset,
     setSuspended,
+    setControlNumbersActive(active) {
+      if (controlNumbersActive === active) return
+      controlNumbersActive = active
+      if (active) applyRegistrations()
+      else {
+        if (registeredBySlot.controlNumbers) globalShortcut.unregister(registeredBySlot.controlNumbers)
+        registeredBySlot.controlNumbers = ''
+        osConflicts.controlNumbers = false
+      }
+      onChange?.(status())
+    },
     isSuspended: () => suspended,
     unregisterAll: unregisterAllCustom,
     reapply: applyRegistrations,

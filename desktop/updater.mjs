@@ -1,5 +1,6 @@
 // Lightweight desktop updater: HTTPS manifest + streaming SHA-256 check + safe post-quit swap.
 import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   accessSync,
@@ -21,6 +22,8 @@ import {
 import { lstat, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+const DEB_HELPER = '/usr/lib/open-skydive/install-update'
+const PKEXEC = '/usr/bin/pkexec'
 const DEFAULT_REPO = 'Valen-Team/open-skydive'
 const DEFAULT_BASE_URL = `https://github.com/${DEFAULT_REPO}/releases`
 const VERSION_RE = /^\d+\.\d+\.\d+$/
@@ -33,6 +36,9 @@ const IDLE_TIMEOUT_MS = 30000
 const AUTO_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 const STARTUP_DELAY_MS = 15000
 const USER_AGENT = 'open-skydive-updater'
+// Match our notarized Developer ID app, not just any valid (or ad hoc) signature.
+const MAC_REQUIREMENT = 'identifier "org.valenteam.open-skydive" and anchor apple generic' +
+  ' and certificate leaf[subject.OU] = "763Q4QSXXM" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 
 export function compareVersions(left, right) {
   if (!VERSION_RE.test(left) || !VERSION_RE.test(right)) {
@@ -76,6 +82,13 @@ export function resolveMacBundlePath(execPath) {
   return normalized.slice(0, idx + 4)
 }
 
+export function detectAppRuntime(root, isPackaged, runtime = process) {
+  // The installed macOS app retains the Electron executable name.
+  const macBundle = runtime.platform === 'darwin' && !runtime.defaultApp && root === join(runtime.resourcesPath, 'app')
+    ? resolveMacBundlePath(runtime.execPath) : null
+  return { macBundle, isPackaged: isPackaged || Boolean(macBundle) }
+}
+
 export function detectInstallTarget({
   platform = process.platform,
   arch = process.arch,
@@ -105,7 +118,7 @@ export function detectInstallTarget({
     const installRoot = dirname(execPath)
     const canInstallInPlace = Boolean(isPackaged && /\.exe$/i.test(execPath) && isWritable(installRoot, access))
     return {
-      assetKey: 'win32-x64-exe',
+      assetKey: 'win32-x64-installer',
       canInstallInPlace,
       targetPath: execPath,
       installRoot,
@@ -113,6 +126,17 @@ export function detectInstallTarget({
   }
   if (platform === 'linux' && arch === 'x64') {
     const installRoot = dirname(execPath)
+    if (isPackaged && execPath === '/opt/open-skydive/open-skydive') {
+      // The DEB owns this directory. Never replace it with a portable archive.
+      let canInstallInPlace = false
+      try {
+        access(PKEXEC, constants.X_OK)
+        access(DEB_HELPER, constants.X_OK)
+        const helper = stat(DEB_HELPER)
+        canInstallInPlace = helper.uid === 0 && !(helper.mode & 0o022)
+      } catch {}
+      return { assetKey: 'linux-x64-deb', canInstallInPlace, installRoot, targetPath: execPath }
+    }
     let setuidSandbox = false
     try {
       setuidSandbox = (stat(join(installRoot, 'chrome-sandbox')).mode & 0o4000) !== 0
@@ -140,9 +164,29 @@ export function detectInstallTarget({
 
 function canonicalAssetName(assetKey, version) {
   if (assetKey === 'darwin-arm64-dmg') return `Open-Skydive-${version}-mac-arm64.dmg`
-  if (assetKey === 'win32-x64-exe') return `Open-Skydive-${version}-windows-x64.exe`
+  if (assetKey === 'win32-x64-installer') return `Open-Skydive-${version}-windows-x64.exe`
+  if (assetKey === 'linux-x64-deb') return `open-skydive_${version}_amd64.deb`
   if (assetKey === 'linux-x64-tar') return 'open-skydive-linux-x64.tar.gz'
   return null
+}
+
+function offlineRelease(filePath, assetKey, currentVersion) {
+  const path = join(dirname(filePath), 'latest.json')
+  let manifest
+  try {
+    const info = lstatSync(path)
+    if (info.isFile() && info.size <= MAX_METADATA_BYTES) manifest = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {}
+  if (!manifest) throw Error('请将同一官方版本的 latest.json 和更新包放在同一文件夹')
+  const { version, tag } = manifest
+  if (typeof version !== 'string' || !VERSION_RE.test(version) || tag !== `v${version}` ||
+      compareVersions(version, currentVersion) <= 0) throw Error('无效的离线更新版本号')
+  const name = canonicalAssetName(assetKey, version)
+  const entry = manifest.assets?.[assetKey]
+  if (!name || entry?.name !== name || basename(filePath) !== name) throw Error('离线更新包与当前平台或版本不符')
+  const expected = typeof entry.sha256 === 'string' ? entry.sha256.toLowerCase() : ''
+  if (!DIGEST_RE.test(expected)) throw Error('离线更新包缺少有效的 SHA-256 校验值')
+  return { version, name, expected }
 }
 
 export async function fileSha256(file) {
@@ -555,6 +599,9 @@ export function createUpdater({
   idleTimeoutMs = IDLE_TIMEOUT_MS,
   maxUpdateBytes = MAX_UPDATE_BYTES,
   onStatus,
+  canRestart = () => true,
+  isPromptOpen = () => false,
+  relaunch,
   quit = () => {},
 } = {}) {
   if (!VERSION_RE.test(currentVersion)) throw Error('Invalid currentVersion: ' + currentVersion)
@@ -590,25 +637,37 @@ export function createUpdater({
   const pendingUpgradeFile = join(directory, 'pending-upgrade.json')
   const updatesDir = join(directory, 'updates')
 
+  const systemDeb = target.assetKey === 'linux-x64-deb'
+  const canImportOffline = Boolean(target.canInstallInPlace && !systemDeb && target.assetKey)
+  const defaultAutoCheck = Boolean(isPackaged && target.assetKey && !customBase && sources.length === 1)
+  let debInstalled = false
+  let autoCheckSaveFailed = false
+
   function readPrefs() {
     try {
       const parsed = JSON.parse(readFileSync(prefsFile, 'utf8'))
       return {
-        autoCheck: typeof parsed?.autoCheck === 'boolean' ? parsed.autoCheck : false,
+        autoCheck: typeof parsed?.autoCheck === 'boolean' ? parsed.autoCheck : defaultAutoCheck,
         lastCheckedAt: Number.isFinite(parsed?.lastCheckedAt) ? parsed.lastCheckedAt : 0,
+        reminder: parsed?.reminder,
       }
     } catch {
-      return { autoCheck: false, lastCheckedAt: 0 }
+      return { autoCheck: defaultAutoCheck, lastCheckedAt: 0 }
     }
   }
 
   function writePrefs(next) {
+    const temp = join(directory, `.updater-${randomUUID()}.tmp`)
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 })
-      const temp = join(directory, `.updater-${randomUUID()}.tmp`)
       writeFileSync(temp, JSON.stringify(next) + '\n', { mode: 0o600 })
       renameSync(temp, prefsFile)
-    } catch {}
+      autoCheckSaveFailed = false
+      return true
+    } catch {
+      try { rmSync(temp, { force: true }) } catch {}
+      return false
+    }
   }
 
   function reconcilePendingUpgrade() {
@@ -669,13 +728,16 @@ export function createUpdater({
     error: '',
     autoCheck: prefs.autoCheck,
     canInstallInPlace: target.canInstallInPlace,
+    canImportOffline,
     sourceId: activeSourceId,
     resumable: false,
     lastUpgrade: initialUpgrade,
   }
+  let offer = null
   let downloadedFile = ''
   let expectedSha256 = ''
   let inflight = null
+  let importing = false
   let checkController = null
   let cancelledByUser = false
   let applying = null
@@ -685,7 +747,18 @@ export function createUpdater({
   let periodicTimer = null
 
   function snapshotState() {
-    return { ...state, ...(state.lastUpgrade ? { lastUpgrade: { ...state.lastUpgrade } } : {}) }
+    const reminder = prefs.reminder
+    const muted = reminder && reminder.version === offer?.version &&
+      (reminder.at === null || reminder.at > Date.now())
+    return {
+      ...state,
+      autoCheckSaveFailed,
+      automaticOffer: Boolean(offer && prefs.autoCheck && !muted),
+      offerId: offer?.id ?? null,
+      canDownload: Boolean(offer?.asset && target.canInstallInPlace),
+      requiresAuthorization: systemDeb && !debInstalled && target.canInstallInPlace,
+      ...(state.lastUpgrade ? { lastUpgrade: { ...state.lastUpgrade } } : {}),
+    }
   }
 
   function emit(patch) {
@@ -804,8 +877,9 @@ export function createUpdater({
   }
 
   async function check(options = {}) {
-    if (disposed || applying || restarting) return snapshotState()
+    if (disposed || importing || applying || restarting || debInstalled) return snapshotState()
     if (inflight) return inflight
+    offer = null
     const resume = options?.resume ?? defaultResume
     const minSpeedBytesPerSecond = options?.minSpeedBytesPerSecond ?? defaultMinSpeed
     const slowGraceMs = options?.slowGraceMs ?? defaultSlowGraceMs
@@ -816,7 +890,7 @@ export function createUpdater({
     inflight = (async () => {
       emit({ phase: 'checking', error: '', progress: null, sourceId: candidates[0].id })
       let lastAssetName = ''
-      let pinnedRelease
+      let pinnedRelease = options.confirmedRelease
       try {
         let lastError = null
         for (let idx = 0; idx < candidates.length; idx++) {
@@ -845,7 +919,10 @@ export function createUpdater({
                 resumable: false,
               })
             }
-            if (!target.canInstallInPlace || !latest.asset) {
+            if (systemDeb && (source.baseHref !== DEFAULT_BASE_URL ||
+                latest.asset?.name !== canonicalAssetName(target.assetKey, latest.version))) latest.asset = null
+            if (options.notifyOnly || !target.canInstallInPlace || !latest.asset) {
+              if (options.notifyOnly) offer = { ...latest, id: randomUUID() }
               downloadedFile = ''
               expectedSha256 = ''
               return emit({
@@ -982,12 +1059,11 @@ export function createUpdater({
     return snapshotState()
   }
 
-  async function importOfflineUpdate({ filePath, version, expectedSha256: expectedDigest } = {}) {
+  async function importOfflineUpdate({ filePath } = {}) {
     if (disposed || applying || restarting) return snapshotState()
-    if (!target.canInstallInPlace) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
-    if (!VERSION_RE.test(String(version || '')) || compareVersions(version, currentVersion) <= 0) throw Error('无效的离线更新版本号')
-    const expected = String(expectedDigest || '').trim().toLowerCase()
-    if (!DIGEST_RE.test(expected)) throw Error('离线更新包缺少有效的 SHA-256 校验值')
+    if (inflight || importing) throw Error('请等待当前更新完成')
+    if (!canImportOffline) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
+    const { version, name, expected } = offlineRelease(filePath, target.assetKey, currentVersion)
     const info = lstatSync(filePath, { throwIfNoEntry: false })
     if (!info || info.isSymbolicLink() || !info.isFile() || info.size <= 0) {
       throw Error('离线更新包文件不存在或无效')
@@ -995,16 +1071,15 @@ export function createUpdater({
     if (info.size > maxUpdateBytes) throw Error('更新包体积超过安全上限')
 
     mkdirSync(updatesDir, { recursive: true, mode: 0o700 })
-    const name = canonicalAssetName(target.assetKey, version) || basename(filePath)
     const dest = join(updatesDir, name)
     const tempFile = `${dest}.offline-${randomUUID()}.tmp`
     const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
     let handle
     let received = 0
+    importing = true
     try {
       handle = await open(tempFile, 'w', 0o600)
-      for await (const chunk of stream) {
+      for await (const chunk of createReadStream(filePath)) {
         if (!chunk?.byteLength) continue
         if (received + chunk.byteLength > maxUpdateBytes) throw Error('更新包体积超过安全上限')
         let offset = 0
@@ -1021,16 +1096,18 @@ export function createUpdater({
       if (hash.digest('hex') !== expected) throw Error('更新包 SHA-256 校验未通过')
       renameSync(tempFile, dest)
     } catch (err) {
-      stream.destroy()
       await handle?.close().catch(() => {})
       await rm(tempFile, { force: true }).catch(() => {})
       throw err
+    } finally {
+      importing = false
     }
 
+    offer = null
     downloadedFile = dest
     expectedSha256 = expected
     return emit({
-      phase: target.canInstallInPlace ? 'ready' : 'available',
+      phase: 'ready',
       latestVersion: version,
       releaseUrl: '',
       progress: 100,
@@ -1044,16 +1121,26 @@ export function createUpdater({
     return emit({ lastUpgrade: null })
   }
 
+  function dismissOffer(skipVersion) {
+    if (!offer || disposed) return
+    const reminder = { version: offer.version, at: skipVersion ? null : Date.now() + AUTO_CHECK_INTERVAL_MS }
+    prefs = { ...prefs, reminder }
+    writePrefs(prefs)
+    startSchedule()
+    emit({})
+  }
+
   function setAutoCheck(enabled) {
     prefs = { ...prefs, autoCheck: Boolean(enabled) }
-    writePrefs(prefs)
+    // Honor the choice for this session even if it cannot be persisted.
+    autoCheckSaveFailed = !writePrefs(prefs)
     if (!prefs.autoCheck) stopSchedule()
     else if (shouldSchedule()) startSchedule()
     return emit({})
   }
 
   function finishRestart(child) {
-    child.unref()
+    child?.unref()
     restarting = true
     stopSchedule()
     emit({ phase: 'restarting', progress: 100, error: '' })
@@ -1076,7 +1163,16 @@ export function createUpdater({
 
   async function apply() {
     if (restarting) return { action: 'restarting' }
+    if (importing) return { action: 'deferred' }
     if (applying) return applying
+    if (disposed) return { action: 'cancelled' }
+    if (offer?.asset && target.canInstallInPlace) {
+      // Keep cancellation available during the download. Pin the version, name
+      // and digest the user accepted, even if /latest or a mirror changes.
+      const result = await check({ confirmedRelease: offer, resume: true })
+      if (disposed || result.phase === 'cancelled') return { action: 'cancelled' }
+      if (result.phase !== 'ready') throw Error(result.error || '请重新检查更新')
+    }
     applying = applyOnce()
     try {
       return await applying
@@ -1085,7 +1181,44 @@ export function createUpdater({
     }
   }
 
+  function restartDeb() {
+    if (disposed) return { action: 'cancelled' }
+    if (!canRestart()) return { action: 'deferred' }
+    relaunch(target.targetPath)
+    return finishRestart()
+  }
+
+  async function installDeb() {
+    // Pass an already opened file, never a user-controlled path, to the system
+    // helper. It authenticates its private copy against GitHub independently.
+    const file = await open(downloadedFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+    let code
+    try {
+      if (disposed) return { action: 'cancelled' }
+      if (!canRestart()) return { action: 'deferred' }
+      const child = spawnImpl(PKEXEC, [
+        '--disable-internal-agent', DEB_HELPER, state.latestVersion, expectedSha256,
+      ], { stdio: [file.fd, 'ignore', 'ignore'] })
+      ;[code] = await once(child, 'exit')
+    } catch {
+      // No graphical authorization agent or pkexec is unavailable.
+    } finally {
+      await file.close()
+    }
+    if (code === 126 || disposed) return { action: 'cancelled' }
+    if (code !== 0) {
+      emit({ phase: 'available', progress: null })
+      throw Error('系统更新失败，请从发布页手动安装')
+    }
+    debInstalled = true
+    writePendingUpgrade(state.latestVersion)
+    rmSync(downloadedFile, { force: true })
+    emit({ phase: 'ready' })
+    return restartDeb()
+  }
+
   async function applyOnce() {
+    if (debInstalled) return restartDeb()
     if (state.phase === 'available' && state.releaseUrl) {
       return { action: 'openExternal', url: state.releaseUrl }
     }
@@ -1100,6 +1233,10 @@ export function createUpdater({
       throw Error('更新包校验未通过，请重新检查更新')
     }
 
+    if (disposed) return { action: 'cancelled' }
+    // A task or microphone session may have started during the download/hash.
+    if (!canRestart()) return { action: 'deferred' }
+    if (systemDeb) return installDeb()
     if (platform === 'darwin') {
       const mountPoint = mkdtempSync(join(updatesDir, 'mount-'))
       const stagedApp = join(target.installRoot, `.Open Skydive.update-${pid}.app`)
@@ -1115,7 +1252,11 @@ export function createUpdater({
         execFileSyncImpl('ditto', [srcApp, stagedApp], { stdio: 'ignore' })
         execFileSyncImpl('hdiutil', ['detach', mountPoint, '-quiet'], { stdio: 'ignore' })
         mounted = false
-        execFileSyncImpl('codesign', ['--verify', '--strict', '--deep', stagedApp], { stdio: 'ignore' })
+        execFileSyncImpl('codesign', ['--verify', '--strict', '--deep', '-R=' + MAC_REQUIREMENT, stagedApp], { stdio: 'ignore' })
+        const version = execFileSyncImpl('plutil', [
+          '-extract', 'CFBundleShortVersionString', 'raw', join(stagedApp, 'Contents', 'Info.plist'),
+        ], { encoding: 'utf8' })
+        if (version.trim() !== state.latestVersion) throw Error('应用版本与更新清单不一致')
       } catch (e) {
         if (mounted) {
           try {
@@ -1137,15 +1278,25 @@ export function createUpdater({
           'old_pid="$1"; dest_app="$2"; staged_app="$3"; dmg_file="$4"; self_script="$5"',
           'i=0',
           'while [ "$i" -lt 120 ] && kill -0 "$old_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done',
+          'if kill -0 "$old_pid" 2>/dev/null; then rm -rf "$staged_app" "$self_script"; exit 1; fi',
           'bak="${dest_app}.bak.$$"',
           'rm -rf "$bak"',
           'if [ -d "$dest_app" ]; then mv "$dest_app" "$bak" || exit 1; fi',
           'if mv "$staged_app" "$dest_app"; then',
-          '  rm -rf "$bak" "$dmg_file" "$self_script"',
-          '  open "$dest_app" >/dev/null 2>&1 || true',
+          '  if open "$dest_app" >/dev/null 2>&1; then',
+          '    rm -rf "$bak" "$dmg_file" "$self_script"',
+          '  else',
+          '    if mv "$dest_app" "$staged_app" && mv "$bak" "$dest_app"; then',
+          '      rm -rf "$staged_app" "$self_script"',
+          '      open "$dest_app" >/dev/null 2>&1',
+          '    fi',
+          '    exit 1',
+          '  fi',
           'else',
-          '  [ -d "$bak" ] && mv "$bak" "$dest_app"',
-          '  rm -f "$self_script"',
+          '  if [ -d "$bak" ] && mv "$bak" "$dest_app"; then',
+          '    rm -rf "$staged_app" "$self_script"',
+          '    open "$dest_app" >/dev/null 2>&1',
+          '  fi',
           '  exit 1',
           'fi',
           '',
@@ -1231,11 +1382,25 @@ export function createUpdater({
       writeFileSync(
         helper,
         [
-          'param([int]$OldPid, [string]$Installer, [string]$ExpectedSha, [string]$TargetExe, [string]$InstallRoot, [string]$SelfScript)',
+          'param([int]$OldPid, [string]$Installer, [string]$ExpectedSha, [string]$TargetExe, [string]$InstallRoot, [string]$SelfScript, [switch]$Launch)',
           '$ErrorActionPreference = "Stop"',
+          'if ($Launch) {',
+          '  $paths = @($SelfScript, $OldPid, $Installer, $ExpectedSha, $TargetExe, $InstallRoot, $SelfScript)',
+          `  $quoted = $paths | ForEach-Object { '"{0}"' -f $_ }`,
+          '  $params = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File") + $quoted',
+          '  Start-Process -FilePath (Join-Path $PSHOME "powershell.exe") -ArgumentList $params -WindowStyle Hidden',
+          '  exit 0',
+          '}',
           'try {',
           '  Wait-Process -Id $OldPid -Timeout 30 -ErrorAction SilentlyContinue',
-          '  $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant()',
+          '  if (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) { throw "Application is still running" }',
+          // Windows PowerShell may inherit a module path without Get-FileHash.
+          '  $sha = [System.Security.Cryptography.SHA256]::Create()',
+          '  try {',
+          '    $file = [System.IO.File]::OpenRead($Installer)',
+          '    try { $hash = [BitConverter]::ToString($sha.ComputeHash($file)).Replace("-", "").ToLowerInvariant() }',
+          '    finally { $file.Dispose() }',
+          '  } finally { $sha.Dispose() }',
           '  if ($hash -ne $ExpectedSha) { throw "SHA-256 mismatch" }',
           '  $proc = Start-Process -FilePath $Installer -ArgumentList "/S /D=$InstallRoot" -Wait -PassThru',
           '  if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $TargetExe)) {',
@@ -1262,6 +1427,7 @@ export function createUpdater({
             'Hidden',
             '-File',
             helper,
+            '-Launch',
             String(pid),
             downloadedFile,
             expectedSha256,
@@ -1269,8 +1435,12 @@ export function createUpdater({
             installRoot,
             helper,
           ],
-          { detached: true, stdio: 'ignore', windowsHide: true },
+          { stdio: 'ignore', windowsHide: true, timeout: 15000 },
         )
+        // Detached PowerShell can exit 0 without reading -File. An attached
+        // launcher must start the independent worker before Electron quits.
+        const [code] = await once(child, 'exit')
+        if (code !== 0) throw Error('无法启动 Windows 更新程序')
         return finishRestart(child)
       } catch (e) {
         rmSync(helper, { force: true })
@@ -1297,16 +1467,21 @@ export function createUpdater({
   function startSchedule() {
     stopSchedule()
     if (!shouldSchedule()) return
-    const due = Date.now() - prefs.lastCheckedAt >= AUTO_CHECK_INTERVAL_MS
+    // Later starts a full day at dismissal, even if the window was idle for hours.
+    const reminderAt = prefs.reminder?.at
+    const dueAt = reminderAt > prefs.lastCheckedAt ? reminderAt : prefs.lastCheckedAt + AUTO_CHECK_INTERVAL_MS
+    const scheduledCheck = () => {
+      // A new offer would invalidate the choice in an open dialog.
+      if (!shouldSchedule() || isPromptOpen() || state.phase === 'ready') return
+      void check({ notifyOnly: true })
+    }
     startupTimer = setTimeout(() => {
       startupTimer = null
-      if (prefs.autoCheck) void check()
-    }, due ? STARTUP_DELAY_MS : Math.max(STARTUP_DELAY_MS, AUTO_CHECK_INTERVAL_MS - (Date.now() - prefs.lastCheckedAt)))
+      periodicTimer = setInterval(scheduledCheck, AUTO_CHECK_INTERVAL_MS)
+      periodicTimer.unref?.()
+      scheduledCheck()
+    }, Math.max(STARTUP_DELAY_MS, dueAt - Date.now()))
     startupTimer.unref?.()
-    periodicTimer = setInterval(() => {
-      if (prefs.autoCheck) void check()
-    }, AUTO_CHECK_INTERVAL_MS)
-    periodicTimer.unref?.()
   }
 
   function dispose() {
@@ -1330,6 +1505,7 @@ export function createUpdater({
     setSource,
     acknowledgeUpgrade,
     setAutoCheck,
+    dismissOffer,
     startSchedule,
     dispose,
   }

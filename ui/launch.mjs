@@ -95,7 +95,19 @@ export function formatCodexProgress(progress, isEn = en) {
 }
 
 export function confirmCodexLogin() {
-  return window.confirm(t('登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？'))
+  return window.confirm(t('登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。如果原有 Codex 配置无法使用，则只登录本应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？'))
+}
+
+export function codexConnectionError(info) {
+  const cli = ['Codex CLI', info?.cliVersion].filter(Boolean).join(' ')
+  if (info?.check === 'app-server') {
+    const advice = info.binarySource === 'env'
+      ? pick('Update or unset SKYDIVE_CODEX_PATH.', '请更新或取消设置 SKYDIVE_CODEX_PATH。', 'Actualiza o elimina SKYDIVE_CODEX_PATH.')
+      : pick('Update Codex CLI or prepare the official component.', '请更新 Codex CLI 或准备官方登录组件。', 'Actualiza Codex CLI o prepara el componente oficial.')
+    return cli + pick(' could not start its local app-server. ', ' 无法启动本机 app-server。', ' no pudo iniciar el app-server local. ') + advice
+  }
+  const message = probeMessage(info?.code || 'network', 'codex')
+  return info?.check ? cli + ' · ' + info.check + ' · ' + message : message
 }
 
 export function codexPrepareErrorMessage(code) {
@@ -583,6 +595,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     codexLoginConfirmed = false
     document.body.classList.toggle('standby', compact)
     $('welcome').hidden = name !== 'welcome'
+    $('welcomeSetupJourney').hidden = name !== 'welcome' && name !== 'tools'
     $('launchTrial').hidden = name !== 'trial'
     $('launchAudio').hidden = name !== 'voice'
     $('launchDesktop').hidden = !compact && name !== 'desktop'
@@ -993,7 +1006,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
 
     if (!info.isolated) {
       status.dataset.error = 'yes'
-      status.textContent = probeMessage(info.code || 'codexIsolation', 'codex')
+      status.textContent = codexConnectionError(info)
+      prepBox.hidden = info.check !== 'app-server' || info.binarySource === 'env'
       reuseBox.hidden = true
       testBox.hidden = true
       applyBox.hidden = true
@@ -1132,7 +1146,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
       } else if (outcome?.code === 'cancelled') {
         codexLoginNotice = { message: t('已取消 Codex 登录。') }
       } else {
-        codexLoginNotice = { error: true, message: probeMessage(outcome?.code || 'codexUnauthenticated', 'codex') }
+        codexLoginNotice = { error: true, message: codexConnectionError(outcome) }
       }
     } catch (e) {
       if (version === codexStatusVersion) codexLoginNotice = { error: true, message: connectionMessage(e.message) }
@@ -1691,12 +1705,12 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     if (!voiceState) return
     const loading = voiceState === 'loading' || voiceState === 'importing'
     const failed = voiceState === 'failed' || voiceState === 'importFailed'
-    $('launchVoice').hidden = caps.voice || loading || !caps.canInstallVoice
+    $('launchVoice').hidden = caps.voice || voiceState === 'importing' || !caps.canInstallVoice
     $('launchImportVoice').hidden = caps.voice || loading || !caps.canInstallVoice
-    $('launchVoice').textContent = voiceState === 'failed' ? t('重新下载') : pick('Download', t('下载语音包'), 'Descargar') + ' · ' + sizeLabel
-    $('launchVoice').title = t('从 GitHub 下载，仅用文字可跳过')
+    $('launchVoice').textContent = voiceState === 'loading' ? t('取消') : voiceState === 'failed' ? t('重新下载') : pick('Download', t('下载语音包'), 'Descargar') + ' · ' + sizeLabel
+    $('launchVoice').title = t(voiceState === 'loading' ? '取消' : '从 GitHub 下载，仅用文字可跳过')
     $('launchImportVoice').title = t('选择本地已下载的 .tar.bz2 语音归档，校验 SHA-256 后离线安装')
-    $('launchVoiceState').hidden = !$('launchVoice').hidden && !failed
+    $('launchVoiceState').hidden = !$('launchVoice').hidden && !failed && !loading
     $('launchVoiceState').textContent = t(
       caps.voice
         ? '已就绪'
@@ -2035,7 +2049,6 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
   $('launchFallbackTrial').onclick = openTrial
   $('launchDemo').onclick = $('voiceTry').onclick = $('launchPractice').onclick = (event) => {
     show(false)
-    if (caps.macOnboarding) void call('macSurface', 'studio')
     practice(event.currentTarget === $('launchDemo'))
   }
 

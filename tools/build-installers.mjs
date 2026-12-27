@@ -20,6 +20,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { modelName } from '../desktop/speech.mjs'
 import { root, manifest, sha256, stageApp, verifyElectron } from './stage-app.mjs'
@@ -39,6 +40,21 @@ export function macosInfoPlistStrings(version = manifest.version, id = 'org.vale
     NSRemindersUsageDescription: 'Create reminders that you review and approve in Open Skydive.',
     NSRemindersFullAccessUsageDescription:
       'List your reminder lists, check for duplicates, and create reminders that you review and approve in Open Skydive.',
+  }
+}
+
+// hdiutil create sometimes fails with "Resource busy" on the CI runner.
+export async function createDmg(exec, payload, dmg, wait = 5000) {
+  const args = ['create', '-ov', '-volname', 'Open Skydive', '-srcfolder', payload, '-fs', 'HFS+', '-format', 'UDZO', dmg]
+  for (let left = 2; ; left--) {
+    try {
+      // stderr is captured to read the reason. Node also puts it in the error message.
+      return exec('hdiutil', args, { stdio: ['inherit', 'inherit', 'pipe'] })
+    } catch (e) {
+      if (!left || !/Resource busy/i.test(e.message)) throw e
+      console.warn('hdiutil is busy, trying again')
+      await delay(wait)
+    }
   }
 }
 
@@ -280,18 +296,7 @@ async function runCli() {
     const dmg = base + '-mac-arm64.dmg'
     symlinkSync('/Applications', join(payload, 'Applications'))
     try {
-      exec('hdiutil', [
-        'create',
-        '-volname',
-        'Open Skydive',
-        '-srcfolder',
-        payload,
-        '-fs',
-        'HFS+',
-        '-format',
-        'UDZO',
-        join(dir, dmg),
-      ])
+      await createDmg(exec, payload, join(dir, dmg))
       exec('hdiutil', ['verify', join(dir, dmg)])
     } catch (e) {
       if (signedMac) throw e
@@ -377,6 +382,7 @@ async function runCli() {
       ].join('\n'),
       0o755,
     )
+    write(join(tree, 'usr/lib/open-skydive/install-update'), readFileSync(join(root, 'tools/install-update.py')), 0o755)
     mkdirSync(join(tree, 'usr/bin'), { recursive: true })
     symlinkSync('/opt/open-skydive/open-skydive', join(tree, 'usr/bin/open-skydive'))
     copy(icon, join(tree, 'usr/share/icons/hicolor/512x512/apps/open-skydive.png'))
@@ -406,8 +412,8 @@ async function runCli() {
         'Priority: optional',
         'Maintainer: Valen Team <Valen-Team@users.noreply.github.com>',
         'Homepage: https://github.com/Valen-Team/open-skydive',
-        'Depends: libc6, libgtk-3-0 | libgtk-3-0t64, libnss3, libx11-6, libxtst6, libxss1, libgbm1, libasound2 | libasound2t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libdbus-1-3, libnspr4',
-        'Recommends: tesseract-ocr, tesseract-ocr-eng, bzip2, tar',
+        'Depends: python3, python3-venv, ca-certificates, libc6, libgtk-3-0 | libgtk-3-0t64, libnss3, libx11-6, libxtst6, libxss1, libgbm1, libasound2 | libasound2t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libdbus-1-3, libnspr4',
+        'Recommends: pkexec, tesseract-ocr, tesseract-ocr-eng, bzip2, tar',
         'Description: Desktop control with local voice and optional model assistance',
         ' Open Skydive supports practice, screen annotation, local speech and',
         ' reviewed desktop actions. Desktop control on Linux requires X11.',

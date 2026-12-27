@@ -41,6 +41,8 @@ export const keys = new Set([
 export const ocrTarget = Symbol('OCR target')
 export const observedLabel = Symbol('observed label')
 export const axTarget = Symbol('AX target')
+// Set on an answer that a model wrote, so it is not taken for a text of the app.
+export const modelText = Symbol('model text')
 // Only the local decision provider binding can grant these to a proposal.
 export const lowRiskClick = Symbol('Low-risk click')
 export const actionRisk = Symbol('Action risk')
@@ -370,6 +372,50 @@ export function isMetadataAction(input) {
     Object.keys(input).every((key) => key === 'name' || key === 'text')
 }
 
+// Normalize model shorthand before the usual target resolution and action validation.
+const WRAPPED_NAME_FIELDS = ['action', 'type', 'verb', 'event', 'command']
+const KNOWN_ACTION_NAMES = new Set([
+  'move', 'click', 'doubleClick', 'rightClick', 'clear', 'drag', 'arrow', 'draw',
+  'mark', 'scroll', 'type', 'key', 'wait', 'movePanel', 'done',
+])
+function namedAction(name, fields) {
+  for (const field of Object.keys(fields)) {
+    if (name === 'key' && field === 'key') continue
+    if (field === 'name' || WRAPPED_NAME_FIELDS.includes(field) || KNOWN_ACTION_NAMES.has(field))
+      throw Error('动作格式无效')
+  }
+  return { name, ...fields }
+}
+
+export function normalizeActionShape(input) {
+  if (!input || typeof input !== 'object' || Object.hasOwn(input, 'name')) return input
+  // A string in "type" names a command. Never type that string into the app.
+  for (const field of WRAPPED_NAME_FIELDS) {
+    const v = input[field]
+    if (typeof v === 'string' && v.trim()) {
+      const { [field]: _drop, ...rest } = input
+      return namedAction(v, rest)
+    }
+  }
+  // A verb used as the key can have sibling metadata, never a second payload.
+  const verbs = Object.keys(input).filter((k) => KNOWN_ACTION_NAMES.has(k))
+  if (verbs.length !== 1) return input
+  const [key] = verbs
+  const { [key]: v, ...meta } = input
+  for (const field of Object.keys(meta)) {
+    if (!['review', 'messageReview', 'note', 'expectedEffect'].includes(field) || Object.hasOwn(v ?? {}, field))
+      throw Error('动作格式无效')
+  }
+  if (v && typeof v === 'object' && !Array.isArray(v)) return namedAction(key, { ...v, ...meta })
+  if (typeof v === 'string' && v.trim()) {
+    if (key === 'key') return { name: 'key', key: v, ...meta }
+    if (key === 'done') return { name: key, text: v, ...meta }
+    if (pointerActions.has(key)) return { name: key, target: v, ...meta }
+  }
+  if (key === 'wait' && Number.isFinite(v)) return { name: 'wait', ms: v, ...meta }
+  return input
+}
+
 // Accept common shape names in model replies as overlays only. The public
 // action validator stays strict, and no alias can generate desktop input.
 function drawingAlias(raw) {
@@ -481,12 +527,15 @@ export function action(input) {
   if (input[ocrTarget]) a[ocrTarget] = input[ocrTarget]
   if (input[observedLabel]) a[observedLabel] = input[observedLabel]
   if (input[axTarget]) attachAxRef(a, input[axTarget])
-  return a
+  return input[modelText] ? markModelText(a) : a
 }
+
+const markModelText = (a) => Object.defineProperty(a, modelText, { value: true })
 
 // Resolve both the streamed proposal and the final plan against the same
 // local observation. Canvas `controls` and desktop `axContext` stay isolated.
 export function modelAction(input, controls, axContext, mapCanvas) {
+  input = normalizeActionShape(input)
   if (!input || typeof input !== 'object' || typeof input.name !== 'string') throw Error('动作格式无效')
   if (axContext != null && !isAxContext(axContext)) throw Error('无效的无障碍观测上下文')
   const ax = axContext ?? (isAxContext(controls) ? controls : null)
@@ -545,7 +594,8 @@ export function modelAction(input, controls, axContext, mapCanvas) {
     }
     throw Error('动作包含不支持或未解析的目标标识')
   }
-  return action(input)
+  const written = input.name === 'done' ? input.text : input.shape === 'label' && input.label
+  return written ? markModelText(action(input)) : action(input)
 }
 
 export function parseResult(response, controls, axContext, mapCanvas) {

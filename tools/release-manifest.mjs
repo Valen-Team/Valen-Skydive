@@ -14,7 +14,9 @@ export function releaseAssetNames(version) {
   return {
     'darwin-arm64-dmg': `Open-Skydive-${version}-mac-arm64.dmg`,
     'darwin-arm64-pkg': `Open-Skydive-${version}-mac-arm64.pkg`,
-    'win32-x64-exe': `Open-Skydive-${version}-windows-x64.exe`,
+    // 0.6.5 and earlier look for win32-x64-exe, then quit without installing it.
+    // Without that key they open the release page instead.
+    'win32-x64-installer': `Open-Skydive-${version}-windows-x64.exe`,
     'linux-x64-deb': `open-skydive_${version}_amd64.deb`,
     'linux-x64-tar': 'open-skydive-linux-x64.tar.gz',
   }

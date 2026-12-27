@@ -35,6 +35,7 @@ test('buildReleaseManifest generates latest.json, SHA256SUMS.txt and Homebrew ca
 
     assert.equal(latest.version, '0.7.0')
     assert.equal(latest.tag, 'v0.7.0')
+    assert.equal(latest.assets['win32-x64-exe'], undefined)
     assert.equal(latest.assets['darwin-arm64-dmg'].sha256, hexSha('payload-darwin-arm64-dmg'))
     assert.equal(latest.assets['standalone-html'].sha256, hexSha('<!doctype html><title>demo</title>'))
     assert.ok(existsSync(join(dir, 'latest.json')))
@@ -51,7 +52,7 @@ test('buildReleaseManifest generates latest.json, SHA256SUMS.txt and Homebrew ca
     assert.match(sums, /latest\.json/)
 
     // Corrupting a .sha256 sidecar must fail release generation.
-    writeFileSync(join(dir, names['win32-x64-exe'] + '.sha256'), `${'0'.repeat(64)}  ${names['win32-x64-exe']}\n`)
+    writeFileSync(join(dir, names['win32-x64-installer'] + '.sha256'), `${'0'.repeat(64)}  ${names['win32-x64-installer']}\n`)
     await assert.rejects(() => buildReleaseManifest({ dir, version: '0.7.0' }), /Checksum sidecar mismatch/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -102,13 +103,13 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
   assert.ok(authIdx > 0 && outputIdx > authIdx, 'windows job must emit installer_sha256 only after Authenticode check')
   assert.match(releaseJob, /VERIFIED_WINDOWS_SHA256:\s*\$\{\{\s*needs\.windows\.outputs\.installer_sha256\s*\}\}/)
   assert.match(releaseJob, /--require-sidecars/)
-  assert.match(releaseJob, /--expected-sha256\s+"win32-x64-exe=\$\{VERIFIED_WINDOWS_SHA256\}"/)
+  assert.match(releaseJob, /--expected-sha256\s+"win32-x64-installer=\$\{VERIFIED_WINDOWS_SHA256\}"/)
 
   // Simulate downloading from an artifact store where unsigned and signed Windows artifacts share the exact EXE filename.
   const dir = mkdtempSync(join(tmpdir(), 'skydive-release-isolation-'))
   try {
     const names = releaseAssetNames('0.7.0')
-    const winExeName = names['win32-x64-exe']
+    const winExeName = names['win32-x64-installer']
     const unsignedBytes = Buffer.from('unsigned-intermediate-windows-installer')
     const signedBytes = Buffer.from('authenticode-signed-windows-installer')
     const unsignedSha = hexSha(unsignedBytes)
@@ -149,10 +150,10 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
       dir: outDir,
       version: '0.7.0',
       requireSidecars: true,
-      expectedSha256: { 'win32-x64-exe': signedSha },
+      expectedSha256: { 'win32-x64-installer': signedSha },
     })
-    assert.equal(latest.assets['win32-x64-exe'].sha256, signedSha)
-    assert.notEqual(latest.assets['win32-x64-exe'].sha256, unsignedSha)
+    assert.equal(latest.assets['win32-x64-installer'].sha256, signedSha)
+    assert.notEqual(latest.assets['win32-x64-installer'].sha256, unsignedSha)
 
     // 2. CLI invocation with --require-sidecars and --expected-sha256 succeeds on the verified directory.
     await runFile(
@@ -164,7 +165,7 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
         '0.7.0',
         '--require-sidecars',
         '--expected-sha256',
-        `win32-x64-exe=${signedSha}`,
+        `win32-x64-installer=${signedSha}`,
       ],
       { encoding: 'utf8' },
     )
@@ -177,7 +178,7 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
           dir: outDir,
           version: '0.7.0',
           requireSidecars: true,
-          expectedSha256: { 'win32-x64-exe': signedSha },
+          expectedSha256: { 'win32-x64-installer': signedSha },
         }),
       /Checksum sidecar mismatch/,
     )
@@ -190,7 +191,7 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
           dir: outDir,
           version: '0.7.0',
           requireSidecars: true,
-          expectedSha256: { 'win32-x64-exe': signedSha },
+          expectedSha256: { 'win32-x64-installer': signedSha },
         }),
       /Expected SHA-256 mismatch/,
     )
@@ -204,7 +205,7 @@ test('installers.yml isolates final release artifacts from unsigned Windows inte
           dir: outDir,
           version: '0.7.0',
           requireSidecars: true,
-          expectedSha256: { 'win32-x64-exe': signedSha },
+          expectedSha256: { 'win32-x64-installer': signedSha },
         }),
       /Missing required checksum sidecar/,
     )
@@ -418,8 +419,8 @@ test('scripts/install.ps1 resolves latest.json, handles trailing-slash tag redir
   const scriptText = readFileSync(script, 'utf8')
   assert.match(scriptText, /\$req\.Timeout\s*=\s*\d+/, 'HttpWebRequest must configure an explicit Timeout')
 
-  const assetName080 = releaseAssetNames('0.8.0')['win32-x64-exe']
-  const assetName050 = releaseAssetNames('0.5.0')['win32-x64-exe']
+  const assetName080 = releaseAssetNames('0.8.0')['win32-x64-installer']
+  const assetName050 = releaseAssetNames('0.5.0')['win32-x64-installer']
   const goodSha = hexSha(Buffer.from('verified-win-installer-bytes'))
   let manifestPayload = null
 
@@ -469,7 +470,7 @@ test('scripts/install.ps1 resolves latest.json, handles trailing-slash tag redir
       version: '0.8.0',
       tag: 'v0.8.0',
       assets: {
-        'win32-x64-exe': { name: assetName080, url: validUrl, sha256: goodSha },
+        'win32-x64-installer': { name: assetName080, url: validUrl, sha256: goodSha },
       },
     }
     const { stdout: outManifest } = await runPs1(['-DryRun'], { SKYDIVE_RELEASE_BASE_URL: baseUrl })
@@ -502,7 +503,7 @@ test('scripts/install.ps1 resolves latest.json, handles trailing-slash tag redir
         version: '0.8.0',
         tag: 'v0.8.0',
         assets: {
-          'win32-x64-exe': { name: tc.name, url: tc.url, sha256: goodSha },
+          'win32-x64-installer': { name: tc.name, url: tc.url, sha256: goodSha },
         },
       }
       await assert.rejects(

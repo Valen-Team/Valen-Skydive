@@ -1,8 +1,8 @@
 # 第一次使用 Open Skydive
 
-[English](getting-started.md) · [下载 v0.6.5](../README.zh-CN.md#download) · [从源码运行](../README.zh-CN.md#build) · [MCP 指南](mcp.md)
+[English](getting-started.md) · [下载 v0.6.6](../README.zh-CN.md#download) · [从源码运行](../README.zh-CN.md#build) · [MCP 指南](mcp.md)
 
-> 本指南适用于 [Open Skydive v0.6.5](../README.zh-CN.md#download)。可以先在离线画布练习，再选择要共享的屏幕或区域。
+> 本指南适用于 [Open Skydive v0.6.6](../README.zh-CN.md#download)。可以先在离线画布练习，再选择要共享的屏幕或区域。
 
 ## 1. 离线改一张海报（免密钥、免权限）
 
@@ -237,7 +237,7 @@ node desktop/mcp.mjs --print-config claude
 - **无法控制窗口。** macOS 请在“隐私与安全性”中授予**辅助功能**与**录屏**权限。Windows 请使用普通权限窗口。Linux 请[检查桌面会话](#linux)。
 - **连接失败或本机模型被拒绝：** 检查网络、密钥、额度与模型权限；本机 Ollama / LM Studio 模型必须通过内置蓝方块测试图校验，纯文本模型会被拒绝。
 - **macOS 终端能运行 Codex，Open Skydive 却找不到。** 按 **⌘Q** 完全退出 Open Skydive。在能运行 `codex --version` 的终端执行 `open -a "Open Skydive" --env "PATH=$PATH" --env "SKYDIVE_CODEX_PATH=$(command -v codex)"`，再点击**刷新状态**。这样应用本次启动时就能沿用终端查找 Codex 和 Node.js 的路径。
-- **Codex 账号不可用。** 确认 CLI 已登录。需要时，在启动环境中指定 `SKYDIVE_CODEX_PATH`。无法验证只读隔离时，应用会阻止规划。
+- **Codex 账号不可用。** 确认 CLI 已登录。需要时，在启动环境中指定 `SKYDIVE_CODEX_PATH`。无法验证只读隔离时，应用会阻止规划。如果 Codex 配置使用了自定义服务商、profile 或应用无法关闭的 MCP，应用会使用独立的 Codex 登录，在应用内登录一次即可。
 - **定位不准：** 缩小共享工作区选区，同时保留目标周围的文字标签。
 - **语音包下载失败：** 默认从 GitHub 直连下载。如速度较慢，可设置 `SKYDIVE_GITHUB_MIRRORS=auto` 或[离线安装](packaging.md#optional-speech-pack)。
 
@@ -305,19 +305,11 @@ node desktop/mcp.mjs --print-config claude
 
 <a id="source-capabilities"></a>
 
-## 7. 源码版新增能力、数据去向、平台能力表与关闭方案
+## 7. v0.6.6 桌面功能、数据去向和平台支持
 
-> 第 1–6 节对应已发布的 **v0.6.5** 桌面安装包。本节能力位于**当前源码仓库**，尚未进入 v0.6.5 安装包。如需立即体验，请从源码克隆并启动：
->
-> ```sh
-> git clone https://github.com/Valen-Team/open-skydive.git
-> cd open-skydive
-> npm ci
-> npx install-electron
-> npm start
-> ```
+[v0.6.6 桌面安装包](../README.zh-CN.md#download) 包含以下功能。处理文档时，请先在设置中安装可选的运行环境。下方的 npm 命令适用于源码目录。
 
-### 源码版新增能力一览
+### 桌面功能一览
 
 - **按目标让权、自然改口与停滞恢复。** 任务进行中可直接用语音或文字追问、改口或切换任务，停止与否定始终最高优先级。可选开启**让权后自动倒计时恢复**（`autoResumeOnYield`，默认关闭），按 3 / 6 / 12 秒倒计时并在重新抓取最新画面后才建议下一步。连续无进展时自动暂停并给出阻塞提示与恢复建议。
 - **按应用隐私名单与敏感窗口遮挡。** 可将本机应用设为**允许（`allow`）**、**仅观察（`observe-only`，禁止真实输入）**或**排除（`exclude`）**。被排除应用的窗口矩形会在截图中自动遮挡，并同步阻断辅助功能、OCR、选中文本、实时共享与 MCP 桥接旁路；规则变更立即递增版本并取消受影响的待确认动作与缓存；无法可靠核验可见窗口时自动暂停共享。
@@ -336,7 +328,7 @@ node desktop/mcp.mjs --print-config claude
   所有输入文件只读复制到临时工作区，含宏文档（`.xlsm`/`.pptm`/VBA）禁止写入；写入操作会重开核验输出、展示变更预览，经用户确认后仅另存为新副本，绝不覆盖原件。
 - **本机私有 IPC MCP 桥接、断点续传更新与脱敏诊断。** 本机 MCP 自动发现默认改为用户私有 Unix domain socket（macOS/Linux）或命名管道（Windows），附带会话过期且不监听 TCP 端口；仅当显式设置 `SKYDIVE_MCP_PORT` 时沿用旧版回环 HTTP。语音包下载与程序更新支持中途取消、`Range` 断点续传、切源容灾与离线导入；**本地诊断**支持一键导出脱敏 JSON（自动遮蔽密钥、令牌、URL 凭据、邮箱、base64 截图与用户主目录路径）。
 
-### 数据去向一览（源码版）
+### 数据去向一览
 
 | 能力模块 | 默认留在本机的数据 | 仅在你主动连接云端模型/服务时发送 | 绝不自动外发 |
 | --- | --- | --- | --- |
@@ -348,7 +340,7 @@ node desktop/mcp.mjs --print-config claude
 | 本机私有 MCP 桥接 | 本机 Unix socket / 命名管道（`bridge.json` 仅当前系统账号可读写） | 仅当外部 MCP 客户端把工具结果发给其模型 | 设置 `SKYDIVE_MCP_BRIDGE_ONLY=1` 时不暴露未共享屏幕 |
 | 脱敏本地诊断 | 在本机生成并仅保存到你指定的文件 | 无（是否附到 Issue 由你决定） | API 密钥、Bearer/JWT 令牌、截图、用户目录路径 |
 
-### 平台能力表（源码版）
+### 平台能力表
 
 | 能力项 | macOS（Apple 芯片） | Windows（x64） | Linux（X11） | Linux（Wayland） | 浏览器离线 HTML |
 | --- | --- | --- | --- | --- | --- |

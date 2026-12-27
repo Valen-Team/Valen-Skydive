@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
- * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主。
+ * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主，限制首次体验在练习画布内。
  * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,6 +16,7 @@ import {
   isModelOutputError,
   lowRiskClick,
   observedLabel,
+  modelText,
   ocrTarget,
   resolveAxBinding,
   toPoint,
@@ -108,6 +109,17 @@ export const defaults = Object.freeze({
   observerLocalModel: '',
   experimentalAlignmentMode: 'baseline_veto',
 })
+
+// The setup demo is a fixed canvas annotation, never a renderer-supplied command.
+export async function openPractice(session, configure, trial) {
+  if (session.task) return { ok: false }
+  const { desktop, mode, guide, dryRun } = session.config
+  if (desktop || mode !== 'local' || guide || dryRun) await configure({ ...defaults })
+  if (session.config.desktop || session.config.mode !== 'local' || session.task) return { ok: false }
+  if (!trial) return { ok: true }
+  await session.submit('mark 500,500')
+  return { ok: session.state.phase === 'done' }
+}
 
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])
 const repeatableNavKeys = new Set(['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'tab', 'shift+tab'])
@@ -871,11 +883,14 @@ function buildRecordedStep(a, approvalContext, cfg, host) {
   // Never retain secret/password text or protected coordinates even in memory.
   if (sensitive) return { name: a.name, sensitiveFocused: true }
   const canvasTarget = !cfg.desktop ? findCanvasTargetAt(a, host.anchors?.()) : ''
+  // A positioned scroll targets the pointer, not necessarily the focused field.
+  const positionedScroll = cfg.desktop && a.name === 'scroll' && a.x != null
+  const recordedTarget = positionedScroll ? (approvalContext.observedLabel || approvalContext.ocrTarget) : target
   return {
     name: a.name,
-    ...(target ? { target } : canvasTarget ? { target: canvasTarget } : {}),
-    ...(role ? { role } : {}),
-    ...(context ? { context } : {}),
+    ...(recordedTarget ? { target: recordedTarget } : canvasTarget ? { target: canvasTarget } : {}),
+    ...(!positionedScroll && role ? { role } : {}),
+    ...(!positionedScroll && context ? { context } : {}),
     ...(canvasTarget ? { canvasTarget } : {}),
     ...(a.expectedEffect ? { expectedEffect: a.expectedEffect } : {}),
     ...(a.x != null && a.y != null ? { relativePos: { x: a.x, y: a.y } } : {}),
@@ -1228,7 +1243,10 @@ export class Session {
     if (this.task.awaitingRevision) return this.stop('修改未完成，请重新下令')
     if (this.task.backgroundBrowser) return this.stop('后台检索已中断，请重新发起')
     if (this.task.external) return this.stop('外部操作已中断，请重新下令')
-    if (this.task.live) return this.stop('实时语音操作已中断，请重新下令')
+    if (this.task.live) {
+      if (this.task.interruptedInput?.token && this.task.live.resumeInput) return this.task.live.resumeInput()
+      return this.stop('实时语音操作已中断，请重新下令')
+    }
     if (this.task.flow?.closed && !this.task.flow.finalText)
       return this.stop('语音步骤已中断，请重新下令')
     if (this.task.flow?.closed) {
@@ -1357,6 +1375,12 @@ export class Session {
       task.interruptedInput = null
       task.dispatchedAction = null
       task.dispatchedFocus = null
+      // An interrupted Live call is already cancelled. Never give the cloud
+      // planner another turn or replay the rest of its proposal.
+      if (task.live) {
+        this.stop('输入已核验，后续操作请重新下令')
+        return true
+      }
       // A fresh local plan would parse the original command and type it again.
       // Never replay pending shortcuts or send actions after a takeover.
       if (task.local && task.pending.some((step) => step.name !== 'done'))
@@ -1410,7 +1434,7 @@ export class Session {
       const id = ++this.seq
       const verifyInputAvailable = a.name === 'type' && this.config.desktop &&
         !this.config.dryRun && !this.config.guide && !grouped && !recoveryApproval && !isolatedApproval &&
-        !this.task?.live && !this.task?.external && !this.task?.workflow && !this.task?.flow &&
+        (!this.task?.live || typeof this.task.live.onInterruptedInput === 'function') && !this.task?.external && !this.task?.workflow && !this.task?.flow &&
         !messageReview && !this.task?.axContext?.sensitiveFocused && !containsSecretOrSensitive(a.text) && !needsDraftReview(a.text) &&
         typeof this.host.captureInputRecovery === 'function'
       const countdownMs = !verifyInputAvailable && !required && !backgroundApproval && !isolatedApproval && countdownAllowed && canCountdown(a, this.config) ? this.countdownMs : 0
@@ -1711,6 +1735,8 @@ export class Session {
   #submit(text, options, decision) {
     const { voice = false, voiceActivity, flow, route, live, budget, displayGoal, historyLabel } = options
     text = text.trim()
+    // A quick action also carries pasted text. "Do not click" in there is not said to the app.
+    const command = options.command?.trim() || text
     const paused = !live && this.task && this.state.phase === 'paused'
     if (!text || text.length > 2500)
       return paused ? this.#answerPaused('clarify', text) : this.stop('请输入 1 到 2500 个字符')
@@ -1732,8 +1758,8 @@ export class Session {
     }
     if (
       !live && !paused &&
-      ((this.config.desktop && withdrawnAddress(text)) ||
-        ((this.config.mode === 'local' || (voice && this.config.incremental)) && withdrawn(text)))
+      ((this.config.desktop && withdrawnAddress(command)) ||
+        ((this.config.mode === 'local' || (voice && this.config.incremental)) && withdrawn(command)))
     )
       return this.stop()
     const prev = this.task
@@ -2412,7 +2438,7 @@ export class Session {
           }
           if (resolved.status === 'pause') {
             const candidates = Array.isArray(resolved.candidates) ? resolved.candidates : null
-            if (resolved.reason === 'ambiguous_target' && candidates?.length) {
+            if (['ambiguous_target', 'confirm_scroll_target'].includes(resolved.reason) && candidates?.length) {
               wf.disambiguation = {
                 workflowId: wf.id,
                 workflowName: wf.name,
@@ -2786,13 +2812,17 @@ export class Session {
           const message = previewed.length && !a.controlPreview
             ? '预演完成（未执行真实输入）：' + previewed.join(' → ')
             : cleanDone
-          this.update('done', message, { dryRun: true, executed: false, previewed })
+          this.update('done', message, {
+            dryRun: true, executed: false, previewed,
+            ...(a[modelText] && message === cleanDone ? { fromModel: true } : {}),
+          })
         } else {
           const suggest = canSaveWorkflow && task.turn && task.verifiedTurn === task.turn &&
             !task.revisions && !task.live && !task.flow && !task.external && !cfg.guide &&
             (!cfg.desktop || (task.recordingApp && task.recordingApp === this.lastCompletedTask.appHint)) &&
             suggestWorkflow(this.workflowPatterns, this.lastCompletedTask)
           this.update('done', cleanDone, {
+            ...(a[modelText] ? { fromModel: true } : {}),
             ...(canSaveWorkflow ? { canSaveWorkflow: true } : {}),
             ...(suggest ? { suggestWorkflow: true } : {}),
           })
@@ -3256,7 +3286,9 @@ export class Session {
         }
         signal.throwIfAborted()
         dispatchEpoch = epoch
-      } : task.checkClick ? () => task.checkClick(signal) : undefined
+      } : task.checkClick ? () => task.checkClick(signal) :
+        a.name === 'scroll' && task.workflow?.stepMeta?.recheckFocus
+          ? () => task.workflow.stepMeta.recheckFocus() : undefined
       let verifyAx
       if (axClick) {
         const resolved = resolveAxBinding(a, task.axContext)

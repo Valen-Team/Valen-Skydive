@@ -70,18 +70,20 @@ Check the math and the active field before each approval. The sample stores its 
 
 ## Download and installation
 
-**Desktop release [v0.6.5](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.5)** includes local English and Mandarin speech recognition. Practice and local commands need no API key. To compare quotes on screen, [connect a vision model](#connections).
+**Desktop release [v0.6.6](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.6)** includes local English and Mandarin speech recognition. Practice and local commands need no API key. To compare quotes on screen, [connect a vision model](#connections).
 
-- **macOS · Apple silicon**　[DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-mac-arm64.pkg) — Both are signed and notarized. Allow [Screen Recording and Accessibility](docs/packaging.md#macos-first-launch) for desktop control.
-- **Windows · x64**　[EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-windows-x64.exe) — **Unsigned.** Windows may warn or block it. Check the [SHA-256 digest](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/SHA256SUMS.txt) before opening. Use non-elevated target windows.
-- **Linux · x64**　[DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/open-skydive_0.6.5_amd64.deb) · [Portable archive](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/open-skydive-linux-x64.tar.gz) — Use X11 with `libX11` and `libXtst` for full control. [Wayland](docs/getting-started.md#linux) defaults to annotations only.
+- **macOS · Apple silicon**　[DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg) — Both are signed and notarized. Allow [Screen Recording and Accessibility](docs/packaging.md#macos-first-launch) for desktop control.
+- **Windows · x64**　[EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe) — **Unsigned.** Windows may warn or block it. Check the [SHA-256 digest](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) before opening. Use non-elevated target windows.
+- **Linux · x64**　[DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb) · [Portable archive](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz) — Use X11 with `libX11` and `libXtst` for full control. [Wayland](docs/getting-started.md#linux) defaults to annotations only.
 
-[Checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/SHA256SUMS.txt) · [Signing and troubleshooting](docs/packaging.md) · [Release notes and other versions](https://github.com/Valen-Team/open-skydive/releases)
+[Checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) · [Signing and troubleshooting](docs/packaging.md) · [Release notes and other versions](https://github.com/Valen-Team/open-skydive/releases)
+
+**Upgrading from v0.6.5?** On Mac and Ubuntu DEB installations, install the matching package above manually. On Windows, choose **Check for updates → View release** in v0.6.5, then download and run the EXE. [Upgrade details](docs/packaging.md#one-line-install-homebrew-and-updates)
 
 <details>
 <summary>Install from a terminal or with Homebrew</summary>
 
-The shell and PowerShell installers fetch the latest release and verify its SHA-256 checksum. Homebrew uses the version pinned in the repository and may lag behind. Use the links above for v0.6.5.
+The shell and PowerShell installers fetch the latest release and verify its SHA-256 checksum. Homebrew uses the version pinned in the repository and may lag behind. Use the links above for v0.6.6.
 
 ```sh
 # macOS (Apple silicon) or Linux (x64)
@@ -142,7 +144,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 - **Local vision.** Run a vision model locally in Ollama or LM Studio, choose **Single**, and keep cloud features off. Check that the endpoint runs on your machine before sharing a screen.
 - **Hosted vision.** Sign in with ChatGPT through Codex or use a provider API key. Your provider can receive selected screenshots, instructions, recent actions and transcript excerpts. Account limits or API charges may apply. **Dual** also sends unmarked screenshots and transcripts to hosted Valen 4B by default.
 - **Live voice.** Gemini Live, OpenAI Realtime and [Qwen Live](#qwen-live) can send mic audio to Google, OpenAI and Alibaba Cloud respectively. Sharing the screen needs separate consent.
-- **Source-build privacy & local tools (from source).** Current source adds per-app privacy rules (`allow` / `observe-only` / `exclude`) with window masking across screenshots, Accessibility, OCR and MCP; local-only document processing via an optional external Python venv (original files stay read-only and write operations save a new copy after preview); scoped global/per-app preferences bound only to the displayed recipient; local Calendar/Reminders extraction (macOS EventKit opt-in or `.ics` export); and a private local IPC MCP bridge (Unix socket / named pipe) by default. See [source-build data flow, platform matrix and off switches](docs/getting-started.md#source-capabilities).
+- **App privacy and local tools.** Allow, observe or exclude individual apps and mask sensitive windows. Optional document tools preview changes and save a separate copy after confirmation. Calendar drafts can be exported as `.ics` files. MCP uses a private local connection by default. [See what data is shared and how to turn features off](docs/getting-started.md#source-capabilities).
 
 **Check focus before approving text.** A crop limits screenshots and pointer targets. A click can move keyboard focus to another window. In **Smart**, verified low-risk steps can run automatically. [Turbo can also send some messages](docs/getting-started.md#approval).
 
@@ -192,7 +194,7 @@ Check speech, TTS and display support without capturing the screen or printing s
 node tools/doctor.mjs --json
 ```
 
-Features added after **v0.6.5** are available when running from source (`git clone` + `npm ci` + `npx install-electron` + `npm start`): per-app privacy rules and window masking, minimal floating capsule and progress drawer, optional Skywing desktop companion, named quick actions, voice memory proposals, one-shot "teach me next step" guidance, continuous voice readiness, model reasoning effort selector, macOS background diagnostics and developer APIs, Windows/Linux isolated practice workflows, Calendar/Reminders drafts, private local IPC MCP bridge, resumable downloads/updates, redacted diagnostics export, and optional local Excel/Word/PowerPoint/PDF tools (`npm run document-runtime:check` / `npm run document-runtime:install`). See the [source-build usage guide, platform capability matrix and disable options](docs/getting-started.md#source-capabilities).
+For optional document tools, run `npm run document-runtime:check` and `npm run document-runtime:install` from the checkout. In the installed desktop app, use Settings instead. [See v0.6.6 features and platform support](docs/getting-started.md#source-capabilities).
 
 <a id="mcp"></a>
 

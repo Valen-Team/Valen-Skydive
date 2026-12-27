@@ -183,6 +183,26 @@ export function shouldTakeOver(input = {}) {
 
 const OVERLAY_GUARD_EPOCH = Symbol('overlayGuardEpoch')
 
+// Unmapping and remapping an active Wayland surface can trap Chromium in
+// XdgSurface::SetWindowGeometry. Keep that surface mapped and wait for the
+// transparent overlay to paint without ink before starting the settle delay.
+export function setOverlayCaptureVisibility(window, hidden, backend) {
+  const { webContents } = window
+  webContents.send('mark', { name: 'overlayVisibility', hidden })
+  if (backend === 'wayland-portal') {
+    if (!hidden) return
+    return webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (document.body && getComputedStyle(document.body).visibility === 'hidden') resolve()
+        else reject(new Error('Overlay still visible'))
+      }))
+    })`)
+  }
+  window.setOpacity?.(hidden ? 0 : 1)
+  if (hidden) window.hide?.()
+  else window.showInactive?.()
+}
+
 // Track overlay visuals and coordinate concurrent captures so:
 // 1) aborting during the compositor settle wait always rolls back depth & restores the overlay;
 // 2) concurrent captures share the same settle promise and never skip waiting;
@@ -193,8 +213,10 @@ export function createOverlayCaptureGuard({
   clearPointer,
   hideWindow,
   restoreWindow,
+  onExposureEnd,
   settleMs = 24,
   clearGraceMs = 30,
+  captionMs = 2500,
   now = () => performance.now(),
 } = {}) {
   let annotations = false
@@ -202,6 +224,10 @@ export function createOverlayCaptureGuard({
   let pointerVisible = false
   let controlNumbersVisible = false
   let recentlyClearedUntil = -Infinity
+  // The overlay hides a caption by itself, so it only counts for as long.
+  let captionUntil = -Infinity
+  let standingCaption = false
+  let exposed = 0
   let depth = 0
   let hidden = false
   let epoch = 0
@@ -221,12 +247,27 @@ export function createOverlayCaptureGuard({
   }
 
   function needsHide() {
-    return annotations || preview || pointerVisible || controlNumbersVisible || now() < recentlyClearedUntil
+    return annotations || preview || pointerVisible || controlNumbersVisible || standingCaption || now() < Math.max(recentlyClearedUntil, captionUntil)
   }
 
   function noteMark(action) {
-    if (!action || typeof action !== 'object' || action.name === 'overlayVisibility') return
+    if (!action || typeof action !== 'object' || ['overlayVisibility', 'clearLive'].includes(action.name)) return
     const wasVisible = annotations || preview || pointerVisible || controlNumbersVisible
+    if (action.name === 'caption' && action.action === 'state') {
+      if (standingCaption && !action.state) recentlyClearedUntil = now() + clearGraceMs
+      standingCaption = Boolean(action.state)
+      return
+    }
+    if (action.name === 'caption') {
+      // The overlay starts its own timer later, once the message arrives.
+      captionUntil = now() + (action.ms ?? captionMs) + 500
+      return
+    }
+    if ((action.name === 'clear' || action.name === 'clearPreview') && now() < captionUntil) {
+      // Give the compositor the same grace as other marks to drop it.
+      recentlyClearedUntil = now() + clearGraceMs
+      captionUntil = -Infinity
+    }
     if (action.name === 'clear') {
       annotations = false
       preview = false
@@ -282,8 +323,9 @@ export function createOverlayCaptureGuard({
     const hideEpoch = epoch
     depth++
     if (startedHide) {
+      let paint
       try {
-        hideWindow?.()
+        paint = hideWindow?.()
       } catch (err) {
         if (epoch === hideEpoch) {
           depth--
@@ -293,16 +335,20 @@ export function createOverlayCaptureGuard({
         throw err
       }
       if (epoch !== hideEpoch) return false
-      if (settleMs > 0) {
-        settlePromise = new Promise((resolve) => {
+      if (settleMs > 0 || paint?.then) {
+        settlePromise = new Promise((resolve, reject) => {
           settleResolve = resolve
-          settleTimer = setTimeout(() => {
-            settleTimer = null
-            settlePromise = null
-            settleResolve = null
-            resolve()
-          }, settleMs)
+          const settle = () => {
+            if (epoch !== hideEpoch) return
+            clearTimeout(settleTimer)
+            if (settleMs <= 0) return clearSettle()
+            settleTimer = setTimeout(clearSettle, settleMs)
+            settleTimer.unref?.()
+          }
+          if (!paint?.then) return settle()
+          settleTimer = setTimeout(() => reject(Error('Overlay hide timed out')), 1500)
           settleTimer.unref?.()
+          paint.then(settle, reject)
         })
       }
     }
@@ -327,6 +373,8 @@ export function createOverlayCaptureGuard({
     pointerVisible = false
     controlNumbersVisible = false
     recentlyClearedUntil = -Infinity
+    captionUntil = -Infinity
+    standingCaption = false
     depth = 0
     hidden = false
     epoch++
@@ -351,6 +399,12 @@ export function createOverlayCaptureGuard({
     restoreAfterCapture,
     reset,
     status,
+    beginExposed: () => exposed++,
+    endExposed() {
+      if (--exposed === 0) onExposureEnd?.()
+    },
+    // A capture that found nothing to hide is running: new text would end up in it.
+    unguarded: () => exposed > 0,
     [OVERLAY_GUARD_EPOCH]: () => epoch,
   }
 }
@@ -361,15 +415,24 @@ export async function withOverlayHidden(overlay, captureFn, signal) {
   if (!overlay) return captureFn()
   let hid = false
   let epoch
+  // Until it is known to be hidden, treat the overlay as visible to this capture.
+  let exposed = true
+  overlay.beginExposed?.()
+  const cover = () => {
+    if (exposed) overlay.endExposed?.()
+    exposed = false
+  }
   try {
     const hideWork = overlay.hideForCapture?.(signal)
     if (typeof overlay[OVERLAY_GUARD_EPOCH] === 'function') {
       epoch = overlay[OVERLAY_GUARD_EPOCH]()
     }
     hid = Boolean(await hideWork)
+    if (hid) cover()
     signal?.throwIfAborted()
     return await captureFn()
   } finally {
+    cover()
     if (hid) {
       try {
         if (epoch !== undefined) overlay.restoreAfterCapture?.(epoch)

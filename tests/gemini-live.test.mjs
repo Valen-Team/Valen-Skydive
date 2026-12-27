@@ -281,6 +281,8 @@ test('GeminiLiveSession handshake, 16kHz PCM uplink, opt-in screen share, and 24
     assert.equal(setupMsg.setup.model, 'models/' + DEFAULT_GEMINI_LIVE_MODEL)
     assert.deepEqual(setupMsg.setup.generationConfig.responseModalities, ['AUDIO'])
     assert.equal(setupMsg.setup.tools[0].functionDeclarations[0].name, LIVE_TOOL_NAME)
+    assert.equal(setupMsg.setup.tools[0].functionDeclarations[0].behavior, 'BLOCKING')
+    assert.equal(setupMsg.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 300)
 
     conn.sendJson({ setupComplete: {} })
     const status = await readyPromise
@@ -806,6 +808,119 @@ async function followUpSession(t, handlers) {
   }
   return { live, conn, speak, activity, click, result }
 }
+
+test('Gemini keeps other model declarations compatible with their existing defaults', async (t) => {
+  const mock = await createMockWsServer()
+  t.after(() => mock.close())
+  const live = new GeminiLiveSession({ apiKey: 'mock', model: 'legacy-model', endpoint: mock.endpoint })
+  t.after(() => live.close())
+  const connection = mock.nextConnection(0)
+  const ready = live.connect()
+  const conn = await connection
+  const { setup } = await conn.waitForMessage((m) => m.setup)
+  assert.equal(setup.tools[0].functionDeclarations[0].behavior, undefined)
+  assert.equal(setup.realtimeInputConfig, undefined)
+  conn.sendJson({ setupComplete: {} })
+  await ready
+})
+
+test('Gemini keeps the visible tag through periodic video refreshes only for the same capture scope', async (t) => {
+  const { live, conn, result, proposals } = await reviewedSession(t)
+  const base = Date.now() - 5000
+  const meta = { displayId: 1, regionKey: 'app', focusToken: 2, policyRevision: 3 }
+  const first = live.sendFrame(SAMPLE_JPEG, { ...meta, now: base })
+  for (let i = 1; i <= 5; i++) {
+    const current = live.sendFrame(SAMPLE_JPEG, { ...meta, now: base + i * 1000, evidence: i })
+    assert.equal(current.frameId, first.frameId)
+    assert.equal(current.evidence, i)
+    assert.equal(current.capturedAt, base + i * 1000)
+  }
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(first)), 'policyRevision'), false)
+  await waitUntil(() => conn.received.filter((m) => m.realtimeInput?.video).length === 2)
+  const send = (id) => conn.sendJson({ toolCall: { functionCalls: [{
+    id, name: LIVE_TOOL_NAME,
+    args: { frameId: first.frameId, goal: 'Click Save', actions: [{ name: 'click', x: 500, y: 500 }] },
+  }] } })
+  send('reading')
+  assert.equal((await result('reading')).reason, 'mock_review')
+  let now = base + 5000
+  for (const change of [
+    { focusToken: 4 }, { displayId: 2 }, { regionKey: 'other' }, { reliable: false },
+    { policyRevision: 4 }, { force: true }, { image: SAMPLE_JPEG_2 }, { elapsed: 5001 },
+  ]) {
+    const before = live.sendFrame(SAMPLE_JPEG, { ...meta, force: true, now: ++now })
+    now += change.elapsed ?? 5000
+    const after = live.sendFrame(change.image ?? SAMPLE_JPEG, { ...meta, ...change, now })
+    assert.notEqual(after.frameId, before.frameId)
+  }
+  send('obsolete')
+  assert.equal((await result('obsolete')).reason, 'frame_binding_unavailable')
+  assert.deepEqual(proposals, ['reading'])
+})
+
+test('Gemini rechecks an unused menu observation after a verified click and requires fresh speech', async (t) => {
+  const proposed = []
+  const { live, conn, speak, result } = await followUpSession(t, {
+    onProposeActions(entry) {
+      proposed.push(entry.callId)
+      return { status: 'executed', executed: true, verified: true, executedActions: entry.actions }
+    },
+  })
+  live.setMicActive(true)
+  const meta = { focusToken: 7, displayId: 1, policyRevision: 42 }
+  const start = live.sendFrame(SAMPLE_JPEG, { ...meta, now: Date.now() - 3000 })
+  const call = async (id, frameId, goal = 'Click Completed') => {
+    conn.sendJson({ toolCall: { functionCalls: [{
+      id, name: LIVE_TOOL_NAME, args: { frameId, goal, actions: [{ name: 'click', x: 500, y: 400 }] },
+    }] } })
+    return result(id)
+  }
+  assert.equal((await call('open', start.frameId, 'Open Filters')).status, 'executed')
+  const menu = live.sendFrame(SAMPLE_JPEG_2, { ...meta, now: Date.now() - 1500 })
+  await finishTurn(live, conn)
+  assert.equal(live.frameContext, null)
+  assert.equal((await call('before-recapture', menu.frameId)).reason, 'frame_binding_unavailable')
+  const fresh = live.sendFrame(SAMPLE_JPEG_2, { ...meta, evidence: 'new' })
+  assert.equal(fresh.frameId, menu.frameId)
+  assert.equal(fresh.evidence, 'new')
+  assert.equal((await call('spent', start.frameId)).reason, 'frame_binding_unavailable')
+  speak('Click Completed.', true)
+  assert.equal((await call('before-audio', menu.frameId)).reason, 'read_only_follow_up')
+  live.pushAudio(new Float32Array(1600).fill(0.25))
+  speak('Click Completed.', true)
+  assert.equal((await call('next', menu.frameId)).status, 'executed')
+  assert.deepEqual(proposed, ['open', 'next'])
+  await finishTurn(live, conn)
+  const after = live.sendFrame(SAMPLE_JPEG_2, { ...meta, now: Date.now() + 1100 })
+  assert.notEqual(after.frameId, menu.frameId, 'a used tag cannot carry into another turn')
+})
+
+test('a late Gemini click result cannot revive the tag used by a newer click', async (t) => {
+  const pending = new Map()
+  const { live, conn, result } = await followUpSession(t, {
+    onProposeActions(entry) {
+      return new Promise((resolve) => pending.set(entry.callId, () => resolve({
+        status: 'executed', executed: true, verified: true, executedActions: entry.actions,
+      })))
+    },
+  })
+  const propose = async (id, image, now) => {
+    const { frameId } = live.sendFrame(image, { now })
+    conn.sendJson({ toolCall: { functionCalls: [{
+      id, name: LIVE_TOOL_NAME, args: { frameId, goal: 'Click Save', actions: [{ name: 'click', x: 400, y: 200 }] },
+    }] } })
+    await waitUntil(() => pending.has(id))
+    return frameId
+  }
+  await propose('first', SAMPLE_JPEG, Date.now() - 3000)
+  const second = await propose('second', SAMPLE_JPEG_2, Date.now() - 1500)
+  for (const id of ['second', 'first']) {
+    pending.get(id)()
+    await result(id)
+  }
+  await finishTurn(live, conn)
+  assert.notEqual(live.sendFrame(SAMPLE_JPEG_2).frameId, second)
+})
 
 test('Gemini cannot start the next queued proposal after a synchronous interruption', async (t) => {
   const proposals = []
@@ -1544,8 +1659,11 @@ test('disconnect and reconnect NEVER replay pending actions, and display change 
     assert.equal(session.state.phase, 'idle')
     assert.equal(performCount, 0)
 
-    // Stopping screen share cancels pending desktop action while keeping voice connected!
+    // Ask for a new action on the second display before stopping screen share.
     live.setScreenSharing(true)
+    live.setMicActive(true)
+    live.pushAudio(new Float32Array(1600).fill(0.25))
+    conn2.sendJson({ serverContent: { inputTranscription: { text: 'Click Menu.', finished: true } } })
     live.sendFrame(SAMPLE_JPEG, { displayId: 2, reliable: true, force: true })
     conn2.sendJson({
       toolCall: {
@@ -2010,6 +2128,9 @@ test('Live binds a command to the exact stamped image, turn and sharing interval
   live.setScreenSharing(true)
   const fresh = send()
   assert.equal(await call('prior-share', third), 'frame_binding_unavailable')
+  assert.equal(await call('before-speech', fresh), 'read_only_follow_up')
+  live.setMicActive(true)
+  live.pushAudio(new Float32Array(1600).fill(0.25))
   conn.sendJson({ serverContent: { inputTranscription: { text: 'Click Save.', finished: true } } })
   assert.equal(await call('current', fresh), 'mock')
   assert.equal(proposed.length, 1)
@@ -2125,4 +2246,35 @@ test('desktop/main.mjs guards idle takeover and local-mode cloud Live screen sha
   assert.match(mainSrc, /if \(!onPanel && liveActiveAction\) (?:geminiLive|live)\?\.interrupt\('takeover'\)/)
   assert.match(mainSrc, /if \(session\.config\.mode === 'local' && !session\.config\.guide\)/)
   assert.match(mainSrc, /if \(hasInput && task\.config\.mode === 'local'\)/)
+})
+
+test('after a question Gemini may write and draw on screen, but still not act', async (t) => {
+  const drawn = [], proposals = []
+  const { live, conn, speak, result } = await followUpSession(t, {
+    onAnnotate: (entry) => drawn.push(entry),
+    onProposeActions({ callId }) {
+      proposals.push(callId)
+      return { status: 'rejected', reason: 'mock_review' }
+    },
+  })
+  await finishTurn(live, conn)
+  speak('What is the total?')
+  const label = { name: 'mark', shape: 'label', label: '275', x: 300, y: 400 }
+  const send = (id, actions, frameId = live.sendFrame(SAMPLE_JPEG, { force: true }).frameId) =>
+    conn.sendJson({ toolCall: { functionCalls: [{ id, name: LIVE_TOOL_NAME, args: { frameId, goal: 'Answer', actions } }] } })
+  send('label', [label, { name: 'done', text: 'ok' }])
+  assert.equal((await result('label')).status, 'executed')
+  send('drawing', [{ name: 'arrow', x: 1, y: 1, x2: 90, y2: 90 }, { name: 'draw', points: [[1, 1], [50, 50]] }, label])
+  assert.equal((await result('drawing')).status, 'executed')
+  assert.deepEqual(drawn.map((entry) => [entry.marks.map((a) => a.name).join(), entry.turnId]),
+    [['mark', live.turnId], ['arrow,draw,mark', live.turnId]])
+  send('both', [label, { name: 'click', x: 300, y: 400 }])
+  assert.equal((await result('both')).reason, 'read_only_follow_up')
+  send('old', [label], '00000000')
+  assert.equal((await result('old')).reason, 'frame_binding_unavailable')
+  live.setScreenSharing(false)
+  send('private', [label], '00000000')
+  assert.equal((await result('private')).reason, 'screen_share_disabled')
+  assert.equal(drawn.length, 2)
+  assert.deepEqual(proposals, [])
 })

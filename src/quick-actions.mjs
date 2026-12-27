@@ -563,6 +563,8 @@ export function renderQuickActionTemplate(actionOrTemplate, { values = {}, clipb
 
   return {
     prompt,
+    // What the action asks for, without the pasted or typed material.
+    command: template.replace(TEMPLATE_SLOT_RE, '""'),
     historyName,
     usedClipboard: extracted.hasClipboard,
     slotCount: extracted.fields.length + (extracted.hasClipboard ? 1 : 0),
@@ -701,7 +703,7 @@ const STARTER_DEFINITIONS = Object.freeze([
     requiresDesktop: false,
     description: '填写项目、本周进展与下周计划，生成结构化周报草稿',
     template:
-      '请根据以下资料帮我整理一份结构清晰的周报（包含本周完成、风险与下周计划），仅生成草稿不要发送：\n项目：{项目}\n本周进展：{本周进展}\n下周计划：{下周计划}',
+      '请根据以下资料帮我整理一份结构清晰的周报（包含本周完成、风险与下周计划），仅生成草稿，不发送：\n项目：{项目}\n本周进展：{本周进展}\n下周计划：{下周计划}',
     defaults: { 下周计划: '按计划推进下一阶段里程碑' },
   }),
   Object.freeze({
@@ -715,13 +717,104 @@ const STARTER_DEFINITIONS = Object.freeze([
     requiresDesktop: false,
     description: '填入客户、项目与金额范围，起草专业报价单草稿',
     template:
-      '请根据以下资料起草一份清晰专业的报价草稿（包含服务范围、报价明细与有效期说明），仅生成草稿不要发送：\n客户：{客户}\n项目与服务：{项目}\n金额范围：{金额范围}',
+      '请根据以下资料起草一份清晰专业的报价草稿（包含服务范围、报价明细与有效期说明），仅生成草稿，不发送：\n客户：{客户}\n项目与服务：{项目}\n金额范围：{金额范围}',
   }),
 ])
 
-export function createStarterQuickActions(timestamp = new Date().toISOString()) {
+// Seeded once in the interface language; saved actions are never rewritten.
+const STARTER_TEXT = {
+  en: {
+    'starter-translate': {
+      name: 'Translate',
+      aliases: ['Translate clipboard'],
+      description: 'Paste the clipboard, preview and edit it, then translate it into the target language',
+      template:
+        'Translate the text below into {Target language}, keeping the meaning accurate and the wording natural:\n{clipboard}',
+      defaults: { 'Target language': 'English' },
+    },
+    'starter-weekly-report': {
+      name: 'Weekly report',
+      aliases: ['Write my weekly report'],
+      description: 'Fill in the project, this week\'s progress and next week\'s plan to draft a structured weekly report',
+      template:
+        'Write a clear, structured weekly report from the notes below (done this week, risks and next week\'s plan). Leave it as an unsent draft:\nProject: {Project}\nProgress this week: {Progress}\nPlan for next week: {Next week}',
+      defaults: { 'Next week': 'Move on to the next milestone as planned' },
+    },
+    'starter-quote-draft': {
+      name: 'Quote draft',
+      aliases: ['Write a quote'],
+      description: 'Fill in the client, project and price range to draft a quote',
+      template:
+        'Draft a clear, professional quote from the details below (scope, price breakdown and validity). Leave it as an unsent draft:\nClient: {Client}\nProject and services: {Project}\nPrice range: {Price range}',
+    },
+  },
+  es: {
+    'starter-translate': {
+      name: 'Traducir',
+      aliases: ['Traducir portapapeles'],
+      description: 'Pega el portapapeles, revísalo y edítalo, y tradúcelo al idioma de destino',
+      template:
+        'Traduce el texto siguiente a {Idioma de destino}, con el sentido exacto y una redacción natural:\n{clipboard}',
+      defaults: { 'Idioma de destino': 'español' },
+    },
+    'starter-weekly-report': {
+      name: 'Informe semanal',
+      aliases: ['Escribir informe semanal'],
+      description: 'Completa el proyecto, el avance de la semana y el plan de la próxima para redactar un informe semanal',
+      template:
+        'Redacta un informe semanal claro y ordenado con los datos siguientes (hecho esta semana, riesgos y plan de la próxima). Solo borrador, no lo envíes:\nProyecto: {Proyecto}\nAvance de la semana: {Avance}\nPlan de la próxima: {Próxima semana}',
+      defaults: { 'Próxima semana': 'Seguir con el próximo hito según el plan' },
+    },
+    'starter-quote-draft': {
+      name: 'Borrador de presupuesto',
+      aliases: ['Escribir presupuesto'],
+      description: 'Completa el cliente, el proyecto y el rango de precio para redactar un presupuesto',
+      template:
+        'Redacta un presupuesto claro y profesional con los datos siguientes (alcance, detalle de precios y validez). Solo borrador, no lo envíes:\nCliente: {Cliente}\nProyecto y servicios: {Proyecto}\nRango de precio: {Rango de precio}',
+    },
+  },
+  pt: {
+    'starter-translate': {
+      name: 'Traduzir',
+      aliases: ['Traduzir copiado'],
+      description: 'Cola a área de transferência, deixa revisar e editar, e traduz para o idioma de destino',
+      template:
+        'Traduza o texto abaixo para {Idioma de destino}, mantendo o sentido e uma redação natural:\n{clipboard}',
+      defaults: { 'Idioma de destino': 'português' },
+    },
+    'starter-weekly-report': {
+      name: 'Relatório semanal',
+      aliases: ['Montar relatório'],
+      description: 'Preencha o projeto, o andamento da semana e o plano da próxima para redigir um relatório semanal',
+      template:
+        'Escreva um relatório semanal claro e organizado com os dados abaixo (feito na semana, riscos e plano da próxima). Deixe como rascunho, sem enviar:\nProjeto: {Projeto}\nAndamento da semana: {Andamento}\nPlano da próxima: {Próxima semana}',
+      defaults: { 'Próxima semana': 'Seguir para o próximo marco conforme o plano' },
+    },
+    'starter-quote-draft': {
+      name: 'Rascunho de orçamento',
+      aliases: ['Escrever orçamento'],
+      description: 'Preencha o cliente, o projeto e a faixa de valor para redigir um orçamento',
+      template:
+        'Redija um orçamento claro e profissional com os dados abaixo (escopo, detalhamento de preços e validade). Deixe como rascunho, sem enviar:\nCliente: {Cliente}\nProjeto e serviços: {Projeto}\nFaixa de valor: {Faixa de valor}',
+    },
+  },
+}
+
+function starterDefinitions(language) {
+  const code = String(language || 'zh').toLowerCase().slice(0, 2)
+  if (code === 'zh') return STARTER_DEFINITIONS
+  const text = STARTER_TEXT[code] ?? STARTER_TEXT.en
+  return STARTER_DEFINITIONS.map((def) => ({ ...def, ...text[def.id] }))
+}
+
+export function isStarterTemplate(action) {
+  return Boolean(action && (STARTER_DEFINITIONS.some((def) => def.id === action.id && def.template === action.template) ||
+    Object.values(STARTER_TEXT).some((text) => text[action.id]?.template === action.template)))
+}
+
+export function createStarterQuickActions(timestamp = new Date().toISOString(), language) {
   const list = []
-  for (const def of STARTER_DEFINITIONS) {
+  for (const def of starterDefinitions(language)) {
     list.push(
       validateQuickAction(
         {
@@ -738,4 +831,6 @@ export function createStarterQuickActions(timestamp = new Date().toISOString()) 
   return list
 }
 
-export const STARTER_QUICK_ACTIONS = Object.freeze(createStarterQuickActions('2026-01-01T00:00:00.000Z'))
+// Fixed timestamp: unsaved starters must read the same every time.
+export const STARTER_TIMESTAMP = '2026-01-01T00:00:00.000Z'
+export const STARTER_QUICK_ACTIONS = Object.freeze(createStarterQuickActions(STARTER_TIMESTAMP))

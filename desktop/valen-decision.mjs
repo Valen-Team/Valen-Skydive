@@ -1,4 +1,5 @@
 import { action, describe } from '../src/actions.mjs'
+import { termPairs } from '../src/terms.mjs'
 import { discardErrorBody } from './action-stream.mjs'
 
 export const DEFAULT_VALEN_URL = 'https://api.valen-team.workers.dev'
@@ -350,7 +351,10 @@ export async function planValen(provider, task, image, signal, send = fetch) {
   }
 
   const extra = task?.config?.instructions ? ` (${String(task.config.instructions).trim()})` : ''
-  const targetInstructions = `${goal}${extra}`.slice(0, 2000)
+  // Valen does not use vision's requestText. Keep any hints after the user's instructions.
+  const gloss = termPairs(latest)
+  const targetInstructions =
+    `${goal}${extra}${gloss.length ? ` (Windows terms: ${gloss.join(', ')})` : ''}`.slice(0, 2000)
   const data = await callValen(
     provider,
     {

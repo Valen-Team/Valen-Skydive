@@ -4,7 +4,9 @@ import { EventEmitter } from 'node:events'
 import { createAxContext, modelAction } from '../src/actions.mjs'
 import { requestText, systemInstructions, uiControlsFor } from '../desktop/vision.mjs'
 import { runAxWorker } from '../desktop/ax-worker.mjs'
-import { captureAxPreview, createAxCollector } from '../desktop/ax.mjs'
+import { Session } from '../src/session.mjs'
+import { createControlNumberController } from '../desktop/control-numbers.mjs'
+import { captureAxPreview, createAxCollector, createLocalAxAccess } from '../desktop/ax.mjs'
 import {
   WIN_CONTROL_TYPE,
   createWindowsAxReader,
@@ -476,6 +478,75 @@ test('multi-monitor mixed-DPI physical pixel <-> DIP coordinate conversion works
   assert.equal(stale.ok, false)
   assert.equal(stale.reason, 'outside_window')
   assert.equal(api.calls.some(([fn]) => fn === 'elementFromPoint'), false)
+  assert.equal(api.activeRefs, 0)
+})
+
+test('Single vision cancels a pending Save when its window moves from 150% to 200% scaling', async () => {
+  const displays = [
+    { id: 1, bounds: { x: 0, y: 0, width: 1280, height: 720 }, scaleFactor: 1.5, physicalOrigin: { x: 0, y: 0 } },
+    { id: 2, bounds: { x: -960, y: 0, width: 960, height: 540 }, scaleFactor: 2, physicalOrigin: { x: -1920, y: 0 } },
+  ]
+  const owner = { hwnd: '1001', pid: 5000, rect: { x: 0, y: 0, width: 900, height: 600 } }
+  const nodes = new Map([['win1', { ...owner, controlType: WIN_CONTROL_TYPE.WINDOW, children: ['Profile', 'Billing'] }]])
+  function movePanels(x, scale) {
+    for (const [i, name] of ['Profile', 'Billing'].entries()) {
+      const y = (100 + 100 * i) * scale
+      nodes.set(name, { parent: 'win1', controlType: WIN_CONTROL_TYPE.GROUP, name, children: ['save' + i],
+        rect: { x, y: y - 20 * scale, width: 400 * scale, height: 80 * scale } })
+      nodes.set('save' + i, { parent: name, controlType: WIN_CONTROL_TYPE.BUTTON, name: 'Save',
+        rect: { x: x + 100 * scale, y, width: 80 * scale, height: 40 * scale } })
+    }
+  }
+  movePanels(0, displays[0].scaleFactor)
+  const api = makeFakeWinApi({ windows: [owner], nodes, hitMap: new Map([['210,180', 'save0'], ['210,330', 'save1']]) })
+  const reader = createWindowsAxReader(api)
+  const config = { desktop: true, mode: 'vision', brain: 'single', localAx: true, axTree: false, askPolicy: 'always' }
+  const getFocusToken = () => '1001:5000'
+  const scope = { getConfig: () => config, getFocusToken, getArea: () => displays[0].bounds, getPanels: () => [] }
+  const checks = []
+  const localAx = createLocalAxAccess({
+    ...scope, hasControl: () => true, runtime: { platform: 'win32' }, excludePid: 9999,
+    getDisplay: () => displays[0], getDisplays: () => displays,
+    getCollector: () => ({
+      snapshot: (req) => reader.snapshot(req),
+      hitTest(req) {
+        const hit = reader.hitTest(req)
+        checks.push(hit)
+        return hit
+      },
+    }),
+  })
+  const numbers = createControlNumberController({ ...scope, localAx, overlay() {} })
+  const inputs = []
+  const session = new Session({
+    focusToken: getFocusToken,
+    controlNumbers: (op, signal) => numbers[op](signal),
+    resolveControlNumber: (cmd, signal) => numbers.resolveNumber(cmd.number, cmd.gesture, signal),
+    perform: (a) => inputs.push(a),
+    plan: () => assert.fail('must not send local controls to the model'),
+  }, () => {})
+  Object.assign(session.config, config)
+  await session.submit('show numbers')
+  assert.equal(session.state.phase, 'done', session.state.text)
+  const pending = session.submit('click 1')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(session.state.phase, 'review', session.state.text)
+  assert.match(session.state.text, /Save/)
+  assert.deepEqual(inputs, [])
+
+  // Move the same HWND, leaving a stale UIA hit at the old physical point.
+  owner.rect = { x: -1920, y: 0, width: 1200, height: 800 }
+  nodes.get('win1').rect = owner.rect
+  movePanels(owner.rect.x, displays[1].scaleFactor)
+  api.calls.length = 0
+  checks.length = 0
+  session.review(session.state.id, true)
+  await pending
+  assert.equal(session.state.phase, 'error')
+  assert.deepEqual(checks.map((r) => r.reason), ['outside_window'])
+  assert.equal(api.calls.some(([method]) => method === 'elementFromPoint'), false)
+  assert.deepEqual(inputs, [])
+  assert.equal(numbers.hasActive(), false)
   assert.equal(api.activeRefs, 0)
 })
 
@@ -1711,4 +1782,94 @@ test('captureAxPreview omits hardcoded 65ms budget on win32 and respects options
   } finally {
     await collector.close()
   }
+})
+
+test('offscreen flyout containers keep their onscreen children (Start menu / UWP flyouts)', () => {
+  const nodes = new Map([
+    ['win1', {
+      controlType: WIN_CONTROL_TYPE.WINDOW, hwnd: '1001', pid: 5000, rect: AREA,
+      children: ['flyout', 'visibleBtn'],
+    }],
+    ['visibleBtn', {
+      parent: 'win1', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'AlwaysVisible',
+      rect: { x: 10, y: 10, width: 60, height: 30 },
+    }],
+    // UWP flyout quirk: the container reports IsOffscreen=true while its item
+    // children are genuinely visible on screen.
+    ['flyout', {
+      parent: 'win1', controlType: WIN_CONTROL_TYPE.PANE, name: 'AppsFlyout',
+      offscreen: true, rect: { x: 0, y: 0, width: 0, height: 0 },
+      children: ['paintItem', 'hiddenItem'],
+    }],
+    ['paintItem', {
+      parent: 'flyout', controlType: WIN_CONTROL_TYPE.BUTTON, name: '画图',
+      rect: { x: 120, y: 220, width: 90, height: 40 },
+    }],
+    ['hiddenItem', {
+      parent: 'flyout', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'TrulyHidden',
+      offscreen: true, rect: { x: 120, y: 320, width: 90, height: 40 },
+    }],
+  ])
+  const windows = [{ hwnd: '1001', pid: 5000, rect: AREA }]
+  const api = makeFakeWinApi({ windows, nodes })
+  const reader = createWindowsAxReader(api)
+  const snap = reader.snapshot({ pid: 5000, area: AREA })
+  assert.equal(snap.ok, true)
+  const names = snap.observation.candidates.map((c) => c.name)
+  assert.ok(names.includes('AlwaysVisible'), 'baseline control still discovered')
+  assert.ok(names.includes('画图'), 'onscreen child under an offscreen container is discovered')
+  assert.ok(!names.includes('TrulyHidden'), 'offscreen children themselves stay unreported')
+  assert.ok(!names.includes('AppsFlyout'), 'the offscreen container itself is never reported')
+
+  // Some flyouts still report in-bounds coordinates while flagged offscreen.
+  nodes.get('flyout').rect = { x: 20, y: 20, width: 500, height: 400 }
+  const hitMap = new Map([['165,240', 'paintItem']])
+  const live = createWindowsAxReader(makeFakeWinApi({ windows, nodes, hitMap }))
+  const { observation } = live.snapshot({ pid: 5000, area: AREA })
+  const item = observation.candidates.find((c) => c.name === '画图')
+  const binding = observation.bindings[item.id]
+  assert.equal(binding.context, '')
+  const hit = live.hitTest({ binding, point: { x: 165, y: 240 }, area: AREA })
+  assert.equal(hit.matched, true, hit.reason)
+})
+
+test('UWP CoreWindow hosts get a deeper walk cap; classic windows keep 12', () => {
+  const build = (className) => {
+    const nodes = new Map([
+      ['win1', {
+        controlType: WIN_CONTROL_TYPE.WINDOW, hwnd: '1001', pid: 5000, rect: AREA,
+        className, children: ['p1'],
+      }],
+    ])
+    for (let i = 1; i <= 15; i++) {
+      nodes.set(`p${i}`, {
+        parent: i === 1 ? 'win1' : `p${i - 1}`,
+        controlType: WIN_CONTROL_TYPE.PANE, name: `Pane${i}`,
+        rect: { x: 20, y: 20, width: 600, height: 500 },
+        children: i === 15 ? [] : [`p${i + 1}`],
+      })
+    }
+    nodes.set('deepBtn', {
+      parent: 'p15', controlType: WIN_CONTROL_TYPE.BUTTON, name: 'DeepAppItem',
+      rect: { x: 60, y: 60, width: 80, height: 30 },
+    })
+    nodes.get('p15').children = ['deepBtn']
+    return nodes
+  }
+  const windows = [{ hwnd: '1001', pid: 5000, rect: AREA }]
+
+  const uwpApi = makeFakeWinApi({ windows, nodes: build('Windows.UI.Core.CoreWindow') })
+  const uwp = createWindowsAxReader(uwpApi).snapshot({ pid: 5000, area: AREA })
+  assert.ok(uwp.observation.candidates.some((c) => c.name === 'DeepAppItem'),
+    'depth-16 item under a UWP host is discovered')
+
+  const classicApi = makeFakeWinApi({ windows, nodes: build('Notepad') })
+  const classic = createWindowsAxReader(classicApi).snapshot({ pid: 5000, area: AREA })
+  assert.ok(!classic.observation.candidates.some((c) => c.name === 'DeepAppItem'),
+    'classic windows keep the default depth cap')
+
+  // An explicit request.maxDepth still wins over the UWP widening.
+  const pinned = createWindowsAxReader(makeFakeWinApi({ windows, nodes: build('Windows.UI.Core.CoreWindow') }))
+    .snapshot({ pid: 5000, area: AREA, maxDepth: 8 })
+  assert.ok(!pinned.observation.candidates.some((c) => c.name === 'DeepAppItem'))
 })

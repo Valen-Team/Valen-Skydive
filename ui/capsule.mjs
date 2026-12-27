@@ -132,8 +132,7 @@ export function normalizeCapsuleLanguage(language) {
   if (language === false || language == null) return 'zh'
   const raw = String(language).toLowerCase()
   if (raw.startsWith('es')) return 'es'
-  if (raw.startsWith('en')) return 'en'
-  return 'zh'
+  return !raw || raw.startsWith('zh') ? 'zh' : 'en'
 }
 
 export function capsuleStrings(language = 'zh') {
@@ -167,11 +166,9 @@ export function deriveCapsuleState(snapshot = {}) {
     state = snapshot.capsuleState
   } else if (phase === 'review') {
     state = 'review'
-  } else if (micActive) {
-    state = 'listening'
   } else if (phase === 'paused' || livePaused) {
     state = 'takeover'
-  } else if (phase === 'thinking' || committingVoice) {
+  } else if (phase === 'thinking') {
     state = 'planning'
   } else if (phase === 'running') {
     state = 'running'
@@ -179,13 +176,19 @@ export function deriveCapsuleState(snapshot = {}) {
     state = 'error'
   } else if (phase === 'done') {
     state = 'done'
+  } else if (committingVoice) {
+    state = 'planning'
+  } else if (micActive) {
+    state = 'listening'
   }
 
   const desktopActive = Boolean(snapshot.desktop || snapshot.desktopActive)
   const guideOnly = Boolean(snapshot.guide)
   const canStop = Boolean(
     snapshot.canStop ??
-      (state === 'listening' ||
+      (micActive ||
+        committingVoice ||
+        state === 'listening' ||
         state === 'planning' ||
         state === 'running' ||
         state === 'review' ||
@@ -196,8 +199,9 @@ export function deriveCapsuleState(snapshot = {}) {
   const partialTranscript = cleanText(snapshot.partialTranscript)
   const replyText = cleanText(
     snapshot.replyText ??
-      snapshot.text ??
-      (livePaused ? snapshot.liveState?.paused?.goal || snapshot.livePaused?.goal : ''),
+      (state === 'takeover' && livePaused
+        ? snapshot.liveState?.paused?.goal || snapshot.livePaused?.goal
+        : snapshot.text),
   )
   const stepText = cleanText(snapshot.stepText ?? snapshot.voiceStage)
   const reviewReason = cleanText(
@@ -209,7 +213,8 @@ export function deriveCapsuleState(snapshot = {}) {
   const recipient = cleanText(snapshot.recipient ?? snapshot.messageReview?.recipient)
   const countdownMs = Number.isFinite(snapshot.countdownMs) && snapshot.countdownMs > 0 ? snapshot.countdownMs : 0
   const uncertain = Boolean(snapshot.uncertain || snapshot.liveState?.paused?.uncertain || snapshot.livePaused?.uncertain)
-  const canRevise = Boolean(snapshot.canRevise ?? (state === 'takeover' && (snapshot.canRevise !== false || livePaused)))
+  const canResume = state === 'takeover' && !uncertain && snapshot.canResume !== false
+  const canRevise = state === 'takeover' && !uncertain && snapshot.canRevise !== false
   const approveLabel = cleanText(snapshot.approveLabel)
   const denyLabel = cleanText(snapshot.denyLabel)
 
@@ -228,6 +233,9 @@ export function deriveCapsuleState(snapshot = {}) {
     desktopActive,
     guideOnly,
     micActive,
+    micLabel: cleanText(snapshot.micLabel),
+    micDisabled: Boolean(snapshot.micDisabled),
+    micBusy: Boolean(snapshot.micBusy),
     canStop,
     scope: cleanText(snapshot.scope),
     stepText,
@@ -240,6 +248,7 @@ export function deriveCapsuleState(snapshot = {}) {
     approveLabel,
     denyLabel,
     uncertain,
+    canResume,
     canRevise,
     hasBubbleContent,
     allowDismiss: state !== 'review' && state !== 'takeover',
@@ -441,12 +450,14 @@ export function mountCapsule(root, callbacks = {}, options = {}) {
     subLabel.title = sub
     subLabel.hidden = !sub
 
-    wave.hidden = view.state !== 'listening'
+    wave.hidden = !view.micActive && view.state !== 'listening'
 
     // Controls: Stop is ALWAYS reachable when active / listening / review / takeover / desktop control.
     micBtn.setAttribute('aria-pressed', String(view.micActive))
-    micBtn.setAttribute('aria-label', view.micActive ? L.micStop : L.micStart)
-    micBtn.title = view.micActive ? L.micStop : L.micStart
+    micBtn.title = view.micLabel || (view.micActive ? L.micStop : L.micStart)
+    micBtn.setAttribute('aria-label', micBtn.title)
+    micBtn.setAttribute('aria-busy', String(view.micBusy))
+    micBtn.disabled = view.micDisabled
     micBtn.dataset.active = String(view.micActive)
 
     stopBtn.hidden = !view.canStop
@@ -499,6 +510,7 @@ export function mountCapsule(root, callbacks = {}, options = {}) {
     if (isTakeover) {
       resumeBtn.textContent = L.resume
       reviseBtn.textContent = L.revise
+      resumeBtn.disabled = !view.canResume
       reviseBtn.hidden = !view.canRevise
     }
 
@@ -580,8 +592,12 @@ export function mountCapsule(root, callbacks = {}, options = {}) {
   const onDismissClick = () => dismissBubble()
   const onAllowClick = () => callbacks.onApprove?.({ id: currentView.reviewId })
   const onDenyClick = () => callbacks.onDeny?.({ id: currentView.reviewId })
-  const onResumeClick = () => callbacks.onResume?.()
-  const onReviseClick = () => callbacks.onRevise?.()
+  const onResumeClick = () => {
+    if (currentView.canResume) callbacks.onResume?.()
+  }
+  const onReviseClick = () => {
+    if (currentView.canRevise) callbacks.onRevise?.()
+  }
 
   micBtn.addEventListener('click', onMicClick)
   stopBtn.addEventListener('click', onStopClick)

@@ -22,12 +22,19 @@ export function isSingleLiveInteraction(actions) {
   return end === actions.length
 }
 
-export function liveToolDeclarations() {
+// Text and drawings only go on the overlay. They never become a task, so they are
+// also shown after a question, when proposals for the desktop are refused.
+export function annotations(actions) {
+  const marks = actions.filter((a) => a.name !== 'done')
+  return marks.length && marks.every((a) => ['mark', 'arrow', 'draw'].includes(a.name)) ? marks : null
+}
+
+export function liveToolDeclarations({ blocking = false } = {}) {
   const actionProps = {
     name: {
       type: 'STRING',
       description:
-        'Action name: click, doubleClick, rightClick, type, key, drag, scroll, move, mark, clear, wait, done.',
+        'Action name: click, doubleClick, rightClick, type, key, drag, scroll, move, mark, arrow, draw, clear, wait, done.',
     },
     points: { type: 'ARRAY', items: { type: 'ARRAY', items: { type: 'INTEGER' } } },
   }
@@ -42,6 +49,7 @@ export function liveToolDeclarations() {
       functionDeclarations: [
         {
           name: LIVE_TOOL_NAME,
+          ...(blocking ? { behavior: 'BLOCKING' } : {}),
           description:
             'Propose at most one grounded desktop interaction (e.g. one click, or click plus typing into that field) or on-screen annotations for user review and verified execution. Never claim an action succeeded until the tool response confirms status="executed". Do not call with desktop inputs unless screen sharing is enabled.',
           parameters: {
@@ -65,6 +73,12 @@ export function liveToolDeclarations() {
   ]
 }
 
+export const ANNOTATION_POLICY =
+  'While screen sharing is on you can also write and draw on the screen with propose_desktop_actions: mark with shape "circle" or "box", arrow, draw, and mark with shape "label" for short text. ' +
+  'When a spoken answer is about something visible there, add one label with the answer in at most 60 characters, in the user’s language. Its x, y, width and height are those of the thing it is about; the app puts the text beside it. ' +
+  'You decide when to draw. A circle, an arrow or a stroke is optional: use one only when it makes the answer clearer, and often the label alone is enough. ' +
+  'Never mix drawings with clicks or typing in one call. Still say the answer aloud. '
+
 export const LIVE_SYSTEM_POLICY =
   'You are Open Skydive Live, a real-time voice and screen assistant. ' +
   'Respond concisely by voice. ' +
@@ -72,8 +86,20 @@ export const LIVE_SYSTEM_POLICY =
   'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
   'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
+  ANNOTATION_POLICY +
   'Never assume an action succeeded before receiving a toolResponse with status="executed" and executed=true. ' +
   'If a toolResponse reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user.'
+
+// Keep only a binding to this cancelled call. A retained recovery handle
+// must never keep the old task (or its dictated text) alive after Stop.
+function recoveryControls(session, signal) {
+  const owns = () => session.task?.live?.abortController?.signal === signal
+  return {
+    resume: () => owns() && session.recoverInterruptedInput(),
+    pause: () => { if (owns() && session.task.recovering) session.takeOver() },
+    cancel: () => { if (owns()) session.stop() },
+  }
+}
 
 export function submitLiveProposal(session, entry) {
   return new Promise((resolve) => {
@@ -82,7 +108,15 @@ export function submitLiveProposal(session, entry) {
     entry.abortController.signal.addEventListener(
       'abort',
       () => {
-        if (session.task?.live === entry) session.stop(undefined, 'cancelled')
+        if (session.task?.live === entry) {
+          const reason = entry.abortController.signal.reason?.message
+          const task = session.task
+          if (entry.onInterruptedInput && task.inputInFlight === 'type' && task.inputRecoveryToken &&
+              (reason === 'barge_in' || reason === 'server_interrupted' || reason === 'tool_cancelled')) {
+            session.takeOver('输入已暂停，可在本机核验后继续')
+            entry.onInterruptedInput(recoveryControls(session, entry.abortController.signal))
+          } else session.stop(undefined, 'cancelled')
+        }
         const acted = Array.isArray(entry.executedActions) && entry.executedActions.some(isLiveInput)
         if (entry.inputStarted || acted) {
           resolve({

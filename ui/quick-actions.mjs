@@ -5,7 +5,8 @@ import {
   MAX_CLIPBOARD_MATERIAL_LEN,
   MAX_SLOT_VALUE_LEN,
   QUICK_ACTION_SCHEMA_VERSION,
-  STARTER_QUICK_ACTIONS,
+  createStarterQuickActions,
+  STARTER_TIMESTAMP,
   extractTemplateSlots,
   renderQuickActionTemplate,
   validateClipboardMaterial,
@@ -186,20 +187,21 @@ function ensureScopedStyles(doc) {
 }
 
 function localize(language, zh, en) {
-  return language === 'en' || language === true ? en : zh
+  return !language || String(language).startsWith('zh') ? zh : en
 }
 
 // Browser-mode localStorage persistence aligned with ui/app.mjs local workflows.
-export function createBrowserQuickActionStorage(storage = globalThis.localStorage, { seedStarters = true } = {}) {
+export function createBrowserQuickActionStorage(storage = globalThis.localStorage, { seedStarters = true, language } = {}) {
+  const starters = () => (seedStarters ? createStarterQuickActions(STARTER_TIMESTAMP, language) : [])
   function readAll() {
     try {
       const raw = storage?.getItem?.(LOCAL_QUICK_ACTIONS_KEY)
       if (!raw) {
-        return seedStarters ? STARTER_QUICK_ACTIONS.map((a) => structuredClone(a)) : []
+        return starters()
       }
       return validateQuickActionStore(JSON.parse(raw), { strict: false }).actions
     } catch {
-      return seedStarters ? STARTER_QUICK_ACTIONS.map((a) => structuredClone(a)) : []
+      return starters()
     }
   }
 

@@ -5,6 +5,7 @@ import { createLabelObserver, riskReview } from '../desktop/dual-brain.mjs'
 import { action, actionRisk, axTarget, createAxContext, delay, isAxClick, modelAction, needsReview, observedLabel, ocrTarget, parseResult, toPoint } from '../src/actions.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { planLocal } from '../src/local.mjs'
+import { amendSpeech } from '../desktop/voice-flow.mjs'
 import { createRecoveryEditor } from './helpers/recovery-editor.mjs'
 
 test('explicit revision prefixes in all three panel languages keep the goal', () => {
@@ -558,6 +559,42 @@ test('withdrawal cancels older reviews and never treats quoted literals as comma
     await task
     assert.deepEqual(actions.pop(), { name: 'type', text: literal })
   }
+})
+
+test('a misheard Mandarin theme correction selects only the replacement on the practice canvas', async () => {
+  const anchors = { dusk: { x: 10, y: 20 }, forest: { x: 40, y: 50 }, sea: { x: 70, y: 80 }, title: { x: 90, y: 95 } }
+  const { session, actions } = harness({ anchors: () => anchors }, { mode: 'local', desktop: false })
+  const phrase = '把配色改成日落， 部队改成森林'
+  await session.submit(phrase, { voice: true })
+  assert.deepEqual(actions, [{ name: 'click', ...anchors.forest }])
+  const plan = (s) => planLocal(s, anchors, { voice: true })
+  assert.deepEqual(plan('把主题换成森林，部队，改为海蓝。')[0], { name: 'click', ...anchors.sea })
+  assert.deepEqual(plan('把颜色改成日落不对改成森林')[0], { name: 'click', ...anchors.forest })
+  for (const tail of ['', '改成', '改成未知', '改成森林或海蓝', '改成森林，算了取消', '改成森林，别改了']) {
+    assert.throws(() => plan('把配色改成日落，部队' + tail))
+  }
+  assert.throws(() => planLocal(phrase, null, { voice: true }))
+  assert.deepEqual(plan('输入“' + phrase + '”')[0], { name: 'type', text: phrase })
+  assert.equal(plan('把标题改成部队')[2].text, '部队')
+})
+
+test('a spoken Forest correction split into two words clicks only the practice swatch', async () => {
+  const anchors = { dusk: { x: 10, y: 20 }, forest: { x: 40, y: 50 }, title: { x: 90, y: 95 } }
+  const { session, actions } = harness({ anchors: () => anchors }, { mode: 'local', desktop: false })
+  const edit = amendSpeech('Click Sunset, actually click for rest.')
+  assert.equal(edit.revised, true)
+  await session.submit(edit.text, { voice: true })
+  assert.deepEqual(actions, [{ name: 'click', ...anchors.forest }])
+  const plan = text => planLocal(text, anchors, { voice: true })
+  assert.deepEqual(plan('Click For Rest.')[0], { name: 'click', ...anchors.forest })
+  assert.throws(() => planLocal('click for rest', anchors))
+  assert.deepEqual(planLocal('click for rest', null, { voice: true })[0], {
+    name: 'locate', gesture: 'click', label: 'for rest',
+  })
+  for (const text of ['click for rest later', 'click for rest, cancel', 'click for rest if ready', 'click for rest?'])
+    assert.throws(() => plan(text), text)
+  assert.equal(plan('Type click for rest')[0].text, 'click for rest')
+  assert.equal(plan('Change title to for rest')[2].text, 'for rest')
 })
 
 test('a spoken withdrawal leaves the practice swatch alone and preserves literal text', async () => {
@@ -1531,6 +1568,75 @@ test('a fully landed editor action with a delayed acknowledgement is never typed
   assert.equal(editor.getText(), '项目计划')
   assert.equal(calls, 1)
   assert.notEqual(session.state.phase, 'error', session.state.text)
+})
+
+test('spoken body recovery keeps a manual title edit and never sends the draft', async () => {
+  for (const [body, revision] of [
+    ['项目计划', '改口：补全原文，不要发送'],
+    ['Team update', 'Revise: finish the original text, do not send'],
+  ]) {
+    const editor = createRecoveryEditor({ fieldId: 'body' })
+    const verifier = editor.createVerifier()
+    const { session } = harness({
+      focusToken: () => editor.getFocusToken(),
+      plan: ({ rounds, observe }) => {
+        observe({ hash: String(rounds) })
+        return rounds > 1 ? [done] : [{ name: 'type', text: body }, done]
+      },
+      perform: editor.createPerformHandler((handle) => {
+        if (editor.getRecord().typePerformCount === 1) {
+          handle.applyPrefix(2)
+          session.takeOver()
+        } else handle.applyAll()
+        handle.resolve()
+      }),
+      captureInputRecovery: ({ action, focus, authorization, signal }) => verifier.capture({
+        authorization: { ...authorization, approvalId: String(authorization.approvalId) },
+        window: { focusToken: focus }, scope: { shared: true }, expectedText: action.text, signal,
+      }),
+      checkInputRecovery: ({ token, authorization }, signal) => verifier.check({
+        token, authorization: { ...authorization, approvalId: String(authorization.approvalId) },
+        window: { focusToken: editor.getFocusToken() }, scope: { shared: true }, signal,
+      }),
+      releaseInputRecovery: (token) => verifier.release(token),
+    }, { mode: 'vision', desktop: true, askPolicy: 'always', reviseGoal: true })
+    const start = session.submit('Draft the body', { voice: true })
+    await tick()
+    assert.equal(session.state.phase, 'review')
+    const stale = session.state.id
+    session.review(stale, true, { verifyInput: true })
+    await start
+    assert.equal(session.state.phase, 'paused')
+    assert.equal(editor.getText(), body.slice(0, 2))
+
+    editor.switchField('title', { text: 'Old title' })
+    editor.replaceText('Edited title')
+    editor.switchField('body')
+    const finish = session.submit(revision, { voice: true })
+    await tick()
+    assert.equal(session.state.phase, 'review', revision)
+    const fresh = session.state.id
+    assert.notEqual(fresh, stale)
+    assert.equal(session.state.review, '只补输经核验缺少的文字')
+    session.review(stale, true)
+    await tick()
+    assert.equal(editor.getRecord().typePerformCount, 1)
+    session.review(fresh, true)
+    await finish
+    assert.equal(session.state.phase, 'done')
+    assert.equal(editor.getText(), body)
+    editor.switchField('title')
+    assert.equal(editor.getText(), 'Edited title')
+    const { writes, performCount, typePerformCount, sendCount } = editor.getRecord()
+    assert.equal(performCount, 2)
+    assert.equal(typePerformCount, 2)
+    assert.deepEqual(writes.filter((w) => w.source === 'perform').map((w) => [w.fieldId, w.text]), [
+      ['body', body.slice(0, 2)],
+      ['body', body.slice(2)],
+    ])
+    assert.equal(sendCount, 0)
+    verifier.dispose()
+  }
 })
 
 test('a manual edit in the editor fixture keeps recovery paused without another input', async () => {

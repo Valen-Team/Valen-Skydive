@@ -90,8 +90,8 @@
         <button id="launchDemo" class="launchPath" aria-describedby="launchPracticeHint"><i data-icon="play"></i><span><b>一键体验</b><small id="launchPracticeHint">试着换配色、改标题、圈出收藏。无需密钥或桌面权限。</small></span><i data-icon="next"></i></button>
         <button id="welcomeVoice" class="launchPath"><i data-icon="mic"></i><span><b>设置语音</b><small>下载离线语音包，测试麦克风</small></span><i data-icon="next"></i></button>
         <button id="welcomeDesktop" class="launchPath"><i data-icon="display"></i><span><b>连接真实桌面</b><small>选择视觉模型，设置桌面权限</small></span><i data-icon="next"></i></button>
-        <button id="welcomeSetupJourney" type="button" class="setupLink">分步引导与诊断</button>
       </section>
+      <button id="welcomeSetupJourney" type="button" class="setupLink">分步引导与诊断</button>
       <section id="launchTrial" hidden>
         <div class="trialHead between">
           <h1>免 Key 真实桌面试用</h1>
@@ -586,7 +586,7 @@
         <label for="updateSourceSelect">更新源</label>
         <div class="row">
           <select id="updateSourceSelect" autocomplete="off"></select>
-          <button id="importOfflineUpdateBtn" type="button" class="outline">离线导入</button>
+          <button id="importOfflineUpdateBtn" type="button" class="outline" hidden>离线导入</button>
         </div>
       </div>
       <div id="upgradeNoticeBanner" class="upgradeNotice" role="status" hidden>
@@ -595,6 +595,7 @@
       </div>
       <label class="setting" id="autoUpdateBox" for="autoUpdate" hidden>自动检查更新<input type="checkbox" id="autoUpdate"></label>
       <p id="updateNote" role="status" hidden></p>
+      <button id="retryAutoUpdateSave" type="button" class="outline" hidden>重试保存</button>
       <div class="setting" id="diagnosticsBox">
         <span>脱敏诊断信息</span>
         <div class="row">

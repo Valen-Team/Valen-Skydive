@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { action, modelAction, observedLabel, toPoint } from '../src/actions.mjs'
+import { action, modelAction, observedLabel, pointInRawRect, toPoint } from '../src/actions.mjs'
 import {
   MAX_WORKFLOWS,
   WORKFLOW_SCHEMA_VERSION,
@@ -322,6 +322,7 @@ export function createWorkflowRunner({
     signal.throwIfAborted()
     const cfg = ctx.config ?? getConfig()
     const isDesktop = Boolean(cfg.desktop)
+    const positionedScroll = isDesktop && step.name === 'scroll' && step.relativePos != null
 
     if (isDesktop) {
       const appHint = ctx.task.workflow.appHint
@@ -370,6 +371,10 @@ export function createWorkflowRunner({
       return { status: 'blocked', message: '无法确认敏感控件边界，已停止工作流重放。' }
     }
 
+    if (positionedScroll && (!step.target || !axObs || typeof getLocalAx?.()?.hitTest !== 'function')) {
+      return { status: 'pause', reason: 'local_target_required', message: '无法在本地确认工作流目标，已暂停重放。' }
+    }
+
     const beforeEvidence =
       isDesktop && typeof captureEvidence === 'function' && !NON_MUTATING_ACTIONS.has(step.name)
         ? await captureEvidence(signal)
@@ -393,7 +398,7 @@ export function createWorkflowRunner({
     }
 
     // Non-pointer steps: type, key, scroll, wait, clear.
-    if (!POINTER_ACTIONS.has(step.name)) {
+    if (!POINTER_ACTIONS.has(step.name) && !positionedScroll) {
       if (isDesktop && (step.name === 'type' || step.name === 'key')) {
         assertWorkflowInputFocus(step, axObs)
         if (axObs) {
@@ -406,7 +411,7 @@ export function createWorkflowRunner({
       }
       return {
         status: 'ready',
-        action: buildNonPointerWorkflowAction(step),
+        action: buildNonPointerWorkflowAction(step, isDesktop ? null : step.relativePos),
         mode: 'local',
         meta,
       }
@@ -438,7 +443,54 @@ export function createWorkflowRunner({
       }
       if (match.status === 'matched') {
         let built
-        if (step.name === 'click' || step.name === 'mark') {
+        if (positionedScroll) {
+          const { candidate, binding } = match
+          const area = axCtx.scope?.area
+          const candidatePoint = area && toPoint(candidate, area)
+          if (!axCtx.lookup(candidate.id) || !candidatePoint || !pointInRawRect(candidatePoint, binding.rawRect)) {
+            return { status: 'pause', reason: 'local_target_required', message: '无法在本地确认工作流目标，已暂停重放。' }
+          }
+          // Older recordings may have borrowed a focused field's label. Do not
+          // assume that a matching name outside the saved point is the right pane.
+          const savedPoint = toPoint(step.relativePos, area)
+          const containsSavedPoint = pointInRawRect(savedPoint, binding.rawRect)
+          if (!containsSavedPoint && !ctx.selectedCandidate) {
+            return {
+              status: 'pause',
+              reason: 'confirm_scroll_target',
+              message: '工作流记录的滚动位置与当前控件不符，请确认目标。',
+              candidates: [{ id: candidate.id, name: candidate.name, role: candidate.role || 'control',
+                context: candidate.context || '', x: candidate.x, y: candidate.y }],
+            }
+          }
+          const scrollPoint = containsSavedPoint ? step.relativePos : candidate
+          const point = toPoint(scrollPoint, area)
+          // Rebind the same semantic control immediately before wheel input.
+          // A fresh match at different coordinates is not an approval to move again.
+          meta.recheckFocus = async () => {
+            assertDisplay()
+            const fresh = await readLocalAx(signal)
+            const observation = fresh?.ok && fresh.observation
+            const current = observation && matchSemanticControl(step, observation, { selectedCandidate: ctx.selectedCandidate })
+            const freshArea = observation?.scope?.area
+            const freshPoint = current?.status === 'matched' && freshArea && toPoint(scrollPoint, freshArea)
+            if (!freshPoint || observation.windowId !== axObs.windowId ||
+                current.candidate.id !== candidate.id || current.candidate.name !== candidate.name ||
+                current.candidate.role !== candidate.role || current.candidate.context !== candidate.context ||
+                current.candidate.x !== candidate.x || current.candidate.y !== candidate.y ||
+                current.binding.windowId !== binding.windowId ||
+                current.binding.nativeId !== binding.nativeId ||
+                JSON.stringify(current.binding.path) !== JSON.stringify(binding.path) ||
+                freshPoint.x !== point.x || freshPoint.y !== point.y ||
+                !pointInRawRect(freshPoint, current.binding.rawRect)) {
+              throw Error('所选控件已变化，请重新确认。')
+            }
+            const hit = await getLocalAx().hitTest({ binding: current.binding, point: freshPoint }, signal)
+            signal.throwIfAborted()
+            if (hit?.ok !== true || hit.matched !== true) throw Error('无法复核所选控件，请重新运行工作流。')
+          }
+          built = buildNonPointerWorkflowAction(step, scrollPoint)
+        } else if (step.name === 'click' || step.name === 'mark') {
           built = modelAction(
             {
               name: step.name,
@@ -471,6 +523,10 @@ export function createWorkflowRunner({
           meta,
         }
       }
+      if (positionedScroll) return { status: 'pause', reason: match.reason, message: match.message }
+    }
+    if (positionedScroll) {
+      return { status: 'pause', reason: 'local_target_required', message: '无法在本地确认工作流目标，已暂停重放。' }
     }
 
     // Priority 2: Local OCR when user explicitly enabled localOcr.

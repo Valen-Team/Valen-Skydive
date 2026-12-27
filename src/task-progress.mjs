@@ -878,7 +878,7 @@ export function createTaskProgress({
   }
 }
 
-function actionLabel(a) {
+export function actionLabel(a) {
   return String(a?.[ocrTarget] || a?.[observedLabel] || a?.label || a?.targetName || '').trim()
 }
 

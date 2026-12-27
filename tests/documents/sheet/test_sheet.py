@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
+import re
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -121,6 +125,30 @@ def _create_500_row_workbook(dest: Path) -> dict[str, dict]:
 
 
 class SheetToolTests(unittest.TestCase):
+  def test_csv_highlight_to_xlsx_keeps_preamble_and_header_position(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'ledger.csv'
+      dest = Path(tmp) / 'highlighted.xlsx'
+      original = 'Ledger,"Q1, branch"\nRegion,São Paulo\nStatus,Label\nlate,beta\nok,gamma\n'
+      src.write_text(original, encoding='utf-8')
+      result = sheet.run('highlight', [src], dest, {
+        'headerRow': 3, 'column': 'Status', 'op': 'eq', 'value': 'late',
+      })
+      self.assertEqual(result['preview']['highlightedRows'], 1)
+      self.assertEqual(src.read_text(encoding='utf-8'), original)
+      wb = openpyxl.load_workbook(dest)
+      try:
+        ws = wb.active
+        self.assertEqual(list(ws.values), [
+          ('Ledger', 'Q1, branch'), ('Region', 'São Paulo'),
+          ('Status', 'Label'), ('late', 'beta'), ('ok', 'gamma'),
+        ])
+        self.assertEqual(ws['A4'].fill.patternType, 'solid')
+        self.assertIsNone(ws['A5'].fill.patternType)
+        self.assertIsNone(ws['A1'].fill.patternType)
+      finally:
+        wb.close()
+
   def test_500_rows_sort_highlight_linkage_and_styles(self):
     with tempfile.TemporaryDirectory() as tmp:
       tmp_dir = Path(tmp)
@@ -512,6 +540,533 @@ class SheetToolTests(unittest.TestCase):
       with self.assertRaises(DocumentToolError) as ctx:
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
+
+  def test_csv_encoding_reads_western_chinese_and_utf8(self):
+    western = [
+      'Nome;Ação de inscrição\nJoão;Não\n', 'João\n', 'Nome;Obs\nJoão;•\n', 'Fruta\nMaçã\n', 'maçãs;ações\n',
+      'Descrição,Preço\nMaçã,€ 5\n', 'Índice;N.º\n1;2\n', 'Año;Niño\nJosé;Sí\n', '¿Él?;Ñandú\n', 'Café;é\n',
+    ]
+    chinese = [
+      '姓名,单价\n张伟,5\n', '男\n女\n', '是,否\n', 'A股,T恤\n', 'U盘,X光片\n', 'A座B\n', '卡拉OK\n',
+      '王喆,朱镕基\n', '镕\n', '序号,备注\n1,无\n', '供应商,运费\n', 'ID,Name\n1,A率B\n', 'a噜b\n', 'a镕b\n', '请aa\n', 'AA览\n', 'AA玢\n', 'a玢b\n', 'a珲b\n',
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'data.csv'
+      cases = [(t, 'cp1252', 'cp1252') for t in western]
+      cases += [(t, enc, 'gb18030') for t in chinese for enc in ('gbk', 'gb18030')]
+      cases += [(t, enc, 'utf-8-sig') for t in (western[0], chinese[0]) for enc in ('utf-8', 'utf-8-sig')]
+      for text, written_as, expected in cases:
+        with self.subTest(text=text, written_as=written_as):
+          src.write_bytes(text.encode(written_as))
+          # Windows-1252 may be byte-for-byte valid GB18030; specify known encoding.
+          requested = 'cp1252' if written_as == 'cp1252' else None
+          rows, encoding, _, _ = sheet._read_csv_file(src, requested)
+          self.assertEqual(encoding, expected)
+          self.assertEqual(rows, [re.split('[;,]', line) for line in text.splitlines()])
+
+      src.write_bytes('Nome;Cidade\nJoão;São Paulo\n'.encode('cp1252'))
+      copy_path = tmp_dir / 'copy.csv'
+      sheet.run('sort', [src], copy_path, {'column': 'Nome', 'encoding': 'cp1252'})
+      self.assertIn('João;São Paulo', copy_path.read_text(encoding='utf-8'))
+
+      # The Euro byte before a space is not valid GB18030, so auto-reading is safe.
+      src.write_bytes('Descrição,Preço\nMaçã,€ 5\n'.encode('cp1252'))
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'cp1252')
+      self.assertEqual(result['preview']['rows'], [['Maçã', '€ 5']])
+      auto_copy = tmp_dir / 'auto-copy.csv'
+      sheet.run('sort', [src], auto_copy, {'column': 'Preço'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['Descrição,Preço', 'Maçã,€ 5'])
+
+  def test_dual_valid_csv_keeps_chinese_and_allows_explicit_western(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      original = b'ID,Material\n1,USB\xe9_\n'
+      src.write_bytes(original)
+
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'gb18030')
+      self.assertEqual(result['preview']['rows'], [['1', 'USB開']])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      auto_copy = Path(tmp) / 'auto.csv'
+      result = sheet.run('sort', [src], auto_copy, {'column': 'ID'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['ID,Material', '1,USB開'])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      for encoding, expected in (('gb18030', 'USB開'), ('cp1252', 'USBé_')):
+        with self.subTest(encoding=encoding):
+          dest = Path(tmp) / f'{encoding}.csv'
+          result = sheet.run('sort', [src], dest, {'column': 'ID', 'encoding': encoding})
+          self.assertEqual(result['preview']['firstRows'], [['1', expected]])
+          self.assertEqual(dest.read_text(encoding='utf-8').splitlines(), ['ID,Material', f'1,{expected}'])
+      self.assertEqual(src.read_bytes(), original)
+
+  def test_csv_explicit_encoding_applies_to_readonly_and_rejects_invalid_input(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      src.write_bytes('ID;Material\n1;USBé_\n'.encode('cp1252'))
+      result = sheet.run('filter', [src], None, {
+        'encoding': 'windows-1252',
+        'filters': [{'column': 'Material', 'op': 'eq', 'value': 'USBé_'}],
+      })
+      self.assertEqual(result['preview']['rows'], [['1', 'USBé_']])
+      for encoding, code in (('utf-8', 'INVALID_INPUT'), ('unknown', 'INVALID_OPTIONS')):
+        with self.subTest(encoding=encoding):
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': encoding})
+          self.assertEqual(ctx.exception.code, code)
+
+  def test_ambiguous_csv_encoding_keeps_gb18030_and_warns(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      # Bytes that are also valid Windows-1252 capitals: "AÇÃ" and "AÇÃO".
+      for data, expected in ((b'A\xc7\xc3\n', 'A敲'), (b'A\xc7\xc3O\n', 'A敲O')):
+        src.write_bytes(data)
+        rows, encoding, _, warnings = sheet._read_csv_file(src)
+        self.assertEqual((rows, encoding), ([[expected]], 'gb18030'))
+        self.assertTrue(any('Windows-1252' in w for w in warnings), warnings)
+
+      # A damaged UTF-8 file must not be reread as Windows-1252.
+      src.write_bytes('姓名,张伟\n'.encode('utf-8') + b'\xff\n')
+      rows, encoding, _, _ = sheet._read_csv_file(src)
+      self.assertEqual((rows[0], encoding), (['姓名', '张伟'], 'utf-8-replace'))
+
+  def test_csv_runner_propagates_explicit_encoding_and_reopens_staged_outputs(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'data.csv'
+      original = 'Vendor;Unit price;Shipping;Lead time\nUSBé_;5;1;1 day\nOther;10;1;2 days\n'.encode('cp1252')
+      src.write_bytes(original)
+      rule = {'column': 'Vendor', 'op': 'eq', 'value': 'USBé_'}
+      cases = [
+        ('inspect', None, {}, lambda p: p['rows'][0][0]),
+        ('summarize', None, {'groupBy': 'Vendor'}, lambda p: next(iter(p['groups']))),
+        ('filter', None, {'filters': [rule]}, lambda p: p['rows'][0][0]),
+        ('sort', '.csv', {'column': 'Unit price'}, None),
+        ('filter', '.csv', {'filters': [rule]}, None),
+        ('highlight', '.csv', {'rules': [{**rule, 'label': 'marked'}]}, None),
+        ('fill', '.xlsx', {'range': 'E2:E3', 'formula': '=B{row}+C{row}'}, None),
+        ('write', '.csv', {'appendRows': [['Added', '9', '1', '2 days']]}, None),
+        ('quotes', None, {'quantity': 1}, lambda p: p['winner']['vendor']),
+        ('quotes', '.xlsx', {'quantity': 1}, None),
+        ('fill', '.csv', {'rule': 'quotes', 'quantity': 1}, None),
+      ]
+      for i, (operation, suffix, options, check) in enumerate(cases):
+        with self.subTest(operation=operation, suffix=suffix):
+          dest = base / f'out-{i}{suffix}' if suffix else None
+          payload = {
+            'module': 'sheet', 'operation': operation, 'inputs': [str(src)],
+            'output': str(dest) if dest else None, 'options': {'encoding': 'cp1252', **options},
+            'tempDir': str(base), 'readOnly': dest is None, 'reopenInspect': True,
+          }
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          result = json.loads(proc.stdout)
+          self.assertTrue(result['ok'])
+          if dest is not None:
+            output = result['outputs'][0]
+            self.assertTrue(output['verified'])
+            self.assertTrue(output['reopened']['checked'])
+            preview = output['reopened']['preview']
+            self.assertEqual(preview['rows'][0][0], 'USBé_')
+            if suffix == '.csv':
+              self.assertEqual(output['formatCheck'], 'utf8-ok')
+              self.assertEqual(preview['encoding'], 'utf-8-sig')
+          else:
+            self.assertEqual(check(result['result']['preview']), 'USBé_')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_damaged_utf8_bom_is_not_reinterpreted_as_other_encoding(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for i, (invalid, expected) in enumerate(((b'\xff', 'Jose\ufffd'), (b'\xe9_', 'Jose\ufffd_'))):
+        with self.subTest(invalid=invalid):
+          original = b'\xef\xbb\xbfName,Value\nJose' + invalid + b',9\n'
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {})
+          self.assertEqual(result['preview']['encoding'], 'utf-8-replace')
+          self.assertEqual(result['preview']['headers'], ['Name', 'Value'])
+          self.assertEqual(result['preview']['rows'], [[expected, '9']])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+
+          staged = Path(tmp) / f'sorted-{i}.csv'
+          result = sheet.run('sort', [src], staged, {'column': 'Name'})
+          self.assertEqual(staged.read_text(encoding='utf-8').splitlines(), ['Name,Value', f'{expected},9'])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': 'utf-8'})
+          self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_cp1252_csv_handles_cr_records_and_quoted_newlines(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for sep in ('\r', '\r\n', '\n'):
+        with self.subTest(sep=repr(sep)):
+          original = f'Nome;Nota{sep}João;"a; ""é""{sep}b"{sep}'.encode('cp1252')
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {'encoding': 'windows-1252'})
+          self.assertEqual(result['preview']['delimiter'], ';')
+          self.assertEqual(result['preview']['rows'], [['João', f'a; "é"{sep}b']])
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_decimal_comma_is_decided_per_column(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'pt.csv'
+      src.write_text('Item;Valor;Taxa\nA;R$ 1.200,00;12,5%\nB;99,90 €;5%\nC;500;100%\nD;1.234;1%\n', encoding='utf-8')
+
+      stats = sheet.run('summarize', [src], None, {})['preview']['stats']
+      self.assertEqual(stats['Valor']['sum'], 3033.9)
+      self.assertEqual(stats['Taxa']['sum'], 1.185)
+
+      sorted_res = sheet.run('sort', [src], tmp_dir / 'sorted.csv', {'column': 'Valor'})
+      self.assertEqual([r[0] for r in sorted_res['preview']['firstRows']], ['B', 'C', 'A', 'D'])
+
+      for rule in ({'rule': '> 1.000,50'}, {'op': 'between', 'value': ['1.000,00', 1300]}):
+        res = sheet.run('filter', [src], None, {'filters': [{'column': 'Valor', **rule}]})
+        self.assertEqual([r[0] for r in res['preview']['rows']], ['A', 'D'])
+
+      flagged = tmp_dir / 'flagged.xlsx'
+      hl = sheet.run('highlight', [src], flagged, {'column': 'Valor', 'rule': '< 100'})
+      self.assertEqual([m['cell'] for m in hl['preview']['samples']], ['B3'])
+
+      quotes = tmp_dir / 'cotacao.csv'
+      quotes.write_text('Vendor;Unit price;Quantity;Shipping\nA;1.100,00;1;9,90\nB;999,90;1;150\n', encoding='utf-8')
+      ev = sheet.run('quotes', [quotes], None, {'budget': '1.120,00'})['preview']
+      self.assertEqual((ev['winner']['vendor'], ev['winner']['total'], ev['qualifiedCount']), ('A', 1109.9, 1))
+
+  def test_numbers_without_comma_evidence_keep_current_reading(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'en.csv'
+      src.write_text('A,B,C\n"12,500",1.234,"1,200.50"\n500,2,"3,000"\n', encoding='utf-8')
+
+      res = sheet.run('summarize', [src], None, {})
+
+      stats = res['preview']['stats']
+      self.assertEqual([stats[c]['sum'] for c in 'ABC'], [13000, 3.234, 4200.5])
+      self.assertEqual(len(res['warnings']), 2)
+      self.assertTrue(all('numberStyles' in w for w in res['warnings']))
+      explicit = sheet.run('summarize', [src], None, {'numberStyles': {'1': 'dot', '2': 'dot'}})
+      self.assertEqual(explicit['preview']['stats'], stats)
+      self.assertEqual(explicit['warnings'], [])
+
+  def test_contradictory_or_unreadable_numbers_warn_instead_of_guessing(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'mixed.csv'
+      src.write_text('Misto;Ruim\n1.200,00;99,90\n1,200.00;1,2,3\n500;n/a\n', encoding='utf-8')
+
+      res = sheet.run('summarize', [src], None, {})
+
+      self.assertNotIn('sum', res['preview']['stats']['Misto'])
+      self.assertEqual(res['preview']['stats']['Ruim']['sum'], 99.9)
+      self.assertTrue(any('Misto' in w and '矛盾' in w for w in res['warnings']), res['warnings'])
+      self.assertTrue(any('Ruim' in w and '1,2,3' in w for w in res['warnings']), res['warnings'])
+
+      quotes = tmp_dir / 'quotes.csv'
+      quotes.write_text('Vendor;Unit price;Shipping\nA;10,00;1.50\nB;12,00;2,50\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [quotes], None, {})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
+  def test_space_thousands_real_currency_and_unreadable_values(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+
+      def run(text, operation='summarize', options=None):
+        src.write_text(text, encoding='utf-8')
+        return sheet.run(operation, [src], None, options or {})
+
+      for space in (' ', '\u00a0', '\u202f'):
+        ev = run(f'Vendor;Unit price;Shipping\nA;10,00;1{space}234,56\nB;20,00;0\n', 'quotes')['preview']
+        self.assertEqual((ev['winner']['vendor'], ev['ranked'][1]['total']), ('B', 1244.56))
+      self.assertEqual(run('V\n"1,25"\n"1 234,56"\n')['preview']['stats']['V']['sum'], 1235.81)
+      self.assertEqual(run('V\nR$ 1.500\nR$ 500\n')['preview']['stats']['V']['sum'], 2000)
+      for bad in ('-R$ 5', "1'000", '1 23'):
+        res = run(f'V\n10\n{bad}\n')
+        self.assertTrue(any(bad in w for w in res['warnings']), (bad, res['warnings']))
+
+      for column, cell in (('Shipping', "1'000"), ('Quantity', '1 23')):
+        with self.subTest(cell=cell), self.assertRaises(DocumentToolError) as ctx:
+          run(f'Vendor;Unit price;{column}\nA;10;{cell}\n', 'quotes')
+        self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+      for free in ('free', '免费', '包邮', '免运费', '', '-', 'n/a'):
+        ev = run(f'Vendor;Unit price;Shipping\nA;10;{free}\n', 'quotes')['preview']
+        self.assertEqual(ev['winner']['total'], 10)
+      res = run('Vendor;Unit price;Shipping\nA;10;a combinar\n', 'quotes')
+      self.assertTrue(any('a combinar' in w for w in res['warnings']), res['warnings'])
+      self.assertEqual(run('Vendor;Unit price;Shipping\nA;10;-\n', 'quotes')['warnings'], [])
+
+  def test_quotes_fixed_quantity_ignores_invalid_row_quantity(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Quantity\nA;10;box of 6\nB;12;box of 2\n', encoding='utf-8')
+
+      result = sheet.run('quotes', [src], None, {'quantity': 3, 'useRowQuantity': False})
+      winner = result['preview']['winner']
+      self.assertEqual((winner['vendor'], winner['quantity'], winner['total']), ('A', 3, 30))
+      self.assertEqual(result['warnings'], [])
+
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'quantity': 3, 'useRowQuantity': True})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
+  def test_currency_symbol_does_not_override_decimal_evidence(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for values, expected, numeric_count in (
+        ('R$ 12.50\nR$ 13.50\n', 26, 2),
+        ('R$ 20\n12.50\n', 32.5, 2),
+        ('100.00\n"R$ 1,2,3"\n', 100, 1),
+        ('R$ 1.500\nR$ 500\n', 2000, 2),
+      ):
+        with self.subTest(values=values):
+          src.write_text('Valor\n' + values, encoding='utf-8')
+          result = sheet.run('summarize', [src], None, {})
+          stats = result['preview']['stats']['Valor']
+          self.assertEqual(stats['numericCount'], numeric_count)
+          self.assertEqual(stats['sum'], expected)
+          if numeric_count == 1:
+            self.assertTrue(any('R$ 1,2,3' in warning for warning in result['warnings']))
+
+  def test_quotes_fixed_quantity_is_independent_of_ignored_column_format(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      for row_value in ('1,2', '1.2'):
+        with self.subTest(row_value=row_value):
+          src.write_text(f'Vendor;Unit price;Quantity\nA;10;{row_value}\n', encoding='utf-8')
+          for value in ('1.250', '1,250'):
+            with self.assertRaises(DocumentToolError) as ctx:
+              sheet.run('quotes', [src], None, {'quantity': value, 'useRowQuantity': False})
+            self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+          for value in (1.25, '1,25', '1.25'):
+            result = sheet.run('quotes', [src], None, {'quantity': value, 'useRowQuantity': False})
+            winner = result['preview']['winner']
+            self.assertEqual((winner['quantity'], winner['total']), (1.25, 12.5))
+
+  def test_quotes_decimal_comma_lead_time_and_limit(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Lead time\nA;10,00;3 days\nB;20,00;1,5 days\n',
+                     encoding='utf-8')
+      for limit in ('1,5 days', 2):
+        with self.subTest(limit=limit):
+          result = sheet.run('quotes', [src], None, {'maxLeadTime': limit})
+          preview = result['preview']
+          self.assertEqual(preview['qualifiedCount'], 1)
+          self.assertEqual((preview['winner']['vendor'], preview['winner']['leadTimeDays']), ('B', 1.5))
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'maxLeadTime': '1,2,3 days'})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+  def test_caller_numbers_keep_their_own_format(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+
+      def run(text, operation, options):
+        src.write_text(text, encoding='utf-8')
+        return sheet.run(operation, [src], None, options)
+
+      for text, budget, qualified in (('10.00\nB,20.00', '9,50', 0), ('2000', '1.500,00', 0), ('1400', 'R$ 1.500', 1)):
+        ev = run(f'Vendor,Unit price\nA,{text}\n', 'quotes', {'budget': budget})['preview']
+        self.assertEqual(ev['qualifiedCount'], qualified, budget)
+        self.assertEqual(ev['constraints']['budget'], 9.5 if budget == '9,50' else 1500)
+      for name in ('budget', 'quantity'):
+        with self.subTest(name=name), self.assertRaises(DocumentToolError) as ctx:
+          run('Vendor,Unit price\nA,10\n', 'quotes', {name: 'abc'})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+      for data, value, matched in (('10.00\n5', '9,50', 1), ('2000\n1000', '1.500,00', 1)):
+        res = run(f'V\n{data}\n', 'filter', {'filters': [{'column': 'V', 'op': 'gt', 'value': value}]})
+        self.assertEqual(res['preview']['matchedRows'], matched, value)
+      res = run('V\n9.5\n5\n', 'filter', {'filters': [{'column': 'V', 'op': 'eq', 'value': '9,50'}]})
+      self.assertEqual(res['preview']['matchedRows'], 1)
+
+  def test_ambiguous_filter_threshold_requires_a_number_or_column_style(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'prices.csv'
+      src.write_text('Price\n100\n2000\n', encoding='utf-8')
+
+      def matching(op, value, **options):
+        rule = {'column': 'Price', 'op': op, 'value': value}
+        return sheet.run('filter', [src], None, {'filters': [rule], **options})['preview']['rows']
+
+      for op, value in [('gt', '1.500'), ('eq', '1,500'), ('between', [0, '1.500'])]:
+        with self.subTest(op=op), self.assertRaises(DocumentToolError) as ctx:
+          matching(op, value)
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+        self.assertIn('numberStyles', str(ctx.exception))
+      self.assertEqual(matching('gt', 1500), [['2000']])
+      self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'comma'}), [['2000']])
+      self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'dot'}), [['100'], ['2000']])
+
+  def test_filter_preserves_decimal_evidence_for_staged_csv_and_xlsx(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      for suffix in ('.csv', '.xlsx'):
+        with self.subTest(suffix=suffix):
+          src = base / ('source' + suffix)
+          rows = [['Item', 'Valor'], ['A', '1.200,00'], ['B', '99,90'], ['C', '500'], ['D', '1.234']]
+          if suffix == '.csv':
+            src.write_text('\n'.join(';'.join(row) for row in rows) + '\n', encoding='utf-8')
+          else:
+            wb = openpyxl.Workbook()
+            for row in rows:
+              wb.active.append(row)
+            wb.save(src)
+            wb.close()
+          digest = _sha256(src)
+          rule = {'column': 'Item', 'op': 'eq', 'value': 'D'}
+          options = {'filters': [rule]}
+          dest = base / ('filtered' + suffix)
+          payload = {
+            'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+            'options': options, 'tempDir': str(base), 'readOnly': False, 'reopenInspect': True,
+          }
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          result = json.loads(proc.stdout)
+          self.assertTrue(result['ok'])
+          self.assertTrue(result['outputs'][0]['verified'])
+          self.assertTrue(result['outputs'][0]['reopened']['checked'])
+          self.assertEqual(result['outputs'][0]['reopened']['preview']['rows'][0], ['D', '1.234'])
+          preview = result['result']['preview']
+          self.assertEqual(preview['numberStyles']['columns'], {'2': 'comma'})
+          self.assertEqual(preview['numberStyles']['table']['range'], 'A1:B2')
+          self.assertEqual(preview['numberStyles']['table']['headers'], ['Item', 'Valor'])
+          self.assertTrue(any('numberStyles' in w and 'Valor' in w for w in result['result']['warnings']))
+          self.assertEqual(sheet.run('summarize', [src], None, options)['preview']['stats']['Valor']['sum'], 1234)
+          raw = sheet.run('summarize', [dest], None, {})
+          self.assertTrue(any('numberStyles' in w and 'Valor' in w for w in raw['warnings']))
+          restored = sheet.run('summarize', [dest], None, {'numberStyles': preview['numberStyles']})
+          self.assertEqual(restored['preview']['stats']['Valor']['sum'], 1234)
+          # Feed the metadata back through the runner, not just the Python entry point.
+          payload.update(operation='summarize', inputs=[str(dest)], output=None,
+                         options={'numberStyles': preview['numberStyles']}, readOnly=True)
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          restored_from_runner = json.loads(proc.stdout)
+          self.assertTrue(restored_from_runner['ok'])
+          self.assertEqual(restored_from_runner['result']['preview']['stats']['Valor']['sum'], 1234)
+          self.assertEqual(restored_from_runner['result']['warnings'], [])
+          payload['options'] = {}
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          unconfirmed = json.loads(proc.stdout)['result']
+          self.assertTrue(any('numberStyles' in w for w in unconfirmed['warnings']))
+          matched = sheet.run('filter', [dest], None, {'numberStyles': preview['numberStyles'],
+            'filters': [{'column': 'Valor', 'op': 'gt', 'value': 1230}]})
+          self.assertEqual(matched['preview']['matchedRows'], 1)
+          self.assertEqual(_sha256(src), digest)
+
+  def test_staged_number_styles_bind_shifted_xlsx_table(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src, dest = base / 'source.xlsx', base / 'filtered.xlsx'
+      wb = openpyxl.Workbook()
+      ws = wb.active
+      ws.title = 'Quotes'
+      for row in [
+        ['ID', 'Unrelated', 'Item', 'Valor'],
+        [1, '1.234', 'A', '1.200,00'],
+        [2, '2.345', 'D', '1.234'],
+      ]:
+        ws.append(row)
+      wb.save(src)
+      wb.close()
+      source_hash = _sha256(src)
+      payload = {
+        'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+        'options': {'sheet': 'Quotes', 'range': 'C1:D3', 'filters': [{'column': 'Item', 'op': 'eq', 'value': 'D'}]},
+        'tempDir': str(base), 'readOnly': False, 'reopenInspect': True,
+      }
+      proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                            input=json.dumps(payload), text=True, capture_output=True, check=True)
+      result = json.loads(proc.stdout)
+      self.assertTrue(result['ok'])
+      self.assertTrue(result['outputs'][0]['verified'])
+      self.assertTrue(result['outputs'][0]['reopened']['checked'])
+      preview = result['result']['preview']
+      self.assertEqual(preview['range'], 'C1:D2')
+      self.assertEqual(preview['headerRow'], 1)
+      metadata = preview['numberStyles']
+      self.assertEqual(metadata['columns'], {'2': 'comma'})
+      self.assertEqual(metadata['table'], {
+        'sheet': 'Quotes', 'range': 'C1:D2', 'headerRow': 1, 'hasHeader': True, 'headers': ['Item', 'Valor'],
+      })
+      self.assertTrue(any('numberStyles' in w and 'range' in w for w in result['result']['warnings']))
+      payload.update(operation='summarize', inputs=[str(dest)], output=None,
+                     options={'numberStyles': metadata}, readOnly=True)
+      proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                            input=json.dumps(payload), text=True, capture_output=True, check=True)
+      restored = json.loads(proc.stdout)['result']
+      self.assertEqual(set(restored['preview']['stats']), {'Item', 'Valor'})
+      self.assertEqual(restored['preview']['stats']['Valor']['sum'], 1234)
+      self.assertEqual(restored['warnings'], [])
+      explicit = sheet.run('summarize', [dest], None, {
+        'numberStyles': metadata, 'sheet': 'Quotes', 'range': 'C1:D2', 'headerRow': 1,
+      })
+      self.assertEqual(explicit['preview']['stats']['Valor']['sum'], 1234)
+      for conflict in ({'range': 'A1:B3'}, {'sheet': 'Wrong'}, {'headerRow': 2}, {'hasHeader': False}):
+        with self.subTest(conflict=conflict), self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('summarize', [dest], None, {'numberStyles': metadata, **conflict})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      wb = openpyxl.load_workbook(dest)
+      self.assertEqual([wb.active['B2'].value, wb.active['B3'].value], ['1.234', '2.345'])
+      wb.active['D1'] = 'Different header'
+      changed = base / 'changed.xlsx'
+      wb.save(changed)
+      wb.close()
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('summarize', [changed], None, {'numberStyles': metadata})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      self.assertEqual(_sha256(src), source_hash)
+
+  def test_unconfirmed_quote_number_requires_explicit_style(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Shipping\nA;1.234;0\nB;5;0\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+      restored = sheet.run('quotes', [src], None, {'numberStyles': {'2': 'comma'}})
+      self.assertEqual(restored['preview']['winner']['vendor'], 'B')
+      self.assertEqual(restored['preview']['ranked'][1]['total'], 1234)
+      self.assertEqual(restored['warnings'], [])
+      for invalid in ({'0': 'dot'}, {'2': 'unknown'}, {'4': 'comma'}):
+        with self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('quotes', [src], None, {'numberStyles': invalid})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      # A hint cannot override contrary evidence.
+      src.write_text('Vendor;Unit price\nA;1.25\nB;2\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'numberStyles': {'2': 'comma'}})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
+  def test_quote_lead_time_uses_column_evidence_and_rejects_ambiguous_limit(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1.25 days\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': 2})
+      self.assertEqual(result['preview']['winner']['vendor'], 'B')
+      a = next(row for row in result['preview']['ranked'] if row['vendor'] == 'A')
+      self.assertEqual((a['leadTimeDays'], a['qualified']), (1500, False))
+
+      # A separator with three trailing digits and no independent evidence is ambiguous.
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1 day\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': 2})
+      self.assertEqual(result['preview']['winner']['vendor'], 'B')
+      self.assertTrue(any('1,500 days' in w for w in result['warnings']))
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'maxLeadTime': '1,500 days'})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1,25 days\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': '1,5 days'})
+      self.assertEqual((result['preview']['winner']['vendor'], result['preview']['winner']['leadTimeDays']), ('A', 1.5))
 
   def test_filter_fill_totals_and_gb18030_csv(self):
     with tempfile.TemporaryDirectory() as tmp:

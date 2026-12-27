@@ -56,7 +56,8 @@ function makeFakeCodexTarball(t, { versionOutput = 'codex-cli 0.179.0', failVers
     ? '#!/bin/sh\necho "broken" >&2\nexit 1\n'
     : `#!/bin/sh\necho "${versionOutput}"\n`
   writeFileSync(binPath, script, { mode: 0o755 })
-  const archivePath = join(work, 'codex-test.tar.gz')
+  const file = binaryFileName + '.tar.gz'
+  const archivePath = join(work, file)
   execFileSync('tar', ['-czf', archivePath, '-C', srcDir, binaryFileName])
   const bytes = readFileSync(archivePath)
   return {
@@ -66,8 +67,8 @@ function makeFakeCodexTarball(t, { versionOutput = 'codex-cli 0.179.0', failVers
       target: `${process.platform}-${process.arch}`,
       source: CODEX_RELEASE_SOURCE,
       tag: CODEX_RELEASE_TAG,
-      url: `${CODEX_RELEASE_SOURCE}/download/${CODEX_RELEASE_TAG}/codex-test.tar.gz`,
-      file: 'codex-test.tar.gz',
+      url: `${CODEX_RELEASE_SOURCE}/download/${CODEX_RELEASE_TAG}/${file}`,
+      file,
       bytes: bytes.byteLength,
       sha256: sha256Buffer(bytes),
       archiveType: 'tar.gz',
@@ -179,6 +180,68 @@ test('resolveCodexCandidates and detectCodexCli follow SKYDIVE_CODEX_PATH -> pri
     execFile: async (bin) => ({ stdout: bin === envBin ? 'codex 0.180.0\n' : 'codex 0.179.0\n' }),
   })
   assert.deepEqual(detectedEnv, { binary: envBin, version: '0.180.0', source: 'env' })
+})
+
+test('Windows skips a legacy private exec-server and discovers native Codex without running npm shims', async () => {
+  const platform = 'win32'
+  const userDataDir = 'C:\\App'
+  const legacy = privateCodexPath(userDataDir, platform)
+  const native = 'C:\\My npm\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe'
+  const standalone = 'C:\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe'
+  for (const [env, expected] of [[{ Path: '"C:\\My npm"' }, native], [{ LocalAppData: 'C:\\Local' }, standalone], [{}, null]]) {
+    const calls = []
+    const cli = await detectCodexCli({
+      platform, userDataDir, arch: 'x64', env,
+      exists: (path) => path === expected || path === legacy || path === 'C:\\My npm\\codex.cmd',
+      execFile: async (bin) => {
+        calls.push(bin)
+        if (bin === legacy) return { stdout: 'codex-exec-server 0.179.0\r\n' }
+        return { stdout: bin === expected ? 'codex-cli 0.159.0\r\n' : 'not Codex\n' }
+      },
+    })
+    assert.deepEqual(cli, expected ? { binary: expected, version: '0.159.0', source: 'system' } : null)
+    assert.deepEqual(calls, expected ? [legacy, 'codex.exe', expected] : [legacy, 'codex.exe'])
+  }
+})
+
+test('Windows import selects the pinned root CLI, rejects helpers and preserves a working install', async (t) => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'skydive-codex-zip-'))
+  t.after(() => rmSync(userDataDir, { recursive: true, force: true }))
+  // Entries from the official rust-v0.179.0 x64 ZIP in archive order.
+  const cli = 'codex-x86_64-pc-windows-msvc.exe'
+  const entries = ['bin/codex-exec-server.exe', 'codex-code-mode-host.exe', 'codex-command-runner.exe', cli]
+  const bytes = Buffer.from(entries.join('\n'))
+  const archivePath = join(userDataDir, cli + '.zip')
+  writeFileSync(archivePath, bytes)
+  const assetOverride = { ...codexAssetInfo('win32', 'x64'), bytes: bytes.length, sha256: sha256Buffer(bytes) }
+  let version = 'codex-cli 0.179.0\r\n'
+  const checked = []
+  const install = () => importCodexArchive({
+    userDataDir, archivePath, assetOverride, platform: 'win32',
+    execFile: async (bin, args) => {
+      if (args[0] === '-tf') return { stdout: bytes.toString() }
+      if (args[0] === '-xf') {
+        const dest = args.at(-1)
+        mkdirSync(join(dest, 'bin'))
+        for (const item of entries) writeFileSync(join(dest, item), item)
+        return
+      }
+      checked.push(readFileSync(bin, 'utf8'))
+      return { stdout: version }
+    },
+  })
+  const target = privateCodexPath(userDataDir, 'win32')
+  mkdirSync(join(userDataDir, 'bin'))
+  writeFileSync(target, 'legacy exec-server')
+  assert.equal((await install()).version, '0.179.0')
+  assert.equal(readFileSync(target, 'utf8'), cli)
+  version = 'codex-exec-server 0.179.0\r\n'
+  await assert.rejects(install(), { code: 'selfCheckFailed' })
+  entries.pop()
+  await assert.rejects(install(), { code: 'extractFailed' })
+  assert.deepEqual(checked, [cli, cli])
+  assert.equal(readFileSync(target, 'utf8'), cli)
+  assert.deepEqual(readdirSync(join(userDataDir, 'bin')), ['codex.exe'])
 })
 
 test('Codex downloads never contact mirrors without a separate opt-in', async (t) => {

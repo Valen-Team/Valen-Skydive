@@ -159,6 +159,27 @@ function checkPlatformPermissions(platform, env, systemPreferences, arch) {
   ]
 }
 
+// Check prerequisites without starting a capture or asking for consent.
+export async function setupPermissions({
+  platform = process.platform, env = process.env, arch = process.arch, systemPreferences, macBundle, exec = execFileAsync,
+}) {
+  const checks = checkPlatformPermissions(platform, env, systemPreferences, arch)
+  if (platform === 'darwin') {
+    const [accessibility, screen, microphone] = checks
+    return {
+      accessibility: accessibility.status === 'ok', screen: screen.status === 'ok', microphone: microphone.detail,
+      canRevealApp: Boolean(macBundle), canReauthorize: Boolean(macBundle),
+    }
+  }
+  if (platform === 'linux' && isWaylandSession(env)) {
+    const portal = await checkWaylandPortal(exec, env)
+    return { display: portal.status === 'ok', wayland: true, portalDisabled: isWaylandPortalDisabled(env) }
+  }
+  const display = checks[0].status === 'ok'
+  if (platform === 'win32') return { display, microphone: systemPreferences.getMediaAccessStatus('microphone') }
+  return { display }
+}
+
 function checkModels(config) {
   const ready = []
   if (config?.deepseekKey) ready.push('DeepSeek Vision')
@@ -189,7 +210,7 @@ async function checkWaylandPortal(exec, env) {
     }
   }
   const installHint =
-    'Install python3, python3-gi (PyGObject), xdg-desktop-portal (plus GNOME/KDE backend), gir1.2-gstreamer-1.0, and gstreamer1.0-pipewire (e.g. Debian/Ubuntu: sudo apt install xdg-desktop-portal python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-pipewire), or switch to an X11 session.'
+    'Install python3, python3-gi (PyGObject), xdg-desktop-portal (plus GNOME/KDE backend), gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, and gstreamer1.0-pipewire (e.g. Debian/Ubuntu: sudo apt install xdg-desktop-portal python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire), or switch to an X11 session.'
   try {
     const { stdout } = await exec('python3', ['-B', waylandPortalHelperPath(), '--probe'], {
       timeout: 3000,

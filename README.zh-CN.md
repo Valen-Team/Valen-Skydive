@@ -71,18 +71,20 @@ Open Skydive 读左边的报价，算好含运费的总价，再到右边填入�
 
 ## 下载安装
 
-**桌面正式版 [v0.6.5](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.5)** 内置中英文离线语音识别。练习画布和本地指令免密钥，要让助手看懂报价并填表，需[连接视觉模型](#connections)。
+**桌面正式版 [v0.6.6](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.6)** 内置中英文离线语音识别。练习画布和本地指令免密钥，要让助手看懂报价并填表，需[连接视觉模型](#connections)。
 
-- **macOS · Apple 芯片**　[DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-mac-arm64.pkg)　两种安装包均已签名并经 Apple 公证。控制桌面需开启[录屏和辅助功能权限](docs/packaging.md#macos-first-launch)。
-- **Windows · x64**　[EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-windows-x64.exe)　**未签名**，Windows 可能警告或阻止安装。打开前请[核对 SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/SHA256SUMS.txt)，使用普通权限的目标窗口。
-- **Linux · x64**　[DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/open-skydive_0.6.5_amd64.deb) · [便携版](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/open-skydive-linux-x64.tar.gz)　完整桌面控制请用 X11，需 `libX11` 和 `libXtst`。[Wayland](docs/getting-started.zh-CN.md#linux) 默认仅支持标注。
+- **macOS · Apple 芯片**　[DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg)　两种安装包均已签名并经 Apple 公证。控制桌面需开启[录屏和辅助功能权限](docs/packaging.md#macos-first-launch)。
+- **Windows · x64**　[EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe)　**未签名**，Windows 可能警告或阻止安装。打开前请[核对 SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt)，使用普通权限的目标窗口。
+- **Linux · x64**　[DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb) · [便携版](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz)　完整桌面控制请用 X11，需 `libX11` 和 `libXtst`。[Wayland](docs/getting-started.zh-CN.md#linux) 默认仅支持标注。
 
-[校验和](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/SHA256SUMS.txt) · [签名与安装排障](docs/packaging.md) · [版本动态与历史下载](https://github.com/Valen-Team/open-skydive/releases)
+[校验和](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) · [签名与安装排障](docs/packaging.md) · [版本动态与历史下载](https://github.com/Valen-Team/open-skydive/releases)
+
+**从 v0.6.5 升级**　Mac 和 Ubuntu DEB 用户请手动安装上方对应的安装包。Windows 用户可在旧版中点「检查更新」→「查看新版本」，再下载并运行 EXE。[升级说明](docs/packaging.md#one-line-install-homebrew-and-updates)
 
 <details>
 <summary>通过终端或 Homebrew 安装</summary>
 
-终端安装脚本会获取最新发行版并校验 SHA-256。Homebrew 按仓库配方中的版本安装，可能晚于 GitHub 发布。要安装 v0.6.5，请使用上方下载链接。
+终端安装脚本会获取最新发行版并校验 SHA-256。Homebrew 按仓库配方中的版本安装，可能晚于 GitHub 发布。要安装 v0.6.6，请使用上方下载链接。
 
 ```sh
 # macOS（Apple 芯片）或 Linux（x64）
@@ -143,7 +145,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 - **本地视觉模型**　在本机用 Ollama 或 LM Studio 运行视觉模型，选择**单脑**，关闭云端功能。共享前确认服务确实运行在自己的电脑上。
 - **云端视觉模型**　通过 Codex 登录 ChatGPT，或使用服务商的 API 密钥。所选服务商可能收到选区截图、指令、近期操作和转写片段，受账号额度或 API 计费规则限制。**双脑**默认还会把无标记截图和转写内容发给托管的 Valen 4B 复核。
 - **实时语音**　使用麦克风时，Gemini Live、OpenAI Realtime 和[千问实时会话](#qwen-live)会分别向 Google、OpenAI、阿里云发送音频。共享画面需要单独授权。
-- **源码版隐私与本机工具（从源码运行）**　当前源码新增按应用隐私名单（`allow` / `observe-only` / `exclude`）与敏感窗口遮挡（同步拦截截图、辅助功能、OCR、选区和 MCP 桥接）、可选独立 Python 虚拟环境本机文档工具（原件只读留在本机，写入先预览再另存副本）、按接收方绑定的全局/应用偏好、本机日历与提醒事项抽取（macOS EventKit 按需授权或全平台导出 `.ics`），以及默认走本机私有 IPC（Unix socket / 命名管道）的 MCP 桥接。详见[源码版数据去向、平台能力表与关闭方案](docs/getting-started.zh-CN.md#source-capabilities)。
+- **应用隐私与本机工具。** 将应用设为允许、仅观察或排除，遮挡敏感窗口。可选的本机文档工具会先展示预览，确认后另存副本。日历草稿可导出为 `.ics`。MCP 默认通过本机私有通信通道连接。[查看数据去向和关闭方式](docs/getting-started.zh-CN.md#source-capabilities)
 
 **确认输入前，先看光标在哪。** 框选能限制截图范围和指针目标，点击仍可能改变键盘焦点。**智能审批**可自动执行通过核验的低风险操作，[Turbo 还可以自动发送部分消息](docs/getting-started.zh-CN.md#approval)。
 
@@ -193,7 +195,7 @@ npm start
 node tools/doctor.mjs --json
 ```
 
-**v0.6.5 之后新增的能力**目前通过源码运行提供（`git clone` + `npm ci` + `npx install-electron` + `npm start`）：按应用隐私名单与敏感窗口遮挡、极简悬浮胶囊与步骤抽屉回执、可选原创桌面伙伴（Skywing）、命名快捷动作与填空卡、全局/应用偏好与语音记忆提议、一次性只教一步与只读读屏建议、连续语音设备切换与误唤醒抑制、模型推理档位选择与本机双脑调度、macOS 后台诊断与开发接口、Windows/Linux 隔离练习工作流、日历/提醒事项草稿、本机私有 IPC MCP 桥接、断点续传/可取消更新与脱敏诊断导出，以及可选本机 Excel/Word/PowerPoint/PDF 文档工具（`npm run document-runtime:check` / `npm run document-runtime:install`）。详见[源码版使用说明、平台能力表与关闭方案](docs/getting-started.zh-CN.md#source-capabilities)。
+从源码运行时，可用 `npm run document-runtime:check` 检查可选的文档工具环境，用 `npm run document-runtime:install` 安装。使用桌面安装包时，可在设置中安装。[查看 v0.6.6 的功能和平台支持](docs/getting-started.zh-CN.md#source-capabilities)。
 
 <a id="mcp"></a>
 

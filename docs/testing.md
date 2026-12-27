@@ -33,6 +33,10 @@ xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'xcompmgr -n & SKYDIVE_PRIVATE_XVFB
 
 Enabling `SKYDIVE_TEST_MODEL=1` for that test additionally sends the **entire virtual screen** or OCR labels from it to your configured provider. Use a private display containing only the test. It asks the model to mark Save note and verifies the annotation against the actual button. For optional screenshot output set `SKYDIVE_SCREENSHOTS` to an existing local directory outside the repository.
 
+## Local PDF export checks
+
+Use a Python environment with the pinned [document runtime requirements](../tools/document-runtime/requirements.txt), then run `python tests/documents/pdf/test_pdf.py` from the repository root. The bilingual PDF fixtures also require a locally installed, embeddable TrueType font covering their Chinese and Latin glyphs (on Debian/Ubuntu, `fonts-wqy-microhei` is one option). CJK OpenType fonts with CFF outlines are not supported by the TrueType export writer. Fonts are not downloaded or bundled by this test.
+
 ## Offline click and screen-event replays
 
 Run these checks from the repository root. They use synthetic fixtures, make no model calls and send no desktop input.
@@ -41,35 +45,6 @@ Run these checks from the repository root. They use synthetic fixtures, make no 
 node --test tests/grounding.test.mjs tests/observer.test.mjs
 node tools/benchmark-observer.mjs --runs 5 --json
 ```
-
-### When a click misses its target
-
-The [alignment replay](../tests/fixtures/grounding/alignment-replay.json) for [#333](https://github.com/Valen-Team/open-skydive/issues/333) compares the same 18 cases, including Calculator keys, Paint swatches and neighboring controls. Four planned points originally hit their targets. Some correct points still require rejection when the evidence is unsafe.
-
-| Policy | Misses rescued | Correct points redirected incorrectly | Rejected | Final hits |
-| --- | ---: | ---: | ---: | ---: |
-| Default veto | 0 | 0 | 16 | 2 |
-| Point, confidence ≥ 0.75 | 5 | 1 | 10 | 7 |
-| Box center, confidence ≥ 0.60 | 6 | 1 | 9 | 8 |
-
-Both experiments reject duplicate Save buttons and ambiguous adjacent controls. Both also move a correct, unlabeled point to the wrong control in one case. The box experiment rescues the Calculator equals key at confidence 0.67. These results support keeping the default veto. A proposed change of coordinates invalidates the original approval and needs a new preview, review and target check.
-
-### When a screen event arrives late
-
-The [observer replay](../tests/fixtures/observer/scenarios.json) for [#334](https://github.com/Valen-Team/open-skydive/issues/334) repeats seven scenarios five times. These are per-pass results. A pass checks evidence selection, privacy and fallback behavior. No live tasks were executed.
-
-| Measure | Full frames | Observer enabled |
-| --- | ---: | ---: |
-| Expected fixture outcomes | 18/18 | 18/18 |
-| Planner calls | 17 | 17 |
-| Full frames requested | 17 | 9 |
-| Simulated total, excluding approval wait | 14,416 ms | 9,944 ms |
-| Simulated p95 time to first action | 848 ms | 890 ms |
-| Approval wait, counted separately | 95 ms | 95 ms |
-
-The vanished menu still requires a fresh frame. That scenario takes 890 ms with the observer versus 848 ms without it in the simulation. The late-report scenario drops one obsolete event. Events cannot authorize clicks. The observer defaults to off.
-
-The [benchmark](../tools/benchmark-observer.mjs) models capture and planning times. Its wall-clock measurements cover the local replay code only. Real task completion, device latency and memory use need separate measurement before changing defaults.
 
 ## Sharing a device report
 
@@ -107,20 +82,6 @@ Write one report per test mode. A real device, simulated input and a mock transp
 
 </details>
 ```
-
-### Device checks for the [v0.7.0 roadmap](https://github.com/Valen-Team/open-skydive/issues/78)
-
-Use fictional data and a disposable profile. Include the version or commit of the build you actually ran. Source fixes can land after an installer ships. Report skipped checks and failed attempts alongside successes.
-
-| Issue | Try on a device | Evidence to record |
-| --- | --- | --- |
-| [Windows UIA](https://github.com/Valen-Team/open-skydive/issues/144) | In Single vision with local control reading and Ask every time, leave a Save approval open. Move the window from a 150% display to a 200% display before approving. | Windows version, scale on both displays, whether the old click was discarded and whether a second Save button received a click. |
-| [X11](https://github.com/Valen-Team/open-skydive/issues/195) | Use a package containing [#347](https://github.com/Valen-Team/open-skydive/pull/347). Try vision guidance while AT-SPI is unavailable and local reading when it returns in the same app session. | Package, desktop, fallback message, restart required and whether the reader exits when control ends. |
-| [Native Wayland](https://github.com/Valen-Team/open-skydive/issues/196) | With an active AT-SPI bus, share a native GTK or Qt window through ScreenCast on GNOME or KDE. Use Guide only, keep pointer access off and end the share. | Portal backend, control visibility with and without the panel, read-only status and whether all activity stopped. Note whether the build includes [#352](https://github.com/Valen-Team/open-skydive/pull/352). |
-| [Speech](https://github.com/Valen-Team/open-skydive/issues/226) | Use a real microphone. Repeat the Mandarin cancellations “把配色改成日落，算了取消” and “把配色改成日落，别改了”. Try the English and Mandarin interruption and typing tasks in the issue. | Pack, language, matched commands / trials, original and final theme, stale clicks, duplicate text and recovery time if measured. Record [#356](https://github.com/Valen-Team/open-skydive/pull/356) coverage separately from v0.6.5. |
-| [Upgrade](https://github.com/Valen-Team/open-skydive/issues/224) | Test a native Debian package upgrade from v0.6.3. For a signed Windows release, compare the EXE digest with the signing job and manifest, and verify Authenticode. | Both versions, installer type, retained shortcut and workflow, speech pack and offline practice result. The [Apple silicon report](https://github.com/Valen-Team/open-skydive/issues/224#issuecomment-8089897878) covers DMG and PKG launch and a DMG upgrade. Gatekeeper first launch remains unverified on that device. |
-
-### Example
 
 This example is fictional:
 
@@ -195,6 +156,21 @@ Native vision enables continuous execution by default. Add `--plan-only` to perm
 The test requires one click on Sunset, a changed theme and task completion. Use `fromLastVoiceMs.dispatch` for the first click instruction received by the renderer and `fromLastVoiceMs.click` for the DOM click. During a multi-step request, either event can precede the detected endpoint. The test-only meter observes incoming 10 ms PCM packets in the main process and uses the last packet with RMS ≥ 0.01 as the origin. It aligns renderer and main clocks using the lowest round-trip sample before and after playback. It retains packet counts and timings only. This threshold is a proxy for speech ending on a quiet recording.
 
 Compare `ms.click - ms.endpoint` separately for delay after endpoint detection. `ms.earlyRequest` is the UI notification before a speculative request. Only the fixture records receipt in `ms.fixtureReceived`. `requests` counts recorded model requests. To compare revisions, use the same meter and settings on both. The `--baseline` flag instead turns off incremental planning within the current build. See [replay results](performance.md#last-voiced-packet-to-first-action).
+
+## Replaying Mandarin on Linux
+
+On a disposable Ubuntu desktop, install the DEB built from this checkout with the bundled `zh-en` pack. Install Node 24, Xvfb, xauth, SoX and eSpeak NG. Run from the repository root. The test synthesizer stays outside the application.
+
+```sh
+set -eu
+npm ci --ignore-scripts --no-fund --no-audit
+work=$(mktemp -d)
+model=kokoro-int8-multi-lang-v1_1
+curl -fLsS "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$work/tts.tar.bz2"
+echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $work/tts.tar.bz2" | sha256sum -c -
+tar -xjf "$work/tts.tar.bz2" -C "$work"
+SKYDIVE_SPEECH_WARMUP=0 SKYDIVE_TEST_KOKORO="$work/$model" xvfb-run -a node tools/check-linux-speech.mjs
+```
 
 ## Continuous voice on a private X11 desktop
 

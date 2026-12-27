@@ -25,6 +25,28 @@ const MONTHS_EN = {
   oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
 }
 
+const WEEKDAYS_PT_ES = {
+  domingo: 0, lunes: 1, 'segunda-feira': 1, martes: 2, 'terça-feira': 2, miércoles: 3, 'quarta-feira': 3,
+  jueves: 4, 'quinta-feira': 4, viernes: 5, 'sexta-feira': 5, sábado: 6,
+}
+
+const MONTHS_PT_ES = {
+  janeiro: 1, enero: 1, fevereiro: 2, febrero: 2, março: 3, marzo: 3, abril: 4, maio: 5, mayo: 5,
+  junho: 6, junio: 6, julho: 7, julio: 7, agosto: 8, setembro: 9, septiembre: 9, setiembre: 9,
+  outubro: 10, octubre: 10, novembro: 11, noviembre: 11, dezembro: 12, diciembre: 12,
+}
+
+// \b only knows ASCII letters, so it breaks on "amanhã" or "sábado".
+const wordRe = (source, flags = 'iu') => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`, flags)
+
+const PT_ES_MONTH = Object.keys(MONTHS_PT_ES).join('|')
+const PT_ES_DAY = `(\\d{1,2})(?:º|o)?`
+
+// Words that mark a text as Portuguese or Spanish. Month names count only after "<day> de".
+const PT_ES_SIGNAL = wordRe(
+  `às|a las|hoje|hoy|amanhã|mañana|reunião|reunión|dentista|consulta|médico|cita|compromisso|aula|clase|prazo|entrega|almoço|almuerzo|jantar|sábado|lunes|martes|miércoles|jueves|viernes|(?:segunda|terça|quarta|quinta|sexta)[- ]feira|da (?:manhã|tarde|noite)|de la (?:mañana|tarde|noche)|no dia|día|\\d{1,2}(?:º|o)? de (?:${PT_ES_MONTH})`,
+)
+
 const TZ_ALIASES = {
   'utc': 'UTC',
   'gmt': 'UTC',
@@ -342,6 +364,19 @@ function parseHtmlBlocks(html) {
 }
 
 function extractDurationMinutes(text) {
+  // A localized clock such as 14h30min supplies a start time, not a duration.
+  if (PT_ES_SIGNAL.test(text)) {
+    // Keep the hour component when the text explicitly names an event duration.
+    const duration = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d{1,2}(?:[,.]\d{1,2})?)\s*(?:horas?(?:\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?|h(?:([0-5]\d)(?:\s*(?:min(?:utos?)?|m))?|\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?)(?![\p{L}\p{N}])/iu.exec(text)
+    if (duration) return Math.round(Number(duration[1].replace(',', '.')) * 60 + Number(duration[2] ?? duration[3] ?? duration[4] ?? 0))
+    const minutes = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d+(?:[,.]\d{1,2})?)\s*min(?:utos?)?(?![\p{L}\p{N}])/iu.exec(text)
+    if (minutes) return Math.round(Number(minutes[1].replace(',', '.')))
+    const clockRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu')
+    text = text.replace(clockRe, (match, hour, hMinutes, colonMinutes, period, offset, source) => {
+      const isDuration = !period && PT_ES_DURATION_PREFIX.test(source.slice(0, offset))
+      return hMinutes && ptEsClock(hour, hMinutes, colonMinutes, period) && !isDuration ? ' ' : match
+    })
+  }
   let m
   if ((m = /(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:minute|minutes|min|mins)\b/i.exec(text))) {
     return Math.round(Number(m[1]))
@@ -418,82 +453,129 @@ function resolveWeekday(nowDateStr, targetDay, mode) {
   return { date: upcoming, alternate: following, ambiguous: true }
 }
 
+// A date written without a year means the next time it happens; a range still running keeps its start year.
+function resolveDates({ month, day, year }, { month: endMonth, day: endDay, year: endYear }, nowDateStr) {
+  const wraps = endMonth < month ? 1 : 0
+  const thisYear = parseDateString(nowDateStr).year
+  const startYear = year ?? (endYear != null ? endYear - wraps : null)
+  // February 29 may be up to eight years away, across a non-leap century year.
+  const candidates = startYear != null ? [startYear] : Array.from({ length: 10 }, (_, i) => thisYear - 1 + i)
+  for (const y of candidates) {
+    const startDate = formatDateParts({ year: y, month, day })
+    const endDate = formatDateParts({ year: endYear ?? y + wraps, month: endMonth, day: endDay })
+    if (!parseDateString(startDate) || !parseDateString(endDate)) continue
+    if (startYear == null && compareDateStrings(endDate, nowDateStr) < 0) continue
+    return { startDate, endDate, rolled: startYear == null && y > thisYear }
+  }
+  return null
+}
+
+function datedResult(start, end, matched, nowDateStr, { range = false, zh = false } = {}) {
+  const res = resolveDates(start, end, nowDateStr)
+  if (!res && range) {
+    // Do not drop an invalid range endpoint and reinterpret this as a single day.
+    // Keep the invalid calendar fields so the draft cannot be saved until corrected.
+    const wraps = end.month < start.month ? 1 : 0
+    const startOccurrence = resolveDates(start, start, nowDateStr)?.startDate
+    const endOccurrence = resolveDates(end, end, nowDateStr)?.startDate
+    const year = start.year ?? (end.year != null ? end.year - wraps :
+      startOccurrence ? parseDateString(startOccurrence).year :
+        endOccurrence ? parseDateString(endOccurrence).year - wraps : parseDateString(nowDateStr).year)
+    return {
+      startDate: formatDateParts({ ...start, year }),
+      endDate: formatDateParts({ ...end, year: end.year ?? year + wraps }),
+      explicit: true, range: true, matched,
+      warnings: [{ code: 'date-range-invalid', message: 'The stated date range is invalid; correct its endpoints.' }],
+    }
+  }
+  if (!res) return null
+  const warnings = []
+  if (res.rolled) {
+    const thisYear = formatDateParts({ year: parseDateString(nowDateStr).year, month: start.month, day: start.day })
+    warnings.push({
+      code: 'date-year-inferred',
+      message: zh
+        ? `日期「${matched}」未注明年份，已按 ${res.startDate} 解析，请确认`
+        : `Date "${matched}" has no year; using ${res.startDate}. Please confirm`,
+      choices: [res.startDate, thisYear].filter(parseDateString),
+    })
+  }
+  return { startDate: res.startDate, endDate: res.endDate, explicit: true, range, matched, warnings }
+}
+
 function extractDates(text, nowDateStr) {
   const warnings = []
-  const nowParts = parseDateString(nowDateStr)
 
   // 1. Explicit ISO / slash date range: 2026-05-01 to 2026-05-03 or 2026/05/01 - 2026/05/03
   let m = /(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*(?:to|until|-|~|–|—|至|到)\s*(?:(\d{4})[-/])?(\d{1,2})[-/](\d{1,2})/i.exec(text)
   if (m) {
     const start = formatDateParts({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) })
     const end = formatDateParts({ year: Number(m[4] || m[1]), month: Number(m[5]), day: Number(m[6]) })
-    if (parseDateString(start) && parseDateString(end)) {
-      return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
-    }
+    return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
   }
+
+  const num = (v) => (v == null ? undefined : Number(v))
 
   // 2. Explicit Chinese date range: 2026年5月1日至5月3日
   m = /(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*(?:至|到|-|~|—)\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})[日号]/.exec(text)
   if (m) {
-    const y1 = Number(m[1] || nowParts.year)
-    const mo1 = Number(m[2]), d1 = Number(m[3])
-    const y2 = Number(m[4] || y1)
-    const mo2 = Number(m[5] || mo1), d2 = Number(m[6])
-    const start = formatDateParts({ year: y1, month: mo1, day: d1 })
-    const end = formatDateParts({ year: y2, month: mo2, day: d2 })
-    if (parseDateString(start) && parseDateString(end)) {
-      return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
-    }
+    return datedResult(
+      { year: num(m[1]), month: Number(m[2]), day: Number(m[3]) },
+      { year: num(m[4]), month: Number(m[5] || m[2]), day: Number(m[6]) },
+      m[0], nowDateStr, { range: true, zh: true },
+    )
   }
 
   // 3. English Month Day range: May 1 - May 3, 2026 or May 1 - 3, 2026
-  m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|–|—|to)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i.exec(text)
+  m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|–|—|to)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b(?!:\d|\s*(?:am|pm)\b)/i.exec(text)
   if (m) {
-    const year = Number(m[5] || nowParts.year)
-    const mo1 = MONTHS_EN[m[1].toLowerCase()]
-    const mo2 = m[3] ? MONTHS_EN[m[3].toLowerCase()] : mo1
-    const start = formatDateParts({ year, month: mo1, day: Number(m[2]) })
-    const end = formatDateParts({ year, month: mo2, day: Number(m[4]) })
-    if (parseDateString(start) && parseDateString(end)) {
-      return { startDate: start, endDate: end, explicit: true, range: true, matched: m[0], warnings }
-    }
+    const month = MONTHS_EN[m[1].toLowerCase()]
+    return datedResult(
+      { month, day: Number(m[2]) },
+      { year: num(m[5]), month: m[3] ? MONTHS_EN[m[3].toLowerCase()] : month, day: Number(m[4]) },
+      m[0], nowDateStr, { range: true },
+    )
+  }
+
+  // Portuguese / Spanish range: de 30 de dezembro a 2 de janeiro, 5 al 7 de enero
+  m = wordRe(`${PT_ES_DAY}(?: de (${PT_ES_MONTH})(?: de (\\d{4}))?)?\\s*(?:a|até|al|hasta|-|–|—)\\s*${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
+  if (m) {
+    const month = MONTHS_PT_ES[m[5].toLowerCase()]
+    const start = { year: num(m[3]), month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) }
+    const end = { year: num(m[6]), month, day: Number(m[4]) }
+    return datedResult(start, end, m[0], nowDateStr, { range: true })
+  }
+
+  const single = (month, day, year, matched, options) => {
+    const date = { year: num(year), month, day: Number(day) }
+    const res = datedResult(date, date, matched, nowDateStr, options)
+    if (res) return res
+    // Keep impossible dates editable instead of falling through to today.
+    const raw = formatDateParts({ ...date, year: date.year ?? parseDateString(nowDateStr).year })
+    return { startDate: raw, endDate: raw, explicit: true, range: false, matched, warnings }
   }
 
   // 4. Single ISO / slash date: 2026-03-08
   m = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text)
-  if (m) {
-    const start = formatDateParts({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) })
-    if (parseDateString(start)) {
-      return { startDate: start, endDate: start, explicit: true, range: false, matched: m[0], warnings }
-    }
-  }
+  if (m) return single(Number(m[2]), m[3], m[1], m[0])
 
   // 5. Single Chinese date: 2026年5月12日 or 5月12日
   m = /(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]/.exec(text)
-  if (m) {
-    const year = Number(m[1] || nowParts.year)
-    const start = formatDateParts({ year, month: Number(m[2]), day: Number(m[3]) })
-    if (parseDateString(start)) {
-      return { startDate: start, endDate: start, explicit: true, range: false, matched: m[0], warnings }
-    }
-  }
+  if (m) return single(Number(m[2]), m[3], m[1], m[0], { zh: true })
 
   // 6. Single English date: March 8, 2026 or 8 March 2026
   m = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i.exec(text)
-  if (m) {
-    const year = Number(m[3] || nowParts.year)
-    const start = formatDateParts({ year, month: MONTHS_EN[m[1].toLowerCase()], day: Number(m[2]) })
-    if (parseDateString(start)) {
-      return { startDate: start, endDate: start, explicit: true, range: false, matched: m[0], warnings }
-    }
-  }
+  if (m) return single(MONTHS_EN[m[1].toLowerCase()], m[2], m[3], m[0])
   m = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*(\d{4}))?\b/i.exec(text)
-  if (m) {
-    const year = Number(m[3] || nowParts.year)
-    const start = formatDateParts({ year, month: MONTHS_EN[m[2].toLowerCase()], day: Number(m[1]) })
-    if (parseDateString(start)) {
-      return { startDate: start, endDate: start, explicit: true, range: false, matched: m[0], warnings }
-    }
+  if (m) return single(MONTHS_EN[m[2].toLowerCase()], m[1], m[3], m[0])
+
+  // Portuguese / Spanish: 5 de janeiro (de 2027), then 12/01/2027
+  m = wordRe(`${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
+  if (m) return single(MONTHS_PT_ES[m[2].toLowerCase()], m[1], m[3], m[0])
+  m = /(?<![\d/])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\d/])/.exec(text)
+  // Day-first only when the text cannot be read as month-first.
+  if (m && (Number(m[1]) > 12 || PT_ES_SIGNAL.test(text))) {
+    return single(Number(m[2]), m[1], m[3], m[0])
   }
 
   // 7. Relative Chinese dates: 大后天 / 后天 / 明天 / 今天
@@ -505,11 +587,16 @@ function extractDates(text, nowDateStr) {
     const d = addDaysToDate(nowDateStr, 2)
     return { startDate: d, endDate: d, explicit: false, range: false, matched: '后天', warnings }
   }
-  if (/明天|明日|\btomorrow\b/i.test(text)) {
+  if (wordRe('depois de amanhã|pasado mañana').test(text)) {
+    const d = addDaysToDate(nowDateStr, 2)
+    return { startDate: d, endDate: d, explicit: false, range: false, matched: 'pasado mañana', warnings }
+  }
+  // "de la mañana", "esta mañana" mean morning, not tomorrow.
+  if (/明天|明日|\btomorrow\b/i.test(text) || wordRe('amanhã|(?<!(?<!\\p{L})(?:la|esta|una|cada|media) )mañana').test(text)) {
     const d = addDaysToDate(nowDateStr, 1)
     return { startDate: d, endDate: d, explicit: false, range: false, matched: 'tomorrow', warnings }
   }
-  if (/今天|今日|\btoday\b/i.test(text)) {
+  if (/今天|今日|\btoday\b/i.test(text) || wordRe('hoje|hoy').test(text)) {
     return { startDate: nowDateStr, endDate: nowDateStr, explicit: false, range: false, matched: 'today', warnings }
   }
 
@@ -533,6 +620,21 @@ function extractDates(text, nowDateStr) {
   if (m) {
     const mode = m[1] ? m[1].toLowerCase() : 'bare'
     const res = resolveWeekday(nowDateStr, WEEKDAYS_EN[m[2].toLowerCase()], mode)
+    if (res.ambiguous) {
+      warnings.push({
+        code: mode === 'next' ? 'relative-next-week-ambiguous' : 'relative-weekday-ambiguous',
+        message: `Relative date "${m[0]}" may refer to ${res.date} or ${res.alternate}; please confirm`,
+        choices: [res.date, res.alternate].filter(Boolean),
+      })
+    }
+    return { startDate: res.date, endDate: res.date, explicit: false, range: false, matched: m[0], warnings }
+  }
+
+  // 10. Portuguese / Spanish weekday. "domingo" is also a name, so it needs another pt/es word.
+  m = wordRe('(?:(próxim[oa]|est[ea]|nest[ea]) )?(domingo|lunes|martes|miércoles|jueves|viernes|sábado|(?:segunda|terça|quarta|quinta|sexta)[- ]feira)( que (?:vem|viene))?').exec(text)
+  if (m && (m[2].toLowerCase() !== 'domingo' || PT_ES_SIGNAL.test(text))) {
+    const mode = m[3] || /^próx/i.test(m[1] || '') ? 'next' : m[1] ? 'this' : 'bare'
+    const res = resolveWeekday(nowDateStr, WEEKDAYS_PT_ES[m[2].toLowerCase().replace(' ', '-')], mode)
     if (res.ambiguous) {
       warnings.push({
         code: mode === 'next' ? 'relative-next-week-ambiguous' : 'relative-weekday-ambiguous',
@@ -572,7 +674,90 @@ function applyEnglishMeridiem(hour, mer, explicitTwoDigit) {
   return { hour, ambiguous }
 }
 
-function extractTimes(text, durationMinutes) {
+// 15h, 14h30, 14h30min, 14h y 30, 15:00, "3 da tarde". A bare number is not a time.
+const PT_ES_CLOCK = String.raw`(\d{1,2})(?:h(?:(?:\s+[ey]\s+(?=(?:15|30|45)(?!\s+\p{L}{4,})))?(\d{2})(?:min|m)?)?(?![\p{L}\p{N}])|:(\d{2})h?)?(?!\s*[ap]\.?m(?![\p{L}]))(?:\s+(?:da|de la)\s+(manhã|mañana|tarde|noite|noche|madrugada))?`
+
+const PT_ES_DURATION_PREFIX = /(?<!\p{L})(?:de|por|durante|em|en|dura)\s+$/iu
+
+function ptEsClock(hourRaw, hMinutes, colonMinutes, period) {
+  let hour = Number(hourRaw)
+  const minute = Number(hMinutes ?? colonMinutes ?? 0)
+  const p = period?.toLowerCase()
+  if (p === 'tarde' && hour < 12) hour += 12
+  else if ((p === 'noite' || p === 'noche') && hour >= 5 && hour <= 12) hour = (hour + 12) % 24
+  else if ((p === 'manhã' || p === 'mañana' || p === 'madrugada') && hour === 12) hour = 0
+  return hour <= 23 && minute <= 59 ? { hour, minute } : null
+}
+
+// Keep the raw invalid hour/minute in the draft so normal validation can
+// block Save instead of replacing an explicit clock with a default.
+function ptEsDraftTime(hourRaw, hMinutes, colonMinutes, parsed) {
+  return formatTimeParts(parsed ?? { hour: Number(hourRaw), minute: Number(hMinutes ?? colonMinutes ?? 0) })
+}
+
+function extractPtEsTimes(text, durationMinutes) {
+  if (!PT_ES_SIGNAL.test(text)) return null
+  const marked = (s) => /h|:|da |de la /i.test(s)
+
+  const rangeRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])(${PT_ES_CLOCK})\s*(?:às|as|a las|a la|até(?: às| as)?|hasta(?: las)?|a|-|–|—|~)\s*(${PT_ES_CLOCK})(?![\p{L}\p{N}:/])`, 'giu')
+  // "das 2 às 4h" is a range, but "dia 5 às 15h" and "sala 2 às 15h" are not.
+  const opensRange = (r) => /(?<!\p{L})(?:das?|de|de las?|entre|desde)\s+$/iu.test(text.slice(0, r.index))
+  const range = [...text.matchAll(rangeRe)].find((r) =>
+    !/(?<!\p{L})(?:por|durante|dura)\s+$/iu.test(text.slice(0, r.index)) &&
+    (marked(r[1]) || (opensRange(r) &&
+      (marked(r[6]) || /(?<!\p{L})(?:das|de las)\s+$/iu.test(text.slice(0, r.index))))))
+  if (range) {
+    // "de 2 a 4 de la tarde": the period applies to both ends.
+    const inherited = !range[5] && Number(range[2]) <= Number(range[7]) ? range[10] : range[5]
+    const start = ptEsClock(range[2], range[3], range[4], inherited)
+    const end = ptEsClock(range[7], range[8], range[9], range[10])
+    return {
+      allDay: false,
+      startTime: ptEsDraftTime(range[2], range[3], range[4], start),
+      endTime: ptEsDraftTime(range[7], range[8], range[9], end),
+      nextDayEnd: Boolean(start && end && end.hour * 60 + end.minute <= start.hour * 60 + start.minute),
+      matched: range[0],
+      warnings: [],
+    }
+  }
+
+  for (const m of text.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu'))) {
+    const [matched, hourRaw, hMinutes, colonMinutes, period] = m
+    const hNotation = /^\d+h/i.test(matched)
+    // "reunião de 2h" is a duration.
+    if (!period && PT_ES_DURATION_PREFIX.test(text.slice(0, m.index))) continue
+    const start = ptEsClock(hourRaw, hMinutes, colonMinutes, period)
+    // Valid colon times without a period use the generic rule below. Invalid
+    // ones must not fall through and be silently treated as all-day.
+    if (!period && !hNotation && !(colonMinutes != null && !start)) continue
+    return {
+      allDay: false,
+      startTime: ptEsDraftTime(hourRaw, hMinutes, colonMinutes, start),
+      endTime: null,
+      durationMinutes: durationMinutes || 60,
+      nextDayEnd: false,
+      matched,
+      warnings: [],
+    }
+  }
+  // "às 15", "a las 8 horas". A bare "às 8" could be morning or evening, and "às 15 pessoas" is not a time.
+  const at = /(?<!\p{L})(?:às|a las)\s+(\d{1,2})(\s+horas?)?(?=\s*(?:$|[.,;!?)]|(?:de|do|da|no|na|em|en|el|com|con|hoje|hoy|amanhã|mañana)(?!\p{L})))/iu.exec(text)
+  const hour = Number(at?.[1])
+  if (at && (at[2] || hour > 12)) {
+    return {
+      allDay: false,
+      startTime: formatTimeParts({ hour, minute: 0 }),
+      endTime: null,
+      durationMinutes: durationMinutes || 60,
+      nextDayEnd: false,
+      matched: at[0],
+      warnings: [],
+    }
+  }
+  return null
+}
+
+function extractTimes(text, durationMinutes, matchedDate = '') {
   const warnings = []
   const allDayHint = /\b(?:all[\s-]?day)\b|全天|一整天/i.test(text)
   if (allDayHint) {
@@ -614,8 +799,12 @@ function extractTimes(text, durationMinutes) {
     }
   }
 
+  const ptEs = extractPtEsTimes(text, durationMinutes)
+  if (ptEs) return ptEs
+
+  // In "Feb 5 - 00:30" the 5 belongs to the date, not a time range.
   // English / 24h range: 09:30 - 11:00, 2:30 PM to 4:00 PM, 22:00 - 01:30
-  m = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|~|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(text)
+  m = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|~|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(text.replace(matchedDate, ' '))
   if (m && (m[2] != null || m[3] || m[5] != null || m[6])) {
     const h1Raw = Number(m[1]), min1 = Number(m[2] || 0)
     const h2Raw = Number(m[4]), min2 = Number(m[5] || 0)
@@ -807,16 +996,18 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   const priority = [0, 1, 5, 9].includes(Number(input.priority)) ? Number(input.priority) : 0
 
   if (kind === 'reminder') {
-    const dueDate = parseDateString(input.dueDate || input.startDate || '') ? (input.dueDate || input.startDate) : todayStr
+    const dueDate = input.dueDate ?? input.startDate ?? todayStr
+    const dp = parseDateString(dueDate)
     const hasDueTime = !allDay && Boolean(input.dueTime || input.startTime)
     let dueTime = hasDueTime ? (input.dueTime || input.startTime) : null
     let dueIso = null
     let dstStatus = 'exact'
     let dstAlternatives = []
-    if (hasDueTime) {
-      const dp = parseDateString(dueDate)
+    if (!dp) {
+      errors.push({ code: 'INVALID_TIME', message: 'Invalid reminder due date' })
+    } else if (hasDueTime) {
       const tp = parseTimeString(dueTime)
-      if (!dp || !tp) {
+      if (!tp) {
         errors.push({ code: 'INVALID_TIME', message: 'Invalid reminder due date or time' })
       } else if (tzValid) {
         const resolved = zonedWallTimeToUtc({ ...dp, ...tp }, timeZone, { disambiguation: dstDisambiguation })
@@ -871,10 +1062,16 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   }
 
   // Event normalization
-  const startDate = parseDateString(input.startDate || '') ? input.startDate : todayStr
-  let endDate = parseDateString(input.endDate || '') ? input.endDate : startDate
+  // Missing fields may default, but explicitly invalid dates must stay
+  // visible to validation (including after unrelated edits to the draft).
+  const startDate = typeof input.startDate === 'string' ? input.startDate : todayStr
+  let endDate = typeof input.endDate === 'string' ? input.endDate : startDate
+  const dpStart = parseDateString(startDate)
+  const dpEnd = parseDateString(endDate)
+  if (!dpStart) errors.push({ code: 'INVALID_START', message: 'Invalid event start date' })
+  if (!dpEnd) errors.push({ code: 'INVALID_END', message: 'Invalid event end date' })
   if (allDay) {
-    if (compareDateStrings(endDate, startDate) < 0) {
+    if (dpStart && dpEnd && compareDateStrings(endDate, startDate) < 0) {
       errors.push({ code: 'INVALID_RANGE', message: 'End date must be on or after start date' })
     }
     const crossesDay = endDate !== startDate
@@ -906,10 +1103,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     }
   }
 
-  const startTimeRaw = input.startTime || '09:00'
-  const dpStart = parseDateString(startDate)
+  const startTimeRaw = input.startTime ?? '09:00'
   const tpStart = parseTimeString(startTimeRaw)
-  if (!dpStart || !tpStart) {
+  if (dpStart && !tpStart) {
     errors.push({ code: 'INVALID_START', message: 'Invalid event start date or time' })
   }
 
@@ -939,9 +1135,10 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     }
   }
 
-  let endTime = input.endTime || null
+  // A range with one clock ends at the same local time on its stated last day.
+  let endTime = input.endTime ?? (resolvedStart && dpEnd && endDate !== startDate ? startTime : null)
   let resolvedEnd = null
-  if (!endTime && resolvedStart) {
+  if (endTime == null && resolvedStart && dpEnd) {
     const duration = Number.isFinite(Number(input.durationMinutes)) && Number(input.durationMinutes) > 0
       ? Number(input.durationMinutes)
       : 60
@@ -955,10 +1152,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
         message: `Event crosses a DST transition (${computed.dstShiftMinutes > 0 ? '+' : ''}${computed.dstShiftMinutes} min) in ${timeZone}`,
       })
     }
-  } else if (endTime && tzValid) {
-    const dpEnd = parseDateString(endDate)
+  } else if (endTime != null && tzValid && dpEnd) {
     const tpEnd = parseTimeString(endTime)
-    if (!dpEnd || !tpEnd) {
+    if (!tpEnd) {
       errors.push({ code: 'INVALID_END', message: 'Invalid event end date or time' })
     } else {
       resolvedEnd = zonedWallTimeToUtc({ ...dpEnd, ...tpEnd }, timeZone, { disambiguation: dstDisambiguation })
@@ -1056,8 +1252,9 @@ export function extractCalendarDrafts({
       const combined = `${block.heading}\n${block.time}\n${block.location}\n${block.text}`
       const blockDate = extractDates(combined, nowDateStr)
       const useDate = blockDate.matched ? blockDate : contextDateInfo
-      const timeInfo = extractTimes(block.time || block.text, contextDuration)
-      const endDate = timeInfo.nextDayEnd ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
+      const timeInfo = extractTimes(block.time || block.text, contextDuration, blockDate.matched)
+      const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
+        ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
       const title = [parsedHtml.pageHeading, block.heading].filter(Boolean).join(' · ') || deriveTitle(block.text, pageTitle)
       const attendees = extractAttendees(block.text)
       return normalizeCalendarDraft(
@@ -1104,9 +1301,10 @@ export function extractCalendarDrafts({
 
   const dateInfo = extractDates(primaryText, nowDateStr)
   const resolvedDate = dateInfo.matched ? dateInfo : contextDateInfo.matched ? contextDateInfo : dateInfo
-  const timeInfo = extractTimes(primaryText, contextDuration)
+  const timeInfo = extractTimes(primaryText, contextDuration, dateInfo.matched)
   const kind = detectKind(primaryText, defaultKind)
-  const endDate = timeInfo.nextDayEnd ? addDaysToDate(resolvedDate.startDate, 1) : resolvedDate.endDate
+  const endDate = timeInfo.nextDayEnd && resolvedDate.startDate === resolvedDate.endDate
+    ? addDaysToDate(resolvedDate.startDate, 1) : resolvedDate.endDate
   const location = extractLocation(primaryText)
   const attendees = extractAttendees(primaryText)
   const title = deriveTitle(primaryText, pageTitle || parsedHtml?.pageHeading || '')

@@ -3,6 +3,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { action, visibleOnly } from '../src/actions.mjs'
 import { inspectApiKey } from '../src/key-detect.mjs'
 import { LiveFollowUpGuard } from './live/follow-up.mjs'
+import { ANNOTATION_POLICY, annotations } from './live/tools.mjs'
 import {
   LIVE_TOOL_NAME,
   formatToolOutcome,
@@ -200,6 +201,7 @@ const REALTIME_SYSTEM_POLICY =
   'When the user asks to act, call propose_desktop_actions only with the frameId visible in the latest image footer. Never guess it or read it aloud. ' +
   'Use integer coordinates in 0..1000 across the entire image including its black footer. Never target the footer itself. ' +
   'The client runtime independently verifies, requests user approval, and executes actions. ' +
+  ANNOTATION_POLICY +
   'Never assume an action succeeded before receiving a function_call_output with status="executed" and executed=true. ' +
   'If a function_call_output reports rejected, cancelled, failed, or unknown, acknowledge honestly and wait for the user; never retry an unknown action automatically.'
 
@@ -354,11 +356,16 @@ export class OpenAiRealtimeSession {
   #apiKey
   #followUp = new LiveFollowUpGuard()
   #seenInputIds = new Set()
+  #seenResponseIds = new Set()
+  #ignoredFollowUpIds = new Set()
+  #awaitingSharedSpeech = false
   #speechItemId = null
   #pendingInput = null
   #heldCall = null
   #followUpRequestId = null
   #readOnlyResponse = false
+  #annotated = false
+  #responseSuperseded = false
 
   status() {
     return {
@@ -495,10 +502,14 @@ export class OpenAiRealtimeSession {
     this.needsToolResponseCreate = false
     this.#followUp = new LiveFollowUpGuard()
     this.#seenInputIds.clear()
+    this.#seenResponseIds.clear()
+    this.#ignoredFollowUpIds.clear()
+    this.#awaitingSharedSpeech = false
     this.#speechItemId = null
     this.#pendingInput = null
     this.#followUpRequestId = null
     this.#readOnlyResponse = false
+    this.#responseSuperseded = false
     this.awaitingUserInput = false
     this.responseBlocked = false
     this.transcriptBuffers.clear()
@@ -620,6 +631,15 @@ export class OpenAiRealtimeSession {
     }
     if (!next) {
       const wasSharing = this.screenSharing
+      if (wasSharing) {
+        this.#awaitingSharedSpeech = true
+        this.#speechItemId = null
+        this.#pendingInput = null
+        this.#followUpRequestId = null
+        this.#followUp.waitForInput()
+        this.#readOnlyResponse = true
+        this.needsToolResponseCreate = false
+      }
       this.screenSharing = false
       this.frameContext = null
       this.lastFrameHash = ''
@@ -629,6 +649,7 @@ export class OpenAiRealtimeSession {
       if (wasSharing) this.#emitState()
       return false
     }
+    if (!this.screenSharing) this.bargeInSamples = 0
     this.screenSharing = true
     this.#emitState()
     return true
@@ -647,7 +668,9 @@ export class OpenAiRealtimeSession {
     }
     // A continuation can be waiting for a frame or response.created before
     // the server reports speech_started. Let local speech veto it immediately.
-    if (this.autoBargeIn && (this.speaking || this.responseActive || this.pendingCalls.size > 0 || this.liveGoal.resuming)) {
+    const canInterrupt = this.autoBargeIn && (this.speaking || this.responseActive || this.pendingCalls.size > 0 || this.liveGoal.resuming)
+    const awaitingSpeech = this.screenSharing && this.#awaitingSharedSpeech
+    if (canInterrupt || awaitingSpeech) {
       let sum = 0
       for (let i = 0; i < samples.length; i++) {
         const s = Number(samples[i]) || 0
@@ -659,7 +682,8 @@ export class OpenAiRealtimeSession {
         this.bargeInSamples += samples.length
         if (this.bargeInSamples >= minSamples) {
           this.bargeInSamples = 0
-          this.interrupt('barge_in')
+          if (canInterrupt) this.interrupt('barge_in')
+          if (awaitingSpeech) this.#awaitingSharedSpeech = false
         }
       } else {
         this.bargeInSamples = 0
@@ -900,6 +924,12 @@ export class OpenAiRealtimeSession {
       return
     }
 
+    // A recording from the old share or the voice-only interval can arrive
+    // entirely after sharing resumes. Retire its ID until new local speech.
+    if (this.#awaitingSharedSpeech && (type === 'input_audio_buffer.speech_started' || type === 'input_audio_buffer.committed')) {
+      if (event.item_id) this.#seenInputIds.add(event.item_id)
+      return
+    }
     if (type === 'input_audio_buffer.speech_started') {
       // Speech can start between response.create and response.created.
       // Retire the old transcript even if there is nothing to cancel yet.
@@ -930,7 +960,10 @@ export class OpenAiRealtimeSession {
       const wasReady = this.liveGoal.cancelResume()
       if (this.screenSharing && !this.liveGoal.paused && !this.pendingCalls.size) this.liveGoal.clear()
       // A later utterance cannot release a response to the previous one.
-      if (this.responseActive) this.#readOnlyResponse = true
+      if (this.responseActive) {
+        this.#readOnlyResponse = true
+        this.#responseSuperseded = true
+      }
       if (this.#followUpRequestId || this.responseActive || this.#pendingInput) this.#followUp.waitForInput()
       this.#followUpRequestId = null
       this.#finishHeldCall(false)
@@ -973,11 +1006,26 @@ export class OpenAiRealtimeSession {
 
     if (type === 'response.created') {
       const responseId = event.response?.id || null
-      if (responseId && (responseId === this.activeResponseId || this.cancelledResponseIds.has(responseId))) return
+      if (responseId && (this.#seenResponseIds.has(responseId) || this.cancelledResponseIds.has(responseId))) return
+      if (responseId) this.#seenResponseIds.add(responseId)
+      const staleFollowUp = this.#staleFollowUp(event.response)
+      // A late, identified follow-up must not take over a newer response.
+      if (staleFollowUp && this.responseActive) {
+        if (responseId) this.#ignoredFollowUpIds.add(responseId)
+        this.#rememberCancelledResponse(responseId)
+        return
+      }
+      // The obsolete response can also arrive first. Keep its terminal tool
+      // acknowledgement independent of the new active response.
+      if (this.responseActive && this.#responseSuperseded && this.activeResponseId) {
+        this.#ignoredFollowUpIds.add(this.activeResponseId)
+        this.#rememberCancelledResponse(this.activeResponseId)
+      }
       this.activeResponseId = responseId
+      this.#responseSuperseded = staleFollowUp
       // Transcription may finish after response.created. Only the matching
       // committed input can release a proposal for this response.
-      this.#readOnlyResponse = this.#staleFollowUp(event.response) || (this.#followUp.readOnly && !this.#pendingInput)
+      this.#readOnlyResponse = staleFollowUp || (this.#followUp.readOnly && !this.#pendingInput)
       this.responseBlocked = this.awaitingUserInput
       this.responseActive = true
       return
@@ -1038,6 +1086,7 @@ export class OpenAiRealtimeSession {
     if (type === 'response.cancelled' || type === 'response.canceled') {
       const responseId = event.response?.id || event.response_id || null
       if (responseId) this.#rememberCancelledResponse(responseId)
+      this.#ignoredFollowUpIds.delete(responseId)
       if (!responseId || responseId === this.activeResponseId) {
         this.responseActive = false
         this.activeResponseId = null
@@ -1093,13 +1142,29 @@ export class OpenAiRealtimeSession {
 
   #handleResponseDone(event, sessionId) {
     const response = event.response
-    if (!response?.id || response.id !== this.activeResponseId || this.cancelledResponseIds.has(response.id)) return
-    this.#readOnlyResponse ||= this.#staleFollowUp(response)
+    if (!response?.id) return
+    if (this.#ignoredFollowUpIds.delete(response.id)) {
+      // Reject obsolete tool calls on the wire without touching the active turn.
+      if (response.status === 'completed' && this.ready && Array.isArray(response.output)) {
+        for (const item of response.output) {
+          if (item?.type !== 'function_call' || (item.status != null && item.status !== 'completed')) continue
+          const callId = typeof item.call_id === 'string' ? item.call_id.trim() : ''
+          if (!callId || this.seenCallIds.has(callId)) continue
+          this.seenCallIds.add(callId)
+          this.#sendFunctionOutput(callId, { status: 'rejected', reason: 'read_only_follow_up', executed: false })
+        }
+      }
+      return
+    }
+    if (response.id !== this.activeResponseId || this.cancelledResponseIds.has(response.id)) return
+    const superseded = this.#responseSuperseded || this.#staleFollowUp(response)
+    this.#readOnlyResponse ||= superseded
     // A late reply to a superseded request must not consume its successor.
-    if (response.metadata?.skydive_follow_up === this.#followUpRequestId) this.#followUpRequestId = null
+    if (!superseded && response.metadata?.skydive_follow_up === this.#followUpRequestId) this.#followUpRequestId = null
 
     // arguments.done also fires for cancelled or incomplete generations.
     // Only the matching final response can authorize an action.
+    this.#annotated = false
     if (response.status === 'completed' && this.ready && Array.isArray(response.output)) {
       for (const item of response.output) {
         if (item?.type !== 'function_call' || (item.status != null && item.status !== 'completed')) continue
@@ -1108,6 +1173,14 @@ export class OpenAiRealtimeSession {
     }
     this.responseActive = false
     this.activeResponseId = null
+    // A superseded response must not present its failure as the current reply.
+    if (response.status === 'failed' && !superseded) {
+      const error = response.status_details?.error
+      const quota = error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota'
+      this.handlers.onError?.(quota
+        ? 'OpenAI Realtime 未能生成回复，请检查额度后重试'
+        : 'OpenAI Realtime 未能生成回复，请重试')
+    }
 
     this.turnGenerationComplete = true
     // Generation and WebAudio can finish in either order. The network clock
@@ -1117,6 +1190,13 @@ export class OpenAiRealtimeSession {
     // If a tool call is still awaiting approval/execution, keep the current turn open.
     if (this.pendingCalls.size > 0) {
       this.needsToolResponseCreate = false
+      this.#emitState()
+      return
+    }
+
+    // The answer is on screen but was not said. Ask once for speech, with no tools.
+    if (this.#annotated && response.metadata?.skydive_follow_up == null &&
+        !response.output.some((item) => item?.type === 'message') && this.#requestFollowUpResponse(true)) {
       this.#emitState()
       return
     }
@@ -1145,16 +1225,17 @@ export class OpenAiRealtimeSession {
     return id != null && id !== this.#followUpRequestId
   }
 
-  #requestFollowUpResponse() {
+  #requestFollowUpResponse(speechOnly = false) {
     // Do not start an automatic tool retry loop while answering a question.
-    if (this.#readOnlyResponse || this.#followUp.readOnly) return
+    if (!speechOnly && (this.#readOnlyResponse || this.#followUp.readOnly)) return
     if (this.closed || !this.ready || this.awaitingUserInput || this.pendingCalls.size > 0) return
     if (this.responseActive) {
       this.needsToolResponseCreate = true
       return
     }
     const id = randomUUID()
-    if (this.#sendJson({ type: 'response.create', response: { metadata: { skydive_follow_up: id } } })) {
+    const response = { metadata: { skydive_follow_up: id }, ...(speechOnly && { tool_choice: 'none' }) }
+    if (this.#sendJson({ type: 'response.create', response })) {
       this.#followUpRequestId = id
       return true
     }
@@ -1279,6 +1360,14 @@ export class OpenAiRealtimeSession {
         executed: false,
       })
       this.#requestFollowUpResponse()
+      return
+    }
+
+    const marks = this.handlers.onAnnotate && annotations(validated)
+    if (marks) {
+      this.handlers.onAnnotate({ marks, sessionId, turnId: currentTurn })
+      this.#sendFunctionOutput(callId, { status: 'executed', executed: true, executedActions: marks })
+      this.#annotated = true
       return
     }
 

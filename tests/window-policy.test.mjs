@@ -1,12 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
 import {
   applyPanelBounds,
   applyStudioBounds,
   assertScreenUnlocked,
   sameWindowUrl,
+  setPanelPosition,
   shortcutCandidates,
   shouldMinimizeOnClose,
+  watchCapsuleDrag,
 } from '../desktop/window-policy.mjs'
 
 test('sameWindowUrl matches Windows file URLs regardless of drive letter or path casing', () => {
@@ -140,5 +144,241 @@ test('applyPanelBounds and applyStudioBounds preserve setResizable behavior on W
       ['min', 680, 620],
       ['bounds', studioBounds],
     ])
+  }
+})
+
+test('capsule native X11 move persists once after releasing a real drag and ignores app geometry writes', async () => {
+  const win = new EventEmitter()
+  let bounds = { x: 50, y: 60, width: 312, height: 70 }
+  let pressed = false
+  const persisted = []
+  const move = (pos) => {
+    bounds = { ...bounds, ...pos }
+    win.emit('move')
+  }
+  win.isDestroyed = () => false
+  win.isVisible = () => true
+  win.getBounds = () => ({ ...bounds })
+  win.setBounds = (next) => move(next)
+  win.setPosition = (x, y) => move({ x, y })
+  const watch = watchCapsuleDrag(win, {
+    x11: true,
+    isActive: () => true,
+    primaryDown: () => pressed,
+    onDragEnd: (next) => persisted.push(next),
+    settleMs: 10,
+  })
+  try {
+    // Native/app/WM movement without an observed button must not persist.
+    move({ x: 90, y: 100 })
+    await wait(35)
+    assert.deepEqual(persisted, [])
+
+    pressed = true
+    move({ x: 200, y: 220 })
+    await wait(35)
+    assert.deepEqual(persisted, []) // do not snap while holding a paused drag
+    move({ x: 240, y: 250 })
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted, [{ x: 240, y: 250, width: 312, height: 70 }])
+
+    // Both geometry paths may move during a user click. Neither is a drag.
+    pressed = true
+    applyPanelBounds(win, { x: 300, y: 300, width: 312, height: 70 }, { platform: 'linux' })
+    setPanelPosition(win, 340, 340)
+    // WM adjustment / asynchronous configure notification.
+    move({ x: 342, y: 341 })
+    pressed = false
+    await wait(35)
+    // App-generated move with no button down, even after settling, remains ignored.
+    move({ x: 345, y: 345 })
+    await wait(35)
+    assert.equal(persisted.length, 1)
+
+    // The WM may deliver an app-requested reposition after a click begins.
+    // The programmatic guard must cover that acknowledgement even if the
+    // primary button was not down when the app asked for the move.
+    applyPanelBounds(win, { x: 350, y: 355, width: 312, height: 70 }, { platform: 'linux' })
+    pressed = true
+    move({ x: 352, y: 357 })
+    pressed = false
+    await wait(35)
+    assert.equal(persisted.length, 1)
+
+    // If the native probe cannot establish the button state, fail closed.
+    pressed = null
+    move({ x: 370, y: 370 })
+    await wait(35)
+    assert.equal(persisted.length, 1)
+
+    // A new drag after programmatic adjustment still persists normally.
+    pressed = true
+    move({ x: 400, y: 410 })
+    pressed = false
+    await wait(35)
+    assert.equal(persisted.length, 2)
+    assert.equal(persisted[1].x, 400)
+  } finally {
+    watch.dispose()
+  }
+})
+
+test('capsule waits for a delayed WM-adjusted acknowledgement before accepting another drag', async () => {
+  const win = new EventEmitter()
+  let bounds = { x: 10, y: 20, width: 312, height: 70 }
+  let pressed = false
+  let active = true
+  let buttonReads = 0
+  const persisted = []
+  const move = (x, y) => {
+    bounds = { ...bounds, x, y }
+    win.emit('move')
+  }
+  win.isDestroyed = () => false
+  win.isVisible = () => true
+  win.getBounds = () => ({ ...bounds })
+  // WM acknowledgement is delivered independently, not during setPosition.
+  win.setPosition = () => {}
+  const watch = watchCapsuleDrag(win, {
+    x11: true, isActive: () => active,
+    primaryDown: () => { buttonReads++; return pressed },
+    onDragEnd: (next) => persisted.push(next), settleMs: 10, ackMs: 120,
+  })
+  try {
+    setPanelPosition(win, 100, 100)
+    win.emit('move') // duplicate notification at the old position
+    await wait(35) // longer than the settle interval, shorter than acknowledgement deadline
+    const readsWhileAwaiting = buttonReads
+    pressed = true
+    move(102, 103) // adjusted configure acknowledgement during an unrelated click
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted, [])
+    assert.equal(readsWhileAwaiting, 0) // no polling while awaiting a changed position
+    assert.equal(buttonReads, 0) // no polling while acknowledging a programmatic move
+
+    pressed = true
+    move(160, 170)
+    pressed = false
+    await wait(35)
+    assert.equal(persisted.length, 1)
+    assert.equal(persisted[0].x, 160)
+
+    // A refused/no-op WM reposition must not swallow later real drags forever.
+    setPanelPosition(win, 200, 210)
+    const before = buttonReads
+    await wait(160)
+    assert.equal(buttonReads, before)
+    pressed = true
+    move(240, 250)
+    pressed = false
+    await wait(35)
+    assert.equal(persisted.length, 2)
+    assert.equal(persisted[1].x, 240)
+
+    // The rejected coordinates must not stay reserved after the timeout.
+    pressed = true
+    move(200, 210)
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted.map(({ x }) => x), [160, 240, 200])
+
+    // Wake applies a layout before switching from tray to capsule mode.
+    active = false
+    setPanelPosition(win, 300, 310)
+    win.emit('move') // duplicate at old position while still inactive
+    active = true
+    await wait(35)
+    pressed = true
+    move(302, 313)
+    pressed = false
+    await wait(35)
+    assert.equal(persisted.length, 3)
+
+    // A dimension-only resize has no position acknowledgement. A real drag
+    // immediately afterwards must not be swallowed by the move guard.
+    win.setBounds = (next) => { bounds = next }
+    applyPanelBounds(win, { ...bounds, height: 100 }, { platform: 'linux' })
+    pressed = true
+    move(360, 370)
+    pressed = false
+    await wait(35)
+    assert.deepEqual(persisted.map(({ x }) => x), [160, 240, 200, 360])
+  } finally {
+    watch.dispose()
+  }
+})
+
+test('a capsule dimension-only resize does not probe an unrelated held mouse button', async () => {
+  const win = new EventEmitter()
+  let bounds = { x: 10, y: 20, width: 312, height: 70 }
+  let reads = 0
+  win.getBounds = () => ({ ...bounds })
+  win.isVisible = () => true
+  win.isDestroyed = () => false
+  win.setBounds = (next) => { bounds = next } // native resize, no position-changing move event
+  const watch = watchCapsuleDrag(win, {
+    x11: true, isActive: () => true, primaryDown: () => { reads++; return true },
+    onDragEnd: () => assert.fail('resize is not a drag'), settleMs: 10, ackMs: 60,
+  })
+  try {
+    applyPanelBounds(win, { ...bounds, height: 100 }, { platform: 'linux' })
+    await wait(90)
+    assert.equal(reads, 0)
+  } finally {
+    watch.dispose()
+  }
+})
+
+test('capsule drag observer discards a pending drag on mode change, hide and close', async () => {
+  const win = new EventEmitter()
+  let x = 10
+  let pressed = true
+  let active = true
+  const persisted = []
+  win.isDestroyed = () => false
+  win.isVisible = () => true
+  win.getBounds = () => ({ x, y: 20, width: 312, height: 70 })
+  const watch = watchCapsuleDrag(win, {
+    x11: true, isActive: () => active, primaryDown: () => pressed,
+    onDragEnd: (next) => persisted.push(next), settleMs: 10,
+  })
+  try {
+    for (const invalidate of [
+      () => { active = false; watch.cancel(); active = true },
+      () => win.emit('hide'),
+      () => win.emit('minimize'),
+      () => win.emit('closed'),
+    ]) {
+      x += 10
+      pressed = true
+      win.emit('move')
+      invalidate()
+      pressed = false
+      await wait(35)
+      assert.deepEqual(persisted, [])
+    }
+  } finally {
+    watch.dispose()
+  }
+})
+
+test('capsule drag observer retains moved event behavior on non-X11 paths', async () => {
+  const win = new EventEmitter()
+  win.isDestroyed = () => false
+  win.isVisible = () => true
+  win.getBounds = () => ({ x: 100, y: 120, width: 312, height: 70 })
+  let persists = 0
+  const watch = watchCapsuleDrag(win, { isActive: () => true, onDragEnd: () => persists++, settleMs: 10 })
+  try {
+    win.emit('move')
+    await wait(30)
+    assert.equal(persists, 0)
+    win.emit('moved')
+    await wait(30)
+    assert.equal(persists, 1)
+  } finally {
+    watch.dispose()
   }
 })

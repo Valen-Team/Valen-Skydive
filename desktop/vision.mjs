@@ -1,4 +1,5 @@
 import { describe, keys, parseResult } from '../src/actions.mjs'
+import { termHints } from '../src/terms.mjs'
 import { PREFERENCE_PRECEDENCE_RULE } from '../src/preference-intent.mjs'
 import { StreamError, planDeadline, requestPlan } from './action-stream.mjs'
 
@@ -112,8 +113,12 @@ export function uiControlsFor(task) {
   return task.axContext.promptControls({ allowReadOnly: task.config?.guide === true })
 }
 
+const answerLabelInstruction =
+  'When an information answer is about something visible on screen, also put one mark with shape "label" before done in the same array. Its x, y, width and height are those of the thing it is about; the app puts the text beside it. Its label is the answer in at most 60 characters, in the user’s language.'
+
 export function systemInstructions(basePrompt, task) {
-  return uiControlsFor(task) ? basePrompt + '\n' + axInstructions : basePrompt
+  return [basePrompt, task.config?.desktop && answerLabelInstruction, uiControlsFor(task) && axInstructions]
+    .filter(Boolean).join('\n')
 }
 
 export function requestText(task) {
@@ -137,6 +142,7 @@ export function requestText(task) {
       step: task.rounds,
     })
   const uiControls = uiControlsFor(task)
+  const hints = termHints(task.goal)
   const applicationPreferences = task.applicationPreferences?.()
   return JSON.stringify({
     format: task.controls
@@ -160,6 +166,7 @@ export function requestText(task) {
     ...(uiControls ? { uiControls } : {}),
     ...(task.observerContext ? { recentScreenEvents: task.observerContext } : {}),
     currentRequest: task.goal,
+    ...(hints.length && { termHints: hints }),
     ...(task.config.fastDecision && { stepVerification: true }),
     ...(task.stepFeedback && { stepFeedback: task.stepFeedback }),
     ...(task.validationFeedback && { validationFeedback: task.validationFeedback }),

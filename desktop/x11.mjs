@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { endianness } from 'node:os'
 import { delay, keys } from '../src/actions.mjs'
 import { projectWindowBounds } from '../src/viewport.mjs'
 
@@ -23,6 +24,38 @@ const keyNames = {
 
 const modifierNames = ['Control_L', 'Control_R', 'Shift_L', 'Shift_R', 'Alt_L', 'Alt_R', 'Super_L', 'Super_R']
 const inputError = 'X11 未接受输入，请检查窗口和权限'
+const validXid = (id) => Number.isInteger(id) && id > 1 && id <= 0xffffffff
+
+// X11 can focus a child of an Electron client or its WM frame. Only a
+// complete tree proves a different client; a frame containing the panel
+// or a disappearing window must not become a keyboard destination.
+export function panelOwnsX11Focus(focus, panel, root, parentOf) {
+  if (![focus, panel, root].every(validXid) || focus === root || panel === root) return null
+  if (focus === panel) return true
+  const ancestors = (id) => {
+    const chain = new Set()
+    for (let cursor = id, depth = 0; depth < 16; depth++, cursor = parentOf(cursor)) {
+      if (cursor === root) return chain
+      if (!validXid(cursor) || chain.has(cursor)) return null
+      chain.add(cursor)
+    }
+    return null
+  }
+  const focusedChain = ancestors(focus)
+  if (focusedChain?.has(panel)) return true
+  const panelChain = ancestors(panel)
+  if (!focusedChain || !panelChain || [...focusedChain].some((id) => panelChain.has(id))) return null
+  return false
+}
+
+function panelXid(handle) {
+  if (!Buffer.isBuffer(handle) || ![4, 8].includes(handle.length)) return null
+  const little = endianness() === 'LE'
+  const id = handle.length === 4
+    ? (little ? handle.readUInt32LE() : handle.readUInt32BE())
+    : Number(little ? handle.readBigUInt64LE() : handle.readBigUInt64BE())
+  return validXid(id) ? id : null
+}
 
 // Checked XCB requests keep a destroyed window from raising a fatal Xlib error
 // between the focus check and a name or geometry lookup.
@@ -257,13 +290,21 @@ function windowReader(koffi, display, root) {
         if (!koffi.decode(pos, 1, 'uint8_t')) return null
         parent = koffi.decode(pos, 8, 'uint32_t')
         if (parent === id) return id
+        if (id == null && parent) {
+          // Skip window-manager frames and bind to the first owning client.
+          const pid = focusPid(parent)
+          if (pid) return pid === process.pid ? null : parent
+        }
       } finally {
         koffi.free(pos)
       }
     }
     return null
   }
-  return { focusName, focusPid, windowRect, windowAt, windowStack, ancestorXids }
+  return {
+    focusName, focusPid, windowRect, windowAt, windowStack, ancestorXids,
+    focusWithin: (id, panel) => panelOwnsX11Focus(id, panel, Number(root), parentOf),
+  }
 }
 
 function rectNearX11(a, b, tol = 64) {
@@ -505,6 +546,7 @@ function x11Api(focusOnly = false) {
     focusName: (id) => windows().focusName(id),
     windowRect: (id) => windows().windowRect(id),
     windowStack: () => windows().windowStack(),
+    focusWithin: (id, panel) => windows().focusWithin(id, panel),
     windowAt: (pos, id) => windows().windowAt(pos, id),
     activate(id) {
       setFocus(connection, id, 2, 0)
@@ -540,8 +582,8 @@ function keyDown(bits, code) {
   return Boolean(code && bits[code >> 3] & (1 << (code & 7)))
 }
 
-// Lightweight read-only X11 keymap reader for Global PTT release detection.
-// Caches libX11 FFI bindings once and opens/closes only Display * per hold.
+// Lightweight read-only X11 state readers for Global PTT and capsule drags.
+// Cache libX11 FFI bindings once, with scoped Display * connections.
 // Never loads libX11 on non-X11 or Wayland sessions.
 let x11KeyBindings
 function loadX11KeyBindings() {
@@ -562,9 +604,32 @@ function loadX11KeyBindings() {
       symbol: x.func('unsigned long XStringToKeysym(const char *)'),
       code: x.func('unsigned char XKeysymToKeycode(void *, unsigned long)'),
       keymap: x.func('int XQueryKeymap(void *, void *)'),
+      root: x.func('unsigned long XDefaultRootWindow(void *)'),
+      pointer: x.func(
+        'int XQueryPointer(void *, unsigned long, _Out_ unsigned long *, _Out_ unsigned long *, _Out_ int *, _Out_ int *, _Out_ int *, _Out_ int *, _Out_ unsigned int *)',
+      ),
     }
   }
   return x11KeyBindings
+}
+
+// Only sample the primary button while the capsule itself moves or settles.
+// No global listener, additional input injection, or retained pointer positions.
+export function readX11PrimaryButton() {
+  try {
+    const { open, close, root, pointer } = loadX11KeyBindings()
+    const connection = open(null)
+    if (!connection) return null
+    try {
+      const mask = [0]
+      if (!pointer(connection, root(connection), [0], [0], [0], [0], [0], [0], mask)) return null
+      return Boolean(mask[0] & 0x100)
+    } finally {
+      close(connection)
+    }
+  } catch {
+    return null
+  }
 }
 
 function x11KeyStateApi() {
@@ -674,7 +739,7 @@ export function openX11({ clipboard, screen }, display, api = x11Api()) {
   }
 
   // XGetInputFocus can return None (0) or PointerRoot (1) instead of a window.
-  const validWindow = (id) => Number.isInteger(id) && id > 1 && id <= 0xffffffff
+  const validWindow = validXid
   const foreground = () => {
     if (closed) return null
     const id = api.foreground()
@@ -711,6 +776,19 @@ export function openX11({ clipboard, screen }, display, api = x11Api()) {
 
   return {
     foreground,
+    // The native snapshot is authoritative; Electron focus events may lag.
+    focusState(panelHandle) {
+      const id = foreground()
+      const own = panelXid(panelHandle)
+      if (!id || !own) return { panel: false, external: null }
+      try {
+        const inside = api.focusWithin?.(id, own)
+        return { panel: inside === true, external: inside === false ? id : null }
+      } catch {
+        return { panel: false, external: null }
+      }
+    },
+    trialTargetAt: (pos) => closed ? null : api.windowAt(toPhysical(pos)),
     trialWindowAt: (pos, id) => closed ? null : api.windowAt(toPhysical(pos), id),
     focusName: (id) => !closed && validWindow(id) && api.focusName?.(id),
     focusPid: (id) => (!closed && validWindow(id) ? (api.focusPid?.(id) ?? null) : null),
