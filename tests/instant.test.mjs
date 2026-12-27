@@ -125,6 +125,45 @@ test('instant math fails closed on division by zero, overly long/deep input, ove
   assert.ok(MAX_MATH_LENGTH >= 80)
 })
 
+test('instant math leaves ambiguous separators, dates and phone numbers to the model', () => {
+  for (const text of [
+    '1.500 + 500',
+    '12.345 * 2',
+    'calculate 1.500 + 500',
+    '9700-6473',
+    '99700-6473',
+    '555-1234',
+    '88-9700-6473',
+    '11-99700-6473',
+    '0800-123-4567',
+    '10/12',
+    '25/12',
+    '5/12.',
+    '2026-12',
+    '31-12-2026',
+    '12-05-2027',
+    '2026/12',
+    '12/2026',
+  ]) {
+    assert.equal(evaluateMath(text), null, text)
+    assert.equal(quickPlan(text, desktop), null, text)
+  }
+  for (const [input, value] of [
+    ['10 / 12', 0.833333333333],
+    ['10/12 =', 0.833333333333],
+    ['what is 9700-6473', 3227],
+    ['9700 - 6473', 3227],
+    ['100-50', 50],
+    ['8/2', 4],
+    ['100/25', 4],
+    ['0.125 * 8', 1],
+    ['3.14159 * 2', 6.28318],
+    ['1500.500 + 1', 1501.5],
+  ]) {
+    assert.equal(evaluateMath(input)?.value, value, input)
+  }
+})
+
 test('known-apps scans macOS, Windows, and Linux system directories and rejects duplicates and unsafe queries', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'skydive-known-apps-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

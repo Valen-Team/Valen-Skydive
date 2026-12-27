@@ -1,11 +1,12 @@
 import { python, documentTestOptions } from './helpers/document-python.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createDocumentToolsService } from '../desktop/document-tools.mjs'
 
 const options = documentTestOptions('pypdf|PyPDF2')
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -48,6 +49,51 @@ function runPdfCli(request, { signal } = {}) {
     child.stdin.end(JSON.stringify(request))
   })
 }
+
+test('document service still sniffs generic PDF content and saves long Unicode split names as PDFs', options, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-pdf-staging-'))
+  const service = createDocumentToolsService({ home: join(dir, 'runtime'), allowedRoots: [dir], pythonPath: python })
+  t.after(() => {
+    service.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const source = join(dir, `${'a'.repeat(116)}.csv${'b'.repeat(130)}`)
+  const pdfBytes = execFileSync(python, ['-c', `
+import io, sys
+try:
+    from pypdf import PdfWriter
+except ImportError:
+    from PyPDF2 import PdfWriter
+writer = PdfWriter()
+writer.add_blank_page(width=100, height=100)
+writer.add_blank_page(width=200, height=200)
+buf = io.BytesIO()
+writer.write(buf)
+sys.stdout.buffer.write(buf.getvalue())
+`])
+  writeFileSync(source, pdfBytes)
+  const original = readFileSync(source)
+  const { added: [file] } = await service.registerFiles([source])
+  assert.equal(file.kind, 'file')
+  const inspected = await service.runCommand({ module: 'pdf', operation: 'inspect', handles: [file.handle] })
+  assert.equal(inspected.result.preview.pageCount, 2)
+  const preview = await service.runCommand({
+    module: 'pdf', operation: 'split', handles: [file.handle],
+    options: { splits: [{ name: '界'.repeat(79), pages: '1' }, { name: 'part-b', pages: '2' }] },
+  })
+  assert.deepEqual(preview.outputs.map((output) => extname(output.name)), ['.pdf', '.pdf'])
+  assert.ok(preview.outputs.every((output) => output.reopened?.checked))
+  const destination = join(dir, 'saved')
+  mkdirSync(destination)
+  const saved = await service.commitPreview({ runId: preview.runId, revision: preview.revision, destination })
+  assert.deepEqual(saved.paths.map((path) => extname(path)), ['.pdf', '.pdf'])
+  for (const path of saved.paths) {
+    const reopened = await runPdfCli({ operation: 'inspect', inputs: [path], options: {} })
+    assert.equal(reopened.parsed?.ok, true, reopened.stderr || reopened.stdout)
+    assert.equal(reopened.parsed.result.preview.pageCount, 1)
+  }
+  assert.deepEqual(readFileSync(source), original)
+})
 
 test('PDF export -> inspect -> extract -> merge -> split round-trip with Chinese font embedding', options, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'skydive-pdf-node-'))

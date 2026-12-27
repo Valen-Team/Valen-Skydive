@@ -335,6 +335,7 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
     }
   }
   const windowId = (hwnd) => windowToken(api, hwnd)
+  const trialTargetAt = (pos) => closed ? null : windowId(api.rootAt(screen.dipToScreenPoint(pos)))
   const foreground = () => (closed ? null : windowId(api.current()))
   const guardFocus = (target, child) => {
     available()
@@ -415,9 +416,9 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
       const focused = foreground() === id && api.focus() === BigInt(list)
       return { id, list: String(list) + ':' + pid, x: point.x, y: point.y, focused }
     },
+    trialTargetAt,
     trialWindowAt(pos, id) {
-      if (closed) return null
-      const hit = windowId(api.rootAt(screen.dipToScreenPoint(pos)))
+      const hit = trialTargetAt(pos)
       return hit === id ? hit : null
     },
     focusName(target) {

@@ -5,6 +5,11 @@
 import { recordingIntent, unfinished } from './voice-intent.mjs'
 import { amendSpeech, awaitingReplacement } from './voice-flow.mjs'
 
+// Preserve word boundaries in the spaced scripts supported by the speech packs.
+// An Indic vowel sign or a decomposed accent can end a segment.
+const wordEnd = /[0-9\p{Script=Latin}\p{Script=Devanagari}\p{Script=Bengali}]\p{M}*$/u
+const wordStart = /^[0-9\p{Script=Latin}\p{Script=Devanagari}\p{Script=Bengali}]/u
+
 export function joinUtteranceParts(parts) {
   let out = ''
   for (const raw of parts) {
@@ -16,7 +21,7 @@ export function joinUtteranceParts(parts) {
     }
     // Keep the repair marker distinct from a short label or stop command.
     const needsSpace =
-      (/[a-z0-9]$/i.test(out) && /^[a-z0-9]/i.test(part)) ||
+      (wordEnd.test(out) && wordStart.test(part)) ||
       (out.endsWith('不对') && awaitingReplacement(out))
     out += (needsSpace ? ' ' : '') + part
   }

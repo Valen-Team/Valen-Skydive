@@ -604,3 +604,12 @@ test('executionSettings enables reviseGoal in both Single and Dual desktop visio
   assert.equal(executionSettings({ desktop: true, mode: 'vision', modelSlot: 'primary', dryRun: true }, visionCfg).reviseGoal, false)
   assert.equal(executionSettings({ desktop: true, mode: 'local' }, visionCfg).reviseGoal, false)
 })
+
+test('pointer speed overrides only pointer travel and old settings follow the existing speed', () => {
+  const original = executionSettings({ ...desktop, speed: 'fast' }, config)
+  const slow = executionSettings({ ...desktop, speed: 'fast', pointerSpeed: 'slow' }, config)
+  assert.equal(slow.pointerSpeed, 'slow')
+  assert.deepEqual({ ...slow, pointerSpeed: null }, original)
+  assert.equal(executionSettings({ ...desktop, pointerSpeed: 'invalid' }, config).pointerSpeed, null)
+  assert.equal(executionSettings({ ...desktop, speed: 'slow', pointerSpeed: 'fast' }, config).speed, 'slow')
+})

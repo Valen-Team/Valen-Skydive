@@ -60,8 +60,12 @@ export function shortcutCandidates(platform = process.platform) {
   }
 }
 
-// Guide-only drivers never poll the keyboard. Own Escape only while guiding
-// and never unregister an accelerator another feature already owns.
+// Keep Escape available for the second press until the user leaves guide mode.
+export function needsGuideEscape(control, config, walkthrough) {
+  return Boolean(control && !control.capabilities.keyState &&
+    (config.guide || (walkthrough?.active && !walkthrough.paused)))
+}
+
 export function createGuideEscape(globalShortcut, escape) {
   let registered = false
   return (active) => {
@@ -135,6 +139,113 @@ export function assertScreenUnlocked(powerMonitor, nativeLocked) {
   if (locked) throw Error('屏幕已锁定，请解锁后再开启桌面控制')
 }
 
+// Electron's "moved" event is unavailable on Linux. X11 "move" also reports
+// app-driven geometry changes, so establish a drag only on a changed position
+// with the primary button held, and suppress our layout/dodge writes.
+const panelMoveGuards = new WeakMap()
+const samePosition = (a, b) => a && b && a.x === b.x && a.y === b.y
+
+export function watchCapsuleDrag(win, { x11 = false, isActive, primaryDown, onDragEnd, settleMs = 120, ackMs = 1000 }) {
+  let timer = null
+  let dragging = false
+  let blocked = false
+  let previous = win.getBounds()
+  let disposed = false
+  const active = () => !disposed && !win.isDestroyed() && win.isVisible() && !win.isMinimized?.() && isActive()
+  const button = () => {
+    try {
+      return primaryDown?.() ?? null
+    } catch {
+      return null
+    }
+  }
+  function clear() {
+    clearTimeout(timer)
+    timer = null
+    dragging = false
+  }
+  function cancel() {
+    clear()
+    blocked = false
+    if (!win.isDestroyed()) previous = win.getBounds()
+  }
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      if (!active()) return cancel()
+      // Programmatic configure acknowledgements are not candidate drags.
+      // Never sample or poll mouse state on that path.
+      if (blocked) {
+        blocked = false
+        return
+      }
+      if (x11) {
+        const down = button()
+        if (down === true) return schedule()
+        if (down !== false) {
+          dragging = false
+          return
+        }
+      }
+      if (!dragging) return
+      dragging = false
+      onDragEnd(win.getBounds())
+    }, settleMs)
+  }
+  function beforeMove(next) {
+    if (win.isDestroyed()) return
+    const current = win.getBounds()
+    // A resize alone has no position acknowledgement to wait for.
+    if (samePosition(current, next)) return
+    clear()
+    previous = current
+    // A configure acknowledgement can arrive asynchronously from the WM.
+    // Do not start the quiet-period timer until the position actually changes.
+    // A rejected move expires without polling.
+    // Wake can apply geometry before it switches to active capsule mode.
+    blocked = true
+    timer = setTimeout(cancel, ackMs)
+  }
+  function onMove() {
+    if (disposed || win.isDestroyed()) return cancel()
+    if (x11) {
+      const current = win.getBounds()
+      const changed = !samePosition(previous, current)
+      previous = current
+      if (blocked) {
+        if (changed) schedule()
+        return
+      }
+      if (!active()) return cancel()
+      if (!changed) return
+      if (!dragging && button() !== true) return
+    } else if (!active()) return cancel()
+    dragging = true
+    schedule()
+  }
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    cancel()
+    panelMoveGuards.delete(win)
+    win.off(event, onMove)
+    for (const name of ['hide', 'minimize', 'close']) win.off(name, cancel)
+    win.off('closed', dispose)
+  }
+  const event = x11 ? 'move' : 'moved'
+  if (x11) panelMoveGuards.set(win, beforeMove)
+  win.on(event, onMove)
+  for (const name of ['hide', 'minimize', 'close']) win.on(name, cancel)
+  win.once('closed', dispose)
+  return { cancel, dispose }
+}
+
+export function setPanelPosition(win, x, y) {
+  panelMoveGuards.get(win)?.({ x, y })
+  win.setPosition(x, y)
+}
+
 // On macOS, calling setResizable(false) on a frameless BrowserWindow causes
 // AppKit to expand the window upward by 32 px on the first ScreenCaptureKit
 // desktopCapturer.getSources() call, breaking panel-stability checks in AX
@@ -142,6 +253,7 @@ export function assertScreenUnlocked(powerMonitor, nativeLocked) {
 // bounds on darwin instead, while preserving setResizable() on other platforms.
 export function applyPanelBounds(win, bounds, { platform = process.platform, initial = false } = {}) {
   const { width, height } = bounds
+  panelMoveGuards.get(win)?.(bounds)
   if (platform === 'darwin') {
     win.setMinimumSize(1, 1)
     win.setMaximumSize?.(0, 0)
@@ -158,6 +270,7 @@ export function applyPanelBounds(win, bounds, { platform = process.platform, ini
 }
 
 export function applyStudioBounds(win, bounds, minSize, platform = process.platform) {
+  panelMoveGuards.get(win)?.(bounds)
   if (platform === 'darwin') {
     win.setMaximumSize?.(0, 0)
     win.setMinimumSize(minSize.width, minSize.height)

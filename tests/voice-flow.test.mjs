@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createAxContext, isAxClick, modelAction, resolveAxBinding } from '../src/actions.mjs'
 import { SpeechTurns } from '../desktop/duplex.mjs'
+import { VisualStream } from '../desktop/visual-stream.mjs'
 import {
   awaitingReplacement,
   literalClicks,
@@ -1063,4 +1064,144 @@ test('amendSpeech prioritizes explicit Mandarin correction markers over initial 
   assert.deepEqual(amendSpeech('把配色改成日落'), { text: '把配色改成日落' })
   // Cancelled theme commands are never revised.
   assert.deepEqual(amendSpeech('把配色改成日落，不对，算了'), { text: '把配色改成日落，不对，算了' })
+})
+
+test('muting preserves only a finished voice task, while Stop and partial speech cancel', async (t) => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  const source = main.match(/^function stopMic\([^]*?^}/m)[0]
+  for (const [reason, final, preserve, explicitMute = false] of [
+    ['ipc-stop', true, true, true], ['tray-stop-voice', true, true, true],
+    ['ipc-stop', true, false], ['escape', true, false],
+    ['ipc-stop', false, false, true], ['stop', true, false], ['decoder-error', true, false],
+  ]) {
+    const { turns, turn, tick } = segmentedTurn(t)
+    turns.local(two, false)
+    tick(140)
+    if (final) turns.local(two, true)
+    assert.equal(turn.flow.ended, final)
+    let stopped = false
+    const noop = () => {}
+    const session = { task: { flow: turn.flow }, controller: new AbortController(), stop(){ stopped = true } }
+    const scope = {
+      session, turns, mutedFinalFlows: new WeakSet(), mic: true, voiceRun: 0, voiceTest: { stop: noop }, stopSpeaking: noop,
+      audio: { releaseInput: noop }, ptt: { currentId: noop, cancel: noop }, globalPttController: null,
+      targets: { clear: noop }, stream: { stop: noop, ownsFlow: () => false }, voiceReadiness: { stop: noop },
+      stableFinal: { reset: noop }, speech: { stop: noop }, send: noop, trayController: null,
+    }
+    const mute = runInNewContext(source + '\nstopMic', scope)
+    mute(reason, { mute: explicitMute })
+    if (preserve) mute(reason, { mute: explicitMute })
+    assert.equal(scope.mic, false)
+    assert.equal(stopped, !preserve, reason)
+    assert.equal(turn.flow.closed, !preserve, reason)
+    assert.equal(turns.current, null)
+    turn.flow.cancel()
+    t.mock.timers.reset()
+  }
+})
+
+test('muting a committed flow preserves its in-flight visual lease and stops audio, not an unrelated lease', async (t) => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  const stop = main.match(/^function stopMic\([^]*?^}/m)[0]
+  const start = main.match(/^function startStream\([^]*?^}/m)[0]
+  for (const ownLease of [true, false]) {
+    const { turns, turn, tick } = segmentedTurn(t)
+    turns.local(two, false)
+    tick(140)
+    turns.local(two, true)
+    assert.equal(turn.flow.ended, true)
+    assert.equal(turn.committed, true)
+    const controller = new AbortController()
+    const session = {
+      task: { flow: turn.flow }, config: { continuous: true }, controller, state: { phase: 'thinking' },
+      stop() { controller.abort(); this.controller = null },
+    }
+    const noop = () => {}
+    let stops = 0
+    let releases = 0
+    const scope = {
+      session, turns, control: { assertUnlocked: noop }, mutedFinalFlows: new WeakSet(),
+      mic: true, voiceRun: 0, voiceTest: { stop: noop }, stopSpeaking: noop,
+      audio: { releaseInput(id) { assert.equal(id, 'local-mic'); releases++ } },
+      ptt: { currentId: noop, cancel: noop }, globalPttController: null,
+      targets: { clear: noop }, voiceReadiness: { stop: noop }, stableFinal: { reset: noop },
+      speech: { stop() { stops++ } }, send: noop, trayController: null,
+    }
+    let resolveCapture
+    let captureSignal
+    let captureCount = 0
+    const stream = scope.stream = new VisualStream({
+      capture(signal) {
+        captureCount++
+        captureSignal = signal
+        return new Promise((resolve, reject) => {
+          resolveCapture = resolve
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      },
+      digest: frame => frame,
+      focus: () => 1,
+      wants() {
+        return !!((session.controller && session.task?.flow) || (scope.mic && turns.current && !turns.current.committed))
+      },
+      now: () => 0,
+    })
+    const [mute, restart] = runInNewContext(stop + '\n' + start + '\n[stopMic, startStream]', scope)
+    try {
+      stream.start(ownLease ? turn : { flow: {} }, true)
+      const reading = stream.read(controller.signal, { maxAge: 1000 })
+      // Prevent unhandled rejection in the intentionally failing pre-fix run.
+      reading.catch(noop)
+      mute('ipc-stop', { mute: true })
+      assert.equal(scope.mic, false)
+      assert.equal(stops, 1)
+      assert.equal(releases, 1)
+      assert.equal(turns.current, null)
+      assert.equal(controller.signal.aborted, false)
+      assert.equal(captureSignal.aborted, !ownLease)
+      if (!ownLease) {
+        await assert.rejects(reading, { name: 'AbortError' })
+        continue
+      }
+      // Session state may re-enter thinking after the spoken turn is detached.
+      restart(null)
+      mute('tray-stop-voice', { mute: true })
+      assert.equal(captureSignal.aborted, false)
+      assert.equal(captureCount, 1)
+      assert.equal(stops, 2)
+      assert.equal(releases, 2)
+      resolveCapture('synthetic-frame')
+      assert.equal(await reading, 'synthetic-frame')
+      stream.invalidate()
+      const nextRead = stream.read(controller.signal, { maxAge: 1000 })
+      nextRead.catch(noop)
+      mute('stop')
+      assert.equal(controller.signal.aborted, true)
+      assert.equal(captureSignal.aborted, true)
+      await assert.rejects(nextRead, { name: 'AbortError' })
+    } finally {
+      stream.stop()
+      turn.flow.cancel()
+      t.mock.timers.reset()
+    }
+  }
+})
+
+test('an explicit mic mute never enters PTT startup, and ordinary cleanup cancels', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  const route = main.match(/case 'mic':[^]*?(?=case 'setTrayPreferences':)/)[0]
+  const stops = []
+  const dispatch = runInNewContext(`async data => { switch ('mic') { ${route} } }`, {
+    stopMic: (...args) => stops.push(args),
+    startMic: () => assert.fail('mute cannot start recording'),
+  })
+  await dispatch({ action: 'mute', ptt: true })
+  await dispatch(false)
+  assert.deepEqual(JSON.parse(JSON.stringify(stops)), [['ipc-stop', { mute: true }], ['ipc-stop']])
 })

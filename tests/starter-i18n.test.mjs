@@ -6,7 +6,7 @@ import test from 'node:test'
 import { localAxFallbackHint } from '../desktop/ax.mjs'
 import { createQuickActionRunner, createQuickActionStore } from '../desktop/quick-actions.mjs'
 import { createTrayController } from '../desktop/tray.mjs'
-import { createStarterQuickActions, extractTemplateSlots } from '../src/quick-actions.mjs'
+import { createStarterQuickActions, extractTemplateSlots, isStarterTemplate } from '../src/quick-actions.mjs'
 import { Session } from '../src/session.mjs'
 
 const han = /\p{Script=Han}/u
@@ -98,5 +98,14 @@ test('the first tray menu names the starters in the interface language, not the 
     boot(language, tray, store)
     assert.ok(menus.length > 0)
     for (const menu of menus) assert.ok(menu.includes(name), `${system} → ${language}: ${menu.slice(0, 300)}`)
+  }
+})
+
+test('only unmodified starter templates need a model in local mode', () => {
+  for (const language of ['zh', 'en', 'es', 'pt']) {
+    for (const action of createStarterQuickActions(undefined, language)) {
+      assert(isStarterTemplate(action))
+      assert(!isStarterTemplate({ ...action, template: 'Click Favorite' }))
+    }
   }
 })

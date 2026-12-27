@@ -72,6 +72,7 @@ function defaultTexts(zh) {
       : 'Native Calendar/Reminders permission is unavailable or denied. Use "Save as .ics".',
     duplicateDetected: zh ? '检测到可能重复的事项：' : 'Possible duplicate detected: ',
     ambiguousCalendar: zh ? '存在同名日历，请明确选择目标日历后再写入。' : 'Multiple calendars share this name. Choose one explicitly.',
+    incompleteDate: zh ? '日期或时间不完整，未作更改。' : 'The date or time was incomplete, so it was not changed.',
   }
 }
 
@@ -89,6 +90,17 @@ export function mountCalendarPreview(root, callbacks = {}) {
 
   let disposed = false
   let busy = false
+  let switching = false
+  let selectionRevision = 0
+  const formLocked = () => busy || switching
+  // Edits still on their way to the draft, and rejected fields by candidate.
+  let pending = Promise.resolve()
+  const unapplied = new Map()
+  // A render between pointerdown and click would remove the button being clicked.
+  let held = null
+  let renderHeld = false
+  let focusKey = ''
+  const shown = new WeakMap()
   let state = {
     revision: 0,
     activeIndex: 0,
@@ -132,11 +144,18 @@ export function mountCalendarPreview(root, callbacks = {}) {
     render()
   }
 
+  function failedFields(index = state.activeIndex) {
+    if (!unapplied.has(index)) unapplied.set(index, new Map())
+    return unapplied.get(index)
+  }
+
   async function dispatch(action, data = {}) {
     if (disposed || busy) return null
-    busy = true
-    state.error = ''
-    render()
+    // Edits and status checks leave the form usable, so typing goes on in the next field.
+    const lock = !['update', 'status'].includes(action) || 'activeIndex' in data
+    if (lock) busy = true
+    if (!failedFields().size) state.error = ''
+    if (lock) render()
     try {
       const res = await call('calendar', { action, ...data })
       if (disposed) return null
@@ -145,12 +164,21 @@ export function mountCalendarPreview(root, callbacks = {}) {
       if (!disposed) emitError(err)
       return null
     } finally {
-      busy = false
-      if (!disposed) render()
+      if (lock) {
+        busy = false
+        if (!disposed) render()
+      }
     }
   }
 
-  async function refreshStatus(kind) {
+  // Status requests share the backend's single-operation gate with edits.
+  // Keep the form usable, while ensuring blur/Save waits for the status result.
+  function refreshStatus(kind) {
+    pending = pending.then(() => readStatus(kind))
+    return pending
+  }
+
+  async function readStatus(kind) {
     const info = await dispatch('status', { kind: kind || state.draft?.kind || 'event' })
     if (info && !disposed) {
       state.statusInfo = info
@@ -163,12 +191,19 @@ export function mountCalendarPreview(root, callbacks = {}) {
   async function load(input = {}) {
     const res = await dispatch('extract', input)
     if (!res || disposed) return res
+    unapplied.clear()
+    state.error = ''
+    selectionRevision++
     applyPreview(res)
     await refreshStatus(res.draft?.kind)
     return res
   }
 
+  const emails = (draft) => (draft?.attendees || []).map((a) => a.email).join(', ')
+
   function applyPreview(res) {
+    // The confirmation was given for the list on screen.
+    if (emails(state.draft) !== emails(res.draft)) state.inviteApproved = false
     state.revision = res.revision ?? state.revision
     state.activeIndex = res.activeIndex ?? 0
     state.drafts = res.drafts || []
@@ -186,19 +221,49 @@ export function mountCalendarPreview(root, callbacks = {}) {
     render()
   }
 
-  async function patchDraft(patch, extra = {}) {
+  function patchDraft(patch, extra = {}) {
+    pending = pending.then(() => applyPatch(patch, extra))
+    return pending
+  }
+
+  async function applyPatch(patch, extra) {
+    const failed = failedFields()
     const res = await dispatch('update', { patch, ...extra })
+    const fields = Object.keys(patch || extra)
+    if (!res && !disposed) {
+      for (const field of fields) failed.set(field, state.error)
+      render()
+    }
     if (res && !disposed) {
+      for (const field of fields) failed.delete(field)
+      const nextFailed = failedFields(res.activeIndex ?? state.activeIndex)
+      // A kind/all-day change can intentionally remove a date or clock field.
+      if (res.draft?.allDay) {
+        for (const field of ['startTime', 'endTime', 'dueTime']) nextFailed.delete(field)
+      }
+      if (patch?.kind && patch.kind !== state.draft?.kind) {
+        const removed = patch.kind === 'reminder' ? ['startDate', 'startTime', 'endDate', 'endTime'] : ['dueDate', 'dueTime']
+        for (const field of removed) nextFailed.delete(field)
+      }
+      state.error = [...nextFailed.values()].at(-1) || ''
       const prevKind = state.draft?.kind
       applyPreview(res)
       if (patch?.kind && patch.kind !== prevKind) {
-        await refreshStatus(patch.kind)
+        // applyPatch already runs inside pending; do not enqueue behind itself.
+        await readStatus(patch.kind)
       }
     }
     return res
   }
 
+  function inviteBlocked() {
+    return Boolean(state.draft?.attendees?.length && state.inviteDecision === 'send-invites' && !state.inviteApproved)
+  }
+
+  const saveDisabled = () => Boolean(formLocked() || state.draft?.errors?.length || inviteBlocked())
+
   async function authorize() {
+    await pending
     const kind = state.draft?.kind || 'event'
     const res = await dispatch('authorize', { kind, explicitUserConsent: true })
     if (!res || disposed) return res
@@ -216,8 +281,21 @@ export function mountCalendarPreview(root, callbacks = {}) {
   }
 
   async function commit(mode, { duplicateDecision = null } = {}) {
+    if (switching) return null
+    const candidateRevision = selectionRevision
+    // Include what is still being typed, and edits made while waiting for earlier ones.
+    let last
+    do {
+      applyEdit(doc.activeElement)
+      last = pending
+      await last
+    } while (last !== pending || isEdited(doc.activeElement))
+    if (disposed || formLocked() || candidateRevision !== selectionRevision) return null
     const draft = state.draft
-    if (!draft) return null
+    if (failedFields().size || !draft || draft.errors?.length || inviteBlocked()) {
+      render()
+      return null
+    }
     const payload = {
       mode,
       revision: state.revision,
@@ -272,6 +350,24 @@ export function mountCalendarPreview(root, callbacks = {}) {
   }
   container.addEventListener('keydown', onKeyDown)
 
+  function release() {
+    held = null
+    if (renderHeld && !disposed) render()
+  }
+  function onPointerDown(ev) { held = ev.target }
+  // The click comes after pointerup. A select stays open until it changes or loses focus.
+  function onPointerUp() {
+    if (held && held.tagName !== 'SELECT') setTimeout(release)
+  }
+  function onSelectDone(ev) {
+    if (held === ev.target && held.tagName === 'SELECT') release()
+  }
+  container.addEventListener('pointerdown', onPointerDown)
+  container.addEventListener('change', onSelectDone)
+  container.addEventListener('focusout', onSelectDone)
+  doc.addEventListener?.('pointerup', onPointerUp)
+  doc.addEventListener?.('pointercancel', onPointerUp)
+
   function el(tag, attrs = {}, text = '') {
     const node = doc.createElement(tag)
     for (const [k, v] of Object.entries(attrs)) {
@@ -294,8 +390,69 @@ export function mountCalendarPreview(root, callbacks = {}) {
     return wrap
   }
 
+  // Applied on leaving the field: a date being typed goes through values the user did not mean.
+  function onEdit(input, field, value) {
+    shown.set(input, { field, value })
+    on(input, 'input', () => {
+      shown.get(input).edited = true
+    })
+    on(input, 'blur', () => {
+      applyEdit(input)
+      // Later, so that Tab still finds the next field.
+      if (renderHeld) setTimeout(() => { if (!disposed) render() })
+    })
+  }
+
+  const isEdited = (input) => {
+    const prior = shown.get(input)
+    return Boolean(prior && (input.value !== prior.value || input.validity?.badInput ||
+      (prior.edited && (prior.rejected || failedFields().has(prior.field)))))
+  }
+
+  function applyEdit(input) {
+    if (!isEdited(input)) return
+    const { field } = shown.get(input)
+    shown.set(input, { field, value: input.value })
+    const type = input.getAttribute('type')
+    if (!input.validity?.badInput && (input.value || !['date', 'time'].includes(type))) {
+      void patchDraft({ [field]: input.value })
+      return
+    }
+    // Order a locally rejected edit with asynchronous updates to the same field.
+    const rejected = failedFields()
+    pending = pending.then(() => {
+      rejected.set(field, t.incompleteDate)
+      state.error = t.incompleteDate
+      if (!disposed) render()
+    })
+    input.value = state.draft?.[field] || ''
+    shown.set(input, { field, value: input.value, rejected: true })
+    renderHeld = true
+  }
+
+  const focusKeyOf = (node) => ['data-field', 'data-action'].map((name) => node.getAttribute(name) && `[${name}="${node.getAttribute(name)}"]`).find(Boolean) || ''
+
   function render() {
+    const active = doc.activeElement && container.contains?.(doc.activeElement) ? doc.activeElement : null
+    renderHeld = Boolean(held || (active && isEdited(active)))
+    if (renderHeld) {
+      if (switching) {
+        for (const node of container.querySelectorAll('[data-field]')) node.disabled = true
+      }
+      for (const node of container.querySelectorAll('[data-action^="commit-"]')) node.disabled = saveDisabled()
+      return
+    }
+    if (active) focusKey = focusKeyOf(active)
     clearListeners()
+    draw()
+    const next = focusKey && container.querySelector(focusKey)
+    if (!next || next.disabled) return
+    next.focus()
+    if (active?.selectionStart != null) next.setSelectionRange(active.selectionStart, active.selectionEnd)
+    focusKey = ''
+  }
+
+  function draw() {
     container.innerHTML = ''
 
     const head = el('div', { className: 'sd-cal-head' })
@@ -312,13 +469,24 @@ export function mountCalendarPreview(root, callbacks = {}) {
     }
 
     if (state.drafts.length > 1) {
-      const sel = el('select', { 'data-field': 'activeIndex' })
+      const sel = el('select', { disabled: formLocked(), 'data-field': 'activeIndex' })
       state.drafts.forEach((d, idx) => {
         const opt = el('option', { value: String(idx) }, `${idx + 1}. ${d.title || 'Untitled'} (${d.startDate}${d.startTime ? ' ' + d.startTime : ''})`)
         if (idx === state.activeIndex) opt.selected = true
         sel.appendChild(opt)
       })
-      on(sel, 'change', () => { void patchDraft(null, { activeIndex: Number(sel.value) }) })
+      on(sel, 'change', () => {
+        if (formLocked()) return
+        const activeIndex = Number(sel.value)
+        // The controls still belong to the previous candidate until all queued edits and the switch complete.
+        switching = true
+        selectionRevision++
+        render()
+        void patchDraft(null, { activeIndex }).finally(() => {
+          switching = false
+          if (!disposed) render()
+        })
+      })
       addField(container, t.candidate, sel, true)
     }
 
@@ -338,7 +506,7 @@ export function mountCalendarPreview(root, callbacks = {}) {
 
     const grid = el('div', { className: 'sd-cal-grid' })
 
-    const kindSel = el('select', { 'data-field': 'kind', disabled: busy })
+    const kindSel = el('select', { 'data-field': 'kind', disabled: formLocked() })
     for (const [val, label] of [['event', t.event], ['reminder', t.reminder]]) {
       const opt = el('option', { value: val }, label)
       if (draft.kind === val) opt.selected = true
@@ -348,53 +516,53 @@ export function mountCalendarPreview(root, callbacks = {}) {
     addField(grid, t.kind, kindSel)
 
     const allDayRow = el('label', { className: 'sd-cal-row', style: 'align-self:end;padding-bottom:6px;font-size:12px' })
-    const allDayChk = el('input', { type: 'checkbox', checked: draft.allDay, disabled: busy, 'data-field': 'allDay' })
+    const allDayChk = el('input', { type: 'checkbox', checked: draft.allDay, disabled: formLocked(), 'data-field': 'allDay' })
     on(allDayChk, 'change', () => { void patchDraft({ allDay: allDayChk.checked }) })
     allDayRow.appendChild(allDayChk)
     allDayRow.appendChild(el('span', {}, t.allDay))
     grid.appendChild(allDayRow)
 
-    const titleInput = el('input', { type: 'text', value: draft.title || '', disabled: busy, 'data-field': 'title' })
-    on(titleInput, 'change', () => { void patchDraft({ title: titleInput.value }) })
+    const titleInput = el('input', { type: 'text', value: draft.title || '', disabled: formLocked(), 'data-field': 'title' })
+    onEdit(titleInput, 'title', draft.title || '')
     addField(grid, t.title, titleInput, true)
 
     if (draft.kind === 'reminder') {
-      const dueDate = el('input', { type: 'date', value: draft.dueDate || '', disabled: busy, 'data-field': 'dueDate' })
-      on(dueDate, 'change', () => { void patchDraft({ dueDate: dueDate.value }) })
+      const dueDate = el('input', { type: 'date', value: draft.dueDate || '', disabled: formLocked(), 'data-field': 'dueDate' })
+      onEdit(dueDate, 'dueDate', draft.dueDate || '')
       addField(grid, t.dueDate, dueDate)
       if (!draft.allDay) {
-        const dueTime = el('input', { type: 'time', value: draft.dueTime || '', disabled: busy, 'data-field': 'dueTime' })
-        on(dueTime, 'change', () => { void patchDraft({ dueTime: dueTime.value }) })
+        const dueTime = el('input', { type: 'time', value: draft.dueTime || '', disabled: formLocked(), 'data-field': 'dueTime' })
+        onEdit(dueTime, 'dueTime', draft.dueTime || '')
         addField(grid, t.dueTime, dueTime)
       }
     } else {
-      const startDate = el('input', { type: 'date', value: draft.startDate || '', disabled: busy, 'data-field': 'startDate' })
-      on(startDate, 'change', () => { void patchDraft({ startDate: startDate.value }) })
+      const startDate = el('input', { type: 'date', value: draft.startDate || '', disabled: formLocked(), 'data-field': 'startDate' })
+      onEdit(startDate, 'startDate', draft.startDate || '')
       addField(grid, t.startDate, startDate)
 
       if (!draft.allDay) {
-        const startTime = el('input', { type: 'time', value: draft.startTime || '', disabled: busy, 'data-field': 'startTime' })
-        on(startTime, 'change', () => { void patchDraft({ startTime: startTime.value }) })
+        const startTime = el('input', { type: 'time', value: draft.startTime || '', disabled: formLocked(), 'data-field': 'startTime' })
+        onEdit(startTime, 'startTime', draft.startTime || '')
         addField(grid, t.startTime, startTime)
       }
 
-      const endDate = el('input', { type: 'date', value: draft.endDate || '', disabled: busy, 'data-field': 'endDate' })
-      on(endDate, 'change', () => { void patchDraft({ endDate: endDate.value }) })
+      const endDate = el('input', { type: 'date', value: draft.endDate || '', disabled: formLocked(), 'data-field': 'endDate' })
+      onEdit(endDate, 'endDate', draft.endDate || '')
       addField(grid, t.endDate, endDate)
 
       if (!draft.allDay) {
-        const endTime = el('input', { type: 'time', value: draft.endTime || '', disabled: busy, 'data-field': 'endTime' })
-        on(endTime, 'change', () => { void patchDraft({ endTime: endTime.value }) })
+        const endTime = el('input', { type: 'time', value: draft.endTime || '', disabled: formLocked(), 'data-field': 'endTime' })
+        onEdit(endTime, 'endTime', draft.endTime || '')
         addField(grid, t.endTime, endTime)
       }
     }
 
-    const tzInput = el('input', { type: 'text', value: draft.timeZone || '', disabled: busy, 'data-field': 'timeZone' })
-    on(tzInput, 'change', () => { void patchDraft({ timeZone: tzInput.value }) })
+    const tzInput = el('input', { type: 'text', value: draft.timeZone || '', disabled: formLocked(), 'data-field': 'timeZone' })
+    onEdit(tzInput, 'timeZone', draft.timeZone || '')
     addField(grid, t.timeZone, tzInput)
 
     if (draft.dstStatus === 'ambiguous' && draft.dstAlternatives?.length >= 2) {
-      const dstSel = el('select', { 'data-field': 'dstDisambiguation', disabled: busy })
+      const dstSel = el('select', { 'data-field': 'dstDisambiguation', disabled: formLocked() })
       for (const alt of draft.dstAlternatives) {
         const label = `${alt.choice === 'earlier' ? t.dstEarlier : t.dstLater} (${alt.offsetLabel})`
         const opt = el('option', { value: alt.choice }, label)
@@ -405,12 +573,12 @@ export function mountCalendarPreview(root, callbacks = {}) {
       addField(grid, t.dstChoice, dstSel)
     }
 
-    const locInput = el('input', { type: 'text', value: draft.location || '', disabled: busy, 'data-field': 'location' })
-    on(locInput, 'change', () => { void patchDraft({ location: locInput.value }) })
+    const locInput = el('input', { type: 'text', value: draft.location || '', disabled: formLocked(), 'data-field': 'location' })
+    onEdit(locInput, 'location', draft.location || '')
     addField(grid, t.location, locInput)
 
     if (state.calendars.length) {
-      const calSel = el('select', { 'data-field': 'calendarId', disabled: busy })
+      const calSel = el('select', { 'data-field': 'calendarId', disabled: formLocked() })
       const writable = state.calendars.filter((c) => c.writable !== false)
       for (const cal of writable) {
         const label = cal.displayName || (cal.source ? `${cal.title} (${cal.source})` : cal.title)
@@ -427,15 +595,15 @@ export function mountCalendarPreview(root, callbacks = {}) {
 
     const attInput = el('input', {
       type: 'text',
-      value: (draft.attendees || []).map((a) => a.email).join(', '),
-      disabled: busy,
+      value: emails(draft),
+      disabled: formLocked(),
       'data-field': 'attendees',
     })
-    on(attInput, 'change', () => { void patchDraft({ attendees: attInput.value }) })
+    onEdit(attInput, 'attendees', emails(draft))
     addField(grid, t.attendees, attInput, true)
 
     if (draft.attendees?.length) {
-      const inviteSel = el('select', { 'data-field': 'inviteDecision', disabled: busy })
+      const inviteSel = el('select', { 'data-field': 'inviteDecision', disabled: formLocked() })
       for (const [val, label] of [['omit-invites', t.omitInvites], ['send-invites', t.sendInvites]]) {
         const opt = el('option', { value: val }, label)
         if ((state.inviteDecision || 'omit-invites') === val) opt.selected = true
@@ -453,11 +621,12 @@ export function mountCalendarPreview(root, callbacks = {}) {
         const confirmChk = el('input', {
           type: 'checkbox',
           checked: state.inviteApproved,
-          disabled: busy,
+          disabled: formLocked(),
           'data-field': 'inviteApproved',
         })
+        const listed = emails(draft)
         on(confirmChk, 'change', () => {
-          state.inviteApproved = confirmChk.checked
+          state.inviteApproved = confirmChk.checked && emails(state.draft) === listed
           render()
         })
         confirmRow.appendChild(confirmChk)
@@ -466,9 +635,9 @@ export function mountCalendarPreview(root, callbacks = {}) {
       }
     }
 
-    const notesArea = el('textarea', { disabled: busy, 'data-field': 'notes' })
+    const notesArea = el('textarea', { disabled: formLocked(), 'data-field': 'notes' })
     notesArea.value = draft.notes || ''
-    on(notesArea, 'change', () => { void patchDraft({ notes: notesArea.value }) })
+    onEdit(notesArea, 'notes', draft.notes || '')
     addField(grid, t.notes, notesArea, true)
 
     container.appendChild(grid)
@@ -488,13 +657,11 @@ export function mountCalendarPreview(root, callbacks = {}) {
     }
 
     const actions = el('div', { className: 'sd-cal-row' })
-    const hasErrors = Boolean(draft.errors?.length)
-    const inviteBlocked = Boolean(draft.attendees?.length && state.inviteDecision === 'send-invites' && !state.inviteApproved)
     const nativeSupported = Boolean(state.capabilities?.nativeSupported)
     const nativeAuthorized = Boolean(state.statusInfo?.authorized)
 
     if (nativeSupported && !nativeAuthorized) {
-      const authBtn = el('button', { type: 'button', className: 'sd-cal-btn primary', disabled: busy, 'data-action': 'authorize' }, t.authorize)
+      const authBtn = el('button', { type: 'button', className: 'sd-cal-btn primary', disabled: formLocked(), 'data-action': 'authorize' }, t.authorize)
       on(authBtn, 'click', () => { void authorize() })
       actions.appendChild(authBtn)
     }
@@ -503,7 +670,7 @@ export function mountCalendarPreview(root, callbacks = {}) {
       const nativeLabel = draft.kind === 'reminder' ? t.saveNativeReminder : t.saveNative
       const nativeBtn = el(
         'button',
-        { type: 'button', className: 'sd-cal-btn primary', disabled: busy || hasErrors || inviteBlocked, 'data-action': 'commit-native' },
+        { type: 'button', className: 'sd-cal-btn primary', disabled: saveDisabled(), 'data-action': 'commit-native' },
         nativeLabel,
       )
       on(nativeBtn, 'click', () => { void commit('native') })
@@ -515,7 +682,7 @@ export function mountCalendarPreview(root, callbacks = {}) {
       {
         type: 'button',
         className: nativeAuthorized ? 'sd-cal-btn' : 'sd-cal-btn primary',
-        disabled: busy || hasErrors || inviteBlocked,
+        disabled: saveDisabled(),
         'data-action': 'commit-ics',
       },
       t.saveIcs,
@@ -552,6 +719,8 @@ export function mountCalendarPreview(root, callbacks = {}) {
     disposed = true
     clearListeners()
     container.removeEventListener('keydown', onKeyDown)
+    doc.removeEventListener?.('pointerup', onPointerUp)
+    doc.removeEventListener?.('pointercancel', onPointerUp)
     container.remove()
   }
 

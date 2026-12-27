@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
- * [OUTPUT]: 连接桌面执行、审批和状态通知。
+ * [OUTPUT]: 连接桌面执行、设置、组件安装、更新和状态通知。
  * [POS]: 将原生空前台标记交给 Session 复核。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -81,7 +81,7 @@ import {
   verifyAfterWindowClose,
 } from './native-file-ops.mjs'
 import { createCalendarSession, createIcsSaveHandler } from './calendar-tools.mjs'
-import { resolveVoiceSources } from '../tools/voice-download.mjs'
+import { probeSpeechPackSources } from './speech-packs.mjs'
 import { startPrivateBridge } from './private-bridge.mjs'
 import { createLocalModelObserver, createStateObserver } from './state-observer.mjs'
 import { createLocalDecisionScheduler, createScheduledDecider, isSameLocalService } from './local-decision-scheduler.mjs'
@@ -99,7 +99,7 @@ import { parseBudget } from '../src/activity.mjs'
 import { viewport } from '../src/viewport.mjs'
 import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
-import { Session, defaults } from '../src/session.mjs'
+import { Session, defaults, openPractice } from '../src/session.mjs'
 import { actionLabel } from '../src/task-progress.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
@@ -141,7 +141,7 @@ import { canvasLandmarks, landmarks, tagLiveFrame } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
-import { MAC_SETTINGS_URLS, collectRedactedDiagnostics, formatDiagnosticsSummary, runDoctor } from './doctor.mjs'
+import { MAC_SETTINGS_URLS, collectRedactedDiagnostics, formatDiagnosticsSummary, runDoctor, setupPermissions } from './doctor.mjs'
 import {
   DEFAULT_SPEECH_PACK,
   MULTILINGUAL_SPEECH_PACK,
@@ -157,10 +157,11 @@ import {
 } from './speech.mjs'
 import { LocalTts } from './tts.mjs'
 import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from './bridge.mjs'
-import { createUpdater, resolveMacBundlePath } from './updater.mjs'
-import { createUpdatePrompt } from './update-prompt.mjs'
+import { createUpdater, detectAppRuntime } from './updater.mjs'
+import { createUpdatePrompt, pickOfflineUpdate } from './update-prompt.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, needsGuideEscape, sameWindowUrl, shouldMinimizeOnClose, watchCapsuleDrag } from './window-policy.mjs'
+import { readX11PrimaryButton } from './x11.mjs'
 import { trackScroll } from './undo.mjs'
 import { appBundles, layoutCommand, windowLayout } from './window-layout.mjs'
 import { createMacKeyStateReader, macScreenLocked } from './macos.mjs'
@@ -172,6 +173,7 @@ import { selectionReview } from './selection.mjs'
 import { bindInsertion, createMacInputVerifier } from './ax-macos.mjs'
 import { dictionary } from './dictation.mjs'
 import { extractWorkflowDraft, parseWorkflowTrigger } from '../src/workflows.mjs'
+import { requireReviewedImport } from '../src/workflow-import.mjs'
 import { demonstrate } from './demonstration.mjs'
 import { createWorkflowRunner, createWorkflowStore } from './workflows.mjs'
 import { createBackgroundBrowser } from './background-browser.mjs'
@@ -182,11 +184,9 @@ const { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, screen, shell
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
 const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, screenshotSize, modelPool.send)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-// Our DMG retains the Electron executable name, so isPackaged alone misses it.
-const macBundle = process.platform === 'darwin' && !process.defaultApp && root === join(process.resourcesPath, 'app')
-  ? resolveMacBundlePath(process.execPath) : null
+const { macBundle, isPackaged } = detectAppRuntime(root, app.isPackaged)
 const base = loadConfig(join(root, '.env'))
-const development = await developmentDecisions(base, app.isPackaged)
+const development = await developmentDecisions(base, isPackaged)
 let config = base,
   deciders,
   goalVerifier,
@@ -326,7 +326,6 @@ let win,
   globalPttController,
   shortcutManager,
   recordingShortcuts = false,
-  toggleShortcutHandler = null,
   geometry,
   shortcut = '',
   voiceShortcut = '',
@@ -744,7 +743,14 @@ function recentImage(signal, compact = false, after = -Infinity) {
     : image(signal, compact)
 }
 function startStream(turn) {
-  if (control && session.config.continuous && !session.config.axTree) stream.start(turn, !session.config.localOcr)
+  if (!control || !session.config.continuous || session.config.axTree) return
+  const flow = session.controller && session.task?.flow
+  // After muting, the confirmed task can keep working without its speech turn.
+  // Do not replace its current lease (and abort a reader) on the next phase.
+  if (!turn && flow?.ended && flow.finalText && !flow.closed) {
+    if (stream.active && stream.ownsFlow(flow)) return
+    stream.start(flow, !session.config.localOcr)
+  } else stream.start(turn, !session.config.localOcr)
 }
 const fingerprint = (value) => digest(JSON.stringify(value))
 
@@ -1419,7 +1425,7 @@ async function managePreferences(text) {
 }
 
 async function manageMcp(client) {
-  if (!app.isPackaged) throw Error('请使用安装版，源码模式请运行 npm run mcp -- --print-config codex')
+  if (!isPackaged) throw Error('请使用安装版，源码模式请运行 npm run mcp -- --print-config codex')
   if (!client) {
     const { response } = await dialog.showMessageBox(win, {
       message: 'MCP · 选择客户端', buttons: ['Cancel', 'Codex', 'Cursor'], defaultId: 0, cancelId: 0,
@@ -1851,7 +1857,14 @@ const host = {
           requiresVisualGrounding: Boolean(!task.axContext && !task.controls),
           permission: 'original',
         },
-        { signal },
+        {
+          signal,
+          // This capture must register observations on the current planning turn.
+          requestFreshFrame: async ({ signal }) => {
+            const frame = await observeFrame(task, signal, false)
+            return { frame, ...screenshotSize(frame) }
+          },
+        },
       )
       signal.throwIfAborted()
       if (evidence.mode === 'blocked') throw Error('当前窗口受隐私策略限制，已暂停观察')
@@ -2306,9 +2319,9 @@ const session = new Session(host, (state) => {
   // Raise the panel without stealing focus. Enter in the prompt accepts a
   // review, so a key intended for the target app must stay with that app.
   if (['review', 'paused', 'done', 'error'].includes(state.phase)) refreshPanelOrder()
-  const needsEscape = control && !control.capabilities.keyState && state.walkthrough?.active && !state.walkthrough.paused
+  const needsEscape = needsGuideEscape(control, session.config, state.walkthrough)
   const registered = guideEscape(needsEscape)
-  if (needsEscape && !registered) state = { ...state, walkthrough: { ...state.walkthrough, escapeUnavailable: true } }
+  if (needsEscape && !registered && state.walkthrough) state = { ...state, walkthrough: { ...state.walkthrough, escapeUnavailable: true } }
   if (state.phase === 'paused') targets.clear()
   if (state.checkingTarget || !['thinking', 'running'].includes(state.phase)) stream.stop()
   else if (state.phase === 'thinking' && session.task?.flow && typeof session.task.flow === 'object') startStream(turns.current)
@@ -2501,10 +2514,6 @@ function syncStateObserver() {
           })
         : null,
     isAuthorized: () => Boolean(control && !control.closed && !trayController?.captureBlocked()),
-    requestFreshFrame: async ({ signal }) => {
-      const frame = await observeFrame(session.task, signal, false)
-      return { frame, ...screenshotSize(frame) }
-    },
   })
 }
 syncStateObserver()
@@ -3287,15 +3296,22 @@ async function startLive(options = {}) {
       },
       onAudioChunk(chunk) {
         if (sharedLive !== live) return
+        const { sessionId, turnId, playbackSeq } = chunk
         audio.claimOutput({
           id: 'shared-live-audio',
-          stop: (reason) => send('liveAudioStop', { reason }),
+          stop: (reason) => {
+            const playback = { sessionId, turnId, playbackSeq }
+            if (sharedLive !== live || !live.notifyPlaybackStopped(playback)) return false
+            send('liveAudioStop', { reason, ...playback })
+            return true
+          },
         })
         send('liveAudioChunk', chunk)
       },
       onStopAudio(reason) {
-        if (audio.outputOwner?.id === 'shared-live-audio') audio.stopOutput(reason)
-        else send('liveAudioStop', { reason })
+        if (sharedLive !== live) return
+        audio.releaseOutput('shared-live-audio')
+        send('liveAudioStop', { reason })
       },
       onTranscript(entry) {
         if (sharedLive !== live) return
@@ -3369,7 +3385,9 @@ function setLiveScreenShare(options = {}) {
   return formatLiveState(st.provider || (live === openaiRealtime ? 'openai' : 'gemini'), st)
 }
 
-function stopMic(reason = 'mic-stop') {
+const mutedFinalFlows = new WeakSet()
+
+function stopMic(reason = 'mic-stop', { mute = false } = {}) {
   voiceTest.stop()
   testingMic = false
   stopSpeaking(reason)
@@ -3379,14 +3397,24 @@ function stopMic(reason = 'mic-stop') {
   ptt.cancel(reason)
   void globalPttController?.cancel(reason, pttId)
   targets.clear()
-  stream.stop()
-  if (session.task?.flow && typeof session.task.flow === 'object' && session.controller) {
+  const flow = session.task?.flow
+  const preserveFinalFlow = mute &&
+    session.controller && !session.controller.signal.aborted &&
+    !session.voiceHold && !turns.acoustic && flow?.ended && flow.finalText && !flow.closed &&
+    (turns.current
+      ? turns.current.committed && !turns.current.interrupted && flow === turns.current.flow
+      : !mic && mutedFinalFlows.has(flow))
+  if (preserveFinalFlow) mutedFinalFlows.add(flow)
+  // Keep only the active, committed task's visual lease. Stopping an unrelated
+  // or speculative lease still revokes its capture. Audio is always stopped.
+  if (!preserveFinalFlow || !stream.ownsFlow(flow)) stream.stop()
+  if (!preserveFinalFlow && session.task?.flow && typeof session.task.flow === 'object' && session.controller) {
     if (reason === 'mic-restart' || session.voiceHold) session.takeOver()
     else session.stop()
   }
   voiceReadiness.stop(reason)
   stableFinal.reset(reason)
-  turns.reset()
+  turns.reset(preserveFinalFlow)
   mic = false
   openedMicAt = -Infinity
   onset = null
@@ -3438,6 +3466,8 @@ function dispose({ keepSpeech = false } = {}) {
   closeAxCollector()
   control?.close()
   control = null
+  guideEscape(false)
+  shortcutManager?.setControlNumbersActive(false)
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
   overlay = null
   overlayReady = false
@@ -3729,7 +3759,7 @@ function makeStudio(surface) {
 }
 
 async function configure(options, notify = true) {
-  const settings = configureExecution(options, config, deciders, app.isPackaged)
+  const settings = configureExecution(options, config, deciders, isPackaged)
   const { region } = settings
   const targetDisplay = settings.desktop
     ? resolveDisplay(screen, settings.displayId ?? region?.displayId ?? null)
@@ -3905,7 +3935,7 @@ async function configure(options, notify = true) {
       makePanel()
       if (!trayController?.isHidden()) bridge?.resumeDesktop?.()
     } else if (wasDesktop) makeStudio()
-    if (!app.isPackaged && process.env.SKYDIVE_BG_ALLOW_LOOPBACK === '1') {
+    if (!isPackaged && process.env.SKYDIVE_BG_ALLOW_LOOPBACK === '1') {
       effectiveSettings = { ...effectiveSettings, backgroundBrowserAllowLoopback: true }
     }
     effectiveSettings = {
@@ -3925,6 +3955,7 @@ async function configure(options, notify = true) {
     stableFinal.setContinuous(Boolean(effectiveSettings.continuous))
     syncStateObserver()
     controlNumbers.notifyLocalAxChanged(effectiveSettings.localAx === true)
+    shortcutManager?.setControlNumbersActive(effectiveSettings.localAx === true)
     if (effectiveSettings.localAx || effectiveSettings.axTree) getAxCollector()?.warmup()
     else closeAxCollector()
   } catch (e) {
@@ -4086,8 +4117,6 @@ function permissionHandlers() {
 
 async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
   const args = [join(root, 'tools', 'voice-install.mjs'), '--pack', pack]
-  if (resume !== false) args.push('--resume')
-  if (typeof sourceId === 'string' && sourceId.trim()) args.push('--source', sourceId.trim())
   const offline = mode === 'offline'
   if (offline) {
     const picked = await dialog.showOpenDialog(win, {
@@ -4098,9 +4127,12 @@ async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
     const archive = picked.filePaths[0]
     if (!/\.tar\.bz2$/i.test(archive)) throw Error('请选择 .tar.bz2 格式的离线语音包归档')
     args.push('--archive', archive, '--offline-only')
+  } else {
+    if (resume !== false) args.push('--resume')
+    if (typeof sourceId === 'string' && sourceId.trim()) args.push('--source', sourceId.trim())
   }
   const useMirrors = mode === 'mirrors'
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', SKYDIVE_VOICE_INSTALL_IPC: '1' }
   if (useMirrors && !base.customVoiceSource) env.SKYDIVE_GITHUB_MIRRORS = 'auto'
   const download = promisify(execFile)(process.execPath, args, {
     env,
@@ -4110,16 +4142,16 @@ async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
   })
   installingChild = download.child
   createInterface({ input: download.child.stdout }).on('line', (line) => {
-    const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
+    const match = /^progress (\d+) (\d+)$/.exec(line)
     if (match) {
-      voiceProgress = match[1]
+      voiceProgress = { received: Number(match[1]), total: Number(match[2]) }
       send('voiceProgress', voiceProgress)
     }
   })
   try {
     await download
   } catch (error) {
-    if (error.killed || error.signal === 'SIGTERM') {
+    if (error.code === 3) {
       return { voice: false, canceled: true }
     }
     if (offline) {
@@ -4235,22 +4267,8 @@ function setShortcutRecording(active) {
   const want = active === true
   if (recordingShortcuts === want) return recordingShortcuts
   recordingShortcuts = want
-  if (want) {
-    void globalPttController?.cancel('recording-shortcuts')
-    if (shortcut) {
-      try {
-        globalShortcut.unregister(shortcut)
-      } catch {}
-    }
-    shortcutManager?.setSuspended(true)
-  } else {
-    if (shortcut && toggleShortcutHandler) {
-      try {
-        globalShortcut.register(shortcut, toggleShortcutHandler)
-      } catch {}
-    }
-    shortcutManager?.setSuspended(false)
-  }
+  if (want) void globalPttController?.cancel('recording-shortcuts')
+  shortcutManager?.setSuspended(want)
   return recordingShortcuts
 }
 
@@ -4342,14 +4360,14 @@ function register() {
     if (!valid(e)) return
     try {
       if (trayController?.captureBlocked() && (
-        ['configure', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate', 'quickActionRun', 'quickActionSubmitForm', 'quickActionResumePermission', 'nativeOps'].includes(op) ||
+        ['configure', 'openPractice', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate', 'quickActionRun', 'quickActionSubmitForm', 'quickActionResumePermission', 'nativeOps'].includes(op) ||
         (op === 'isolatedWorkflow' && data?.action === 'start') ||
         (op === 'macBackground' && (data?.action === 'perform' || data?.action === 'notesSearch')) ||
         (op === 'oneShotGuide' && ['teachNext', 'resume', 'suggestWindow', 'fromSelection', 'chooseSuggestion'].includes(data?.action)) ||
         (op === 'documentTools' && ['pickFiles', 'run', 'commitPreview'].includes(data?.action)) ||
         (op === 'calendar' && ['authorize', 'commit', 'saveIcs'].includes(data?.action)) ||
         (op === 'voiceTest' && !data?.stop) ||
-        (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
+        (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel' && data.action !== 'mute')
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
         case 'boot':
@@ -4436,14 +4454,7 @@ function register() {
           }
         }
         case 'permissions':
-          if (process.platform === 'darwin') return {
-            accessibility: systemPreferences.isTrustedAccessibilityClient(false),
-            screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
-            microphone: systemPreferences.getMediaAccessStatus('microphone'),
-            canRevealApp: Boolean(macBundle),
-            canReauthorize: Boolean(macBundle),
-          }
-          break
+          return await setupPermissions({ systemPreferences, macBundle })
         case 'doctor':
           return await runDoctor({ systemPreferences, config, resourcesPath: process.resourcesPath, appRoot: root })
         case 'diagnosticsRedacted': {
@@ -4499,38 +4510,28 @@ function register() {
           return updater.listSources()
         case 'setUpdateSource':
           return updater.setSource(data?.sourceId)
-        case 'importOfflineUpdate': {
-          const picked = await dialog.showOpenDialog(win, { properties: ['openFile'] })
-          if (picked.canceled || !picked.filePaths?.[0]) return updater.status()
-          return await updater.importOfflineUpdate({
-            filePath: picked.filePaths[0],
-            version: data?.version,
-            expectedSha256: data?.expectedSha256,
-          })
-        }
+        case 'importOfflineUpdate':
+          return await pickOfflineUpdate({ updater, language: updateLanguage, show: (options) => dialog.showOpenDialog(win, options) })
         case 'probeVoiceSources': {
           const pack = parseSpeechPackId(data?.pack ?? speechPack ?? DEFAULT_SPEECH_PACK) || DEFAULT_SPEECH_PACK
-          return await resolveVoiceSources({ pack })
+          return await probeSpeechPackSources(pack)
         }
         case 'cancelVoiceInstall': {
-          if (!installingChild) return { cancelled: false }
-          try {
-            installingChild.kill('SIGTERM')
-          } catch {}
+          if (!installingChild || voiceProgress === null) return { cancelled: false }
+          installingChild.stdin.end()
           return { cancelled: true }
         }
-        case 'openPractice':
-          if (control) await configure({ ...defaults })
-          return { ok: true }
+        case 'openPractice': {
+          const result = await openPractice(session, configure, data?.trial === true)
+          if (result.ok && (standby || process.platform === 'darwin')) makeStudio()
+          return result
+        }
         case 'openModelSetup':
           send('openModelSetup', { source: 'setupJourney' })
           return { ok: true }
         case 'setHotkey':
-          if (!shortcutManager) return { ok: false, error: '快捷键管理未就绪' }
-          if (typeof data?.hotkey === 'string' && data.hotkey.trim()) {
-            return shortcutManager.update({ voiceToggle: data.hotkey.trim() })
-          }
-          return shortcutManager.status()
+          setShortcutRecording(false)
+          return shortcutManager.setHotkey(data?.hotkey)
         case 'setAutoUpdate':
           return updater.setAutoCheck(Boolean(data))
         case 'setMcpBridge':
@@ -4865,8 +4866,8 @@ function register() {
           return workflowStore.exportJson(Array.isArray(data) ? data : data ? [data] : null)
         case 'workflowImport': {
           if (!workflowStore) throw Error('工作流存储未初始化')
-          const rawJson = typeof data === 'string' ? data : data?.json
-          const imported = workflowStore.importJson(rawJson, { replace: data?.replace === true })
+          const { json, expected } = requireReviewedImport(data)
+          const imported = workflowStore.importJson(json, { expected })
           send('workflowsChanged', imported.workflows)
           return imported
         }
@@ -5140,7 +5141,7 @@ function register() {
         case 'oneShotGuide': {
           if (!oneShotGuide) throw Error('一次性引导未初始化')
           const { action: gAction, goal, question, instruction, id, reason, entry, mode, language } = data || {}
-          const uiLang = language || (String(app.getLocale?.() || '').toLowerCase().startsWith('zh') ? 'zh' : 'en')
+          const uiLang = language || updateLanguage
           if (gAction === 'teachNext') return await oneShotGuide.teachNext({ goal, entry, language: uiLang })
           if (gAction === 'resume') return await oneShotGuide.resume({ entry })
           if (gAction === 'suggestWindow') return await oneShotGuide.askWindowSuggestions({ question, entry, language: uiLang })
@@ -5327,6 +5328,10 @@ function register() {
           break
         case 'mic':
           if (data && typeof data === 'object') {
+            if (data.action === 'mute') {
+              stopMic('ipc-stop', { mute: true })
+              break
+            }
             if (data.action === 'commit') return await commitPttMic(data.pttId)
             if (data.action === 'cancel') {
               if (!ptt.isActive() || ptt.currentId() !== data.pttId) return { cancelled: false }
@@ -5643,8 +5648,10 @@ else app.whenReady().then(async () => {
   updater = createUpdater({
     currentVersion: app.getVersion(),
     directory: app.getPath('userData'),
-    isPackaged: app.isPackaged || Boolean(macBundle),
+    isPackaged,
     canRestart: canRestartForUpdate,
+    isPromptOpen: () => updatePrompt?.presenting,
+    relaunch: (execPath) => app.relaunch({ execPath }),
     onStatus: (status) => {
       send('updateStatus', status)
       if (status.automaticOffer) updatePrompt?.schedule()
@@ -5654,7 +5661,7 @@ else app.whenReady().then(async () => {
     },
     quit: () => app.quit(),
   })
-  if (macBundle) {
+  if (isPackaged) {
     updatePrompt = createUpdatePrompt({
       status: updater.status,
       language: () => updateLanguage,
@@ -5662,6 +5669,7 @@ else app.whenReady().then(async () => {
         !trayController.captureBlocked() && canRestartForUpdate(),
       show: (options) => dialog.showMessageBox(win, options),
       apply: applyUpdate,
+      dismiss: updater.dismissOffer,
     })
   }
   syncDeciders(setup.config)
@@ -5725,7 +5733,7 @@ else app.whenReady().then(async () => {
       onResumeDesktopGate: () => bridge?.resumeDesktop?.(),
       onRevealWindow: () => revealWindow(win),
       onToggleVoice: (wantOn) => {
-        if (wantOn === false) stopMic('tray-stop-voice')
+        if (wantOn === false) stopMic('tray-stop-voice', { mute: true })
         else send('voiceToggle', { fromTray: true })
       },
       onEmergencyStop: () => triggerEmergencyStop('tray-emergency-stop'),
@@ -5741,6 +5749,7 @@ else app.whenReady().then(async () => {
     directory: userDataDir,
     platform: process.platform,
   })
+  let capsuleDragWatch
   capsuleShell = createCapsuleShellController({
     layoutManager: capsuleLayout,
     trayController,
@@ -5749,6 +5758,7 @@ else app.whenReady().then(async () => {
     isSelecting: () => !!selecting,
     platform: process.platform,
     onModeChange: (state) => {
+      if (state.mode !== 'capsule') capsuleDragWatch?.cancel()
       send('capsuleState', state)
       trayController?.refreshMenu()
     },
@@ -5777,7 +5787,10 @@ else app.whenReady().then(async () => {
         hasSelection: canDictate(),
       }
     },
-    observe: (signal) => walkthroughEngine.observe(signal),
+    observe: (signal) => {
+      if (session.config.mode !== 'vision') throw Error('桌面多步引导教学需要视觉模型，请先在设置中连接视觉模型')
+      return walkthroughEngine.observe(signal)
+    },
     inspect: (ctx, obs, signal) => walkthroughEngine.inspect(ctx, obs, signal),
     overlay: (a) => (control ? mark(a) : send('walkthroughMark', a)),
     movePanel: (a, signal) => (control ? control.dodgePanelFor(a, signal) : undefined),
@@ -5848,16 +5861,13 @@ else app.whenReady().then(async () => {
     }),
   )
   trayController.registerMenuContributor?.('suggestions', ({ en }) =>
-    oneShotGuide.trayItems({ language: en ? 'en' : 'zh' }),
+    oneShotGuide.trayItems({ language: en }),
   )
-  let dragSnapTimer = null
-  win.on('moved', () => {
-    if (!control && !standby) return
-    if (capsuleShell?.getState().mode !== 'capsule') return
-    clearTimeout(dragSnapTimer)
-    dragSnapTimer = setTimeout(() => {
-      if (win && !win.isDestroyed()) capsuleShell.handleUserDragEnd(win.getBounds())
-    }, 120)
+  capsuleDragWatch = watchCapsuleDrag(win, {
+    x11: process.platform === 'linux' && !isWaylandSession(),
+    isActive: () => (Boolean(control) || standby) && !selecting && capsuleShell?.getState().mode === 'capsule',
+    primaryDown: readX11PrimaryButton,
+    onDragEnd: (bounds) => capsuleShell.handleUserDragEnd(bounds),
   })
   function triggerEmergencyStop(reason = 'emergency-stop') {
     yieldController?.noteHardStop?.(reason)
@@ -5875,7 +5885,7 @@ else app.whenReady().then(async () => {
     session.stop()
     mark({ name: 'clear' })
   }
-  toggleShortcutHandler = () => {
+  const toggleShortcutHandler = () => {
     if (!win || win.isDestroyed() || selecting || recordingShortcuts) return
     if (win.isVisible() && !trayController.isHidden()) {
       if (process.platform === 'darwin' || trayController.status().trayEnabled) {
@@ -5888,10 +5898,6 @@ else app.whenReady().then(async () => {
       capsuleShell.wake()
     }
   }
-  const registered = registerShortcuts(globalShortcut, process.platform, {
-    toggle: toggleShortcutHandler,
-  })
-  shortcut = registered.toggle
   globalPttController = createGlobalPttController({
     platform: process.platform,
     env: process.env,
@@ -5929,9 +5935,10 @@ else app.whenReady().then(async () => {
     },
   })
   const syncShortcutState = (st) => {
+    shortcut = st.registered.toggle || ''
     voiceShortcut = st.registered.voiceToggle
     shortcutConflicts = {
-      toggle: registered.conflicts.toggle,
+      toggle: st.conflicts.toggle,
       controlNumbers: st.conflicts.controlNumbers,
       voice: st.conflicts.voiceToggle,
       globalPtt: st.conflicts.globalPtt,
@@ -5952,9 +5959,10 @@ else app.whenReady().then(async () => {
     platform: process.platform,
     env: process.env,
     directory: app.getPath('userData'),
-    reservedExternal: () => (shortcut ? [shortcut] : []),
     controlNumbersEnabled: () => supportsAxTree(),
+    controlNumbersActive: false,
     handlers: {
+      toggle: toggleShortcutHandler,
       controlNumbers: toggleControlNumbers,
       globalPtt: () => {
         if (recordingShortcuts) return

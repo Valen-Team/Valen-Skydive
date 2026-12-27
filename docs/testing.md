@@ -33,6 +33,10 @@ xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'xcompmgr -n & SKYDIVE_PRIVATE_XVFB
 
 Enabling `SKYDIVE_TEST_MODEL=1` for that test additionally sends the **entire virtual screen** or OCR labels from it to your configured provider. Use a private display containing only the test. It asks the model to mark Save note and verifies the annotation against the actual button. For optional screenshot output set `SKYDIVE_SCREENSHOTS` to an existing local directory outside the repository.
 
+## Local PDF export checks
+
+Use a Python environment with the pinned [document runtime requirements](../tools/document-runtime/requirements.txt), then run `python tests/documents/pdf/test_pdf.py` from the repository root. The bilingual PDF fixtures also require a locally installed, embeddable TrueType font covering their Chinese and Latin glyphs (on Debian/Ubuntu, `fonts-wqy-microhei` is one option). CJK OpenType fonts with CFF outlines are not supported by the TrueType export writer. Fonts are not downloaded or bundled by this test.
+
 ## Offline click and screen-event replays
 
 Run these checks from the repository root. They use synthetic fixtures, make no model calls and send no desktop input.

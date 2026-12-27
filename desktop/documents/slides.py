@@ -714,7 +714,7 @@ def verify_presentation(
                     'overflowEstimated': bool(ov['overflow']),
                 })
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                extra = (image_meta_by_shape or {}).get((page, shape.shape_id), {})
+                extra = (image_meta_by_shape or {}).get((slide.slide_id, shape.shape_id), {})
                 pic_info = _inspect_picture_shape(
                     shape,
                     page,
@@ -858,28 +858,36 @@ def _replace_in_paragraph(paragraph, pattern: re.Pattern[str] | str, repl: str) 
     """Replace matches across DrawingML runs while preserving run properties (a:rPr)."""
     a_r_tag = qn('a:r')
     a_t_tag = qn('a:t')
-    runs = paragraph._p.findall(a_r_tag)
-    ts = [t for r in runs for t in r.findall(a_t_tag)]
-    if not ts:
-        return 0
-    full = ''.join(t.text or '' for t in ts)
-    rx = pattern if isinstance(pattern, re.Pattern) else re.compile(re.escape(pattern))
-    matches = [m for m in rx.finditer(full) if m.end() > m.start()]
-    if not matches:
-        return 0
+    groups = []
+    current = []
+    for child in paragraph._p:
+        if child.tag == a_r_tag:
+            current.extend(child.findall(a_t_tag))
+        elif current:
+            # Breaks and dynamic fields are not part of the same editable text.
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
 
-    for m in reversed(matches):
-        pos = 0
-        for t in ts:
-            txt = t.text or ''
-            s, e = pos, pos + len(txt)
-            pos = e
-            if s < m.end() and e > m.start():
-                prefix = txt[:max(m.start() - s, 0)]
-                mid = repl if s <= m.start() else ''
-                suffix = txt[min(m.end(), e) - s:]
-                t.text = prefix + mid + suffix
-    return len(matches)
+    rx = pattern if isinstance(pattern, re.Pattern) else re.compile(re.escape(pattern))
+    count = 0
+    for ts in groups:
+        full = ''.join(t.text or '' for t in ts)
+        matches = [m for m in rx.finditer(full) if m.end() > m.start()]
+        count += len(matches)
+        for m in reversed(matches):
+            pos = 0
+            for t in ts:
+                txt = t.text or ''
+                s, e = pos, pos + len(txt)
+                pos = e
+                if s < m.end() and e > m.start():
+                    prefix = txt[:max(m.start() - s, 0)]
+                    mid = repl if s <= m.start() else ''
+                    suffix = txt[min(m.end(), e) - s:]
+                    t.text = prefix + mid + suffix
+    return count
 
 
 def _replace_fields_in_text_frame(tf, fields: dict[str, Any]) -> list[tuple[str, int]]:
@@ -892,6 +900,31 @@ def _replace_fields_in_text_frame(tf, fields: dict[str, Any]) -> list[tuple[str,
         if count:
             hits.append((str(key), count))
     return hits
+
+
+def _fill_slide_fields(slide, page: int, fields: dict[str, Any]) -> list[dict[str, Any]]:
+    changes = []
+
+    def fill(text_frame, shape_name):
+        for key, count in _replace_fields_in_text_frame(text_frame, fields):
+            changes.append({
+                'type': 'placeholder_filled',
+                'page': page,
+                'field': key,
+                'count': count,
+                'shapeName': shape_name,
+            })
+
+    for shape in slide.shapes:
+        if shape.has_text_frame:
+            fill(shape.text_frame, shape.name)
+        if shape.has_table:
+            for row in shape.table.rows:
+                for cell in row.cells:
+                    fill(cell.text_frame, shape.name)
+    if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+        fill(slide.notes_slide.notes_text_frame, 'notes')
+    return changes
 
 
 def _clone_first_rpr(text_frame):
@@ -1143,7 +1176,8 @@ def _place_image_contained(
     placed_top = int(round(box_top + (box_h - placed_h) / 2.0))
 
     pic = slide.shapes.add_picture(stream, Emu(placed_left), Emu(placed_top), width=Emu(placed_w), height=Emu(placed_h))
-    image_meta_by_shape[(page, pic.shape_id)] = {'sourceIndex': idx, 'sourceName': img_path.name}
+    # Slide IDs persist when page order changes; shape IDs are local to each slide.
+    image_meta_by_shape[(slide.slide_id, pic.shape_id)] = {'sourceIndex': idx, 'sourceName': img_path.name}
     return {
         'type': 'image_placed',
         'page': page,
@@ -1560,39 +1594,9 @@ def _run_fill(
     if isinstance(fields, dict) and fields:
         matched_keys: set[str] = set()
         for page, slide in enumerate(prs.slides, 1):
-            for shape in slide.shapes:
-                if shape.has_text_frame:
-                    for key, cnt in _replace_fields_in_text_frame(shape.text_frame, fields):
-                        matched_keys.add(key)
-                        changes.append({
-                            'type': 'placeholder_filled',
-                            'page': page,
-                            'field': key,
-                            'count': cnt,
-                            'shapeName': shape.name,
-                        })
-                if shape.has_table:
-                    for row in shape.table.rows:
-                        for cell in row.cells:
-                            for key, cnt in _replace_fields_in_text_frame(cell.text_frame, fields):
-                                matched_keys.add(key)
-                                changes.append({
-                                    'type': 'placeholder_filled',
-                                    'page': page,
-                                    'field': key,
-                                    'count': cnt,
-                                    'shapeName': shape.name,
-                                })
-            if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
-                for key, cnt in _replace_fields_in_text_frame(slide.notes_slide.notes_text_frame, fields):
-                    matched_keys.add(key)
-                    changes.append({
-                        'type': 'placeholder_filled',
-                        'page': page,
-                        'field': key,
-                        'count': cnt,
-                        'shapeName': 'notes',
-                    })
+            filled = _fill_slide_fields(slide, page, fields)
+            matched_keys.update(change['field'] for change in filled)
+            changes.extend(filled)
 
         # Fallback: match standard placeholder roles (e.g. fields: {"title": "季度汇报"}) on slide 1
         unmatched = [str(k) for k in fields if str(k) not in matched_keys]
@@ -1623,10 +1627,12 @@ def _run_fill(
             page, slide = _resolve_slide_target(prs, edit)
 
             if isinstance(edit.get('fields'), dict):
-                for shape in slide.shapes:
-                    if shape.has_text_frame:
-                        for key, cnt in _replace_fields_in_text_frame(shape.text_frame, edit['fields']):
-                            changes.append({'type': 'placeholder_filled', 'page': page, 'field': key, 'count': cnt})
+                filled = _fill_slide_fields(slide, page, edit['fields'])
+                changes.extend(filled)
+                matched_keys = {change['field'] for change in filled}
+                for key in edit['fields']:
+                    if str(key) not in matched_keys:
+                        extra_warnings.append(f'第 {page} 页未匹配到模板占位符字段：{key}')
 
             if edit.get('title') is not None:
                 title_shape = _find_placeholder_by_role(slide, 'title')
@@ -1642,6 +1648,8 @@ def _run_fill(
                 if sub_shape is not None and sub_shape.has_text_frame:
                     _set_text_preserve_style(sub_shape.text_frame, str(edit['subtitle']))
                     changes.append({'type': 'subtitle_updated', 'page': page})
+                else:
+                    extra_warnings.append(f'第 {page} 页未找到可编辑的副标题占位符，未修改副标题')
 
             is_bullets = isinstance(edit.get('bullets'), list)
             body_lines = None

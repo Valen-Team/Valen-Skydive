@@ -382,6 +382,7 @@ async function runCli() {
       ].join('\n'),
       0o755,
     )
+    write(join(tree, 'usr/lib/open-skydive/install-update'), readFileSync(join(root, 'tools/install-update.py')), 0o755)
     mkdirSync(join(tree, 'usr/bin'), { recursive: true })
     symlinkSync('/opt/open-skydive/open-skydive', join(tree, 'usr/bin/open-skydive'))
     copy(icon, join(tree, 'usr/share/icons/hicolor/512x512/apps/open-skydive.png'))
@@ -411,8 +412,8 @@ async function runCli() {
         'Priority: optional',
         'Maintainer: Valen Team <Valen-Team@users.noreply.github.com>',
         'Homepage: https://github.com/Valen-Team/open-skydive',
-        'Depends: libc6, libgtk-3-0 | libgtk-3-0t64, libnss3, libx11-6, libxtst6, libxss1, libgbm1, libasound2 | libasound2t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libdbus-1-3, libnspr4',
-        'Recommends: tesseract-ocr, tesseract-ocr-eng, bzip2, tar',
+        'Depends: python3, python3-venv, ca-certificates, libc6, libgtk-3-0 | libgtk-3-0t64, libnss3, libx11-6, libxtst6, libxss1, libgbm1, libasound2 | libasound2t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libdbus-1-3, libnspr4',
+        'Recommends: pkexec, tesseract-ocr, tesseract-ocr-eng, bzip2, tar',
         'Description: Desktop control with local voice and optional model assistance',
         ' Open Skydive supports practice, screen annotation, local speech and',
         ' reviewed desktop actions. Desktop control on Linux requires X11.',

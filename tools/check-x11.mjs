@@ -82,8 +82,12 @@ try {
     await page.locator('#tabGeneral').click()
   }
   await selectMode('local')
+  // Moving the mouse during a wait only takes over when explicitly enabled.
+  await page.locator('#moveTakeover').check()
+  assert.equal(await page.locator('#moveTakeover').isChecked(), true)
   await page.locator('#apply').click()
   await page.waitForSelector('body.desktop', { timeout: 5000 })
+  assert.equal(await page.evaluate(() => localStorage.getItem('moveTakeover')), 'on')
   await page.waitForTimeout(350)
   const bar = () => {
     run('windowraise', barId)
@@ -117,11 +121,35 @@ try {
   await wait('done')
   await page.waitForTimeout(240)
   await take('marked-desktop')
-  await submit('移动 700,800; 等待 2500; 点击 200,400')
-  await wait('running')
-  await page.waitForTimeout(130)
-  run('mousemove', '--sync', '28', '48')
+  await submit('移动 700,800; 等待 2500; 点击 ' + (await point('button')))
+  await page.waitForFunction(
+    () => document.querySelector('#feedback').dataset.phase === 'running'
+      && document.querySelector('#status').title === '等待',
+    null,
+    { timeout: 5000 },
+  )
+  // Wait until the native move has finished and we're actually in the wait step.
+  const { current, manual } = await app.evaluate(({ screen, BrowserWindow }, id) => {
+    const { bounds } = screen.getPrimaryDisplay()
+    const panel = BrowserWindow.getAllWindows().find((w) => w.getNativeWindowHandle().readUInt32LE(0) === id).getBounds()
+    const dip = { x: Math.round(bounds.x + 0.7 * (bounds.width - 1)), y: Math.round(bounds.y + 0.8 * (bounds.height - 1)) }
+    const candidates = [
+      { x: bounds.x + 24, y: bounds.y + 24 }, { x: bounds.x + bounds.width - 24, y: bounds.y + 24 },
+      { x: bounds.x + 24, y: bounds.y + bounds.height - 24 }, { x: bounds.x + bounds.width - 24, y: bounds.y + bounds.height - 24 },
+    ]
+    const target = candidates.find(({ x, y }) => !(x >= panel.x && x < panel.x + panel.width && y >= panel.y && y < panel.y + panel.height))
+    if (!target) throw Error('No pointer target outside the panel')
+    return { current: screen.dipToScreenPoint(dip), manual: screen.dipToScreenPoint(target) }
+  }, barId)
+  const location = run('getmouselocation', '--shell')
+  const actualX = Number(/^X=(\d+)$/m.exec(location)?.[1])
+  const actualY = Number(/^Y=(\d+)$/m.exec(location)?.[1])
+  assert.ok(Math.hypot(actualX - current.x, actualY - current.y) <= 3, 'The native move has reached its target')
+  run('mousemove', '--sync', manual.x, manual.y)
   await wait('paused')
+  await page.waitForTimeout(2600)
+  assert.equal(await page.locator('#feedback').getAttribute('data-phase'), 'paused', 'The cancelled wait stays paused')
+  assert.equal(await notes.locator('button').textContent(), 'Save note', 'No click after pointer takeover')
   console.log('Human pointer took over')
   run('keydown', 'Escape')
   await page.waitForTimeout(100)

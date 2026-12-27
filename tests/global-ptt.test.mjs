@@ -1033,3 +1033,74 @@ test('saving shortcuts repairs active conflicts but preserves an inactive contro
   assert.equal(saveShortcutPreferences(dir, prefs, { platform, activeSlots: SHORTCUT_SLOTS }), true)
   assert.deepEqual(loadShortcutPreferences(dir, { platform }).shortcuts, defaults)
 })
+
+test('panel shortcut validates, persists and keeps the working registration on OS or disk failure', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'skydive-panel-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const directory = join(root, platform)
+    const keys = new Map()
+    const handlers = { toggle() {}, voiceToggle() {}, emergencyStop() {}, globalPtt() {} }
+    const globalShortcut = {
+      register(key, handler) {
+        const resolved = resolveAccelerator(key, platform)
+        if (keys.has(resolved) || resolved === 'Control+Shift+T') return false
+        keys.set(resolved, handler)
+        return true
+      },
+      unregister(key) { keys.delete(resolveAccelerator(key, platform)) },
+    }
+    const options = { platform, env: { DISPLAY: ':0' }, handlers, globalShortcut, directory }
+    const manager = createShortcutManager(options)
+    const initial = shortcutCandidates(platform).toggle[0]
+    const voice = manager.status().registered.voiceToggle
+    for (const invalid of ['', 'A', 'Control+Escape', voice, 'Alt+Shift+X', 'Control+Shift+T']) {
+      assert.equal(manager.setHotkey(invalid).ok, false)
+      assert.equal(keys.get(initial), handlers.toggle)
+    }
+    assert.deepEqual(manager.setHotkey('ctrl+shift+b'), { ok: true, hotkey: 'Control+Shift+B' })
+    assert.equal(keys.has(initial), false)
+    assert.equal(keys.get('Control+Shift+B'), handlers.toggle)
+    assert.equal(keys.get(voice), handlers.voiceToggle)
+    assert.equal(manager.update({ shortcuts: { emergencyStop: 'Control+Shift+B' } }).ok, false)
+    assert.equal(manager.update({ globalPttEnabled: true }).ok, true)
+    assert.equal(manager.setHotkey(defaultShortcuts(platform).globalPtt).ok, false)
+    manager.unregisterAll()
+    const restored = createShortcutManager(options)
+    restored.setSuspended(true)
+    assert.equal(keys.size, 0)
+    restored.setSuspended(false)
+    assert.equal(keys.get('Control+Shift+B'), handlers.toggle)
+    assert.equal(keys.get(voice), handlers.voiceToggle)
+    restored.unregisterAll()
+    const blocked = join(root, platform + '-file')
+    writeFileSync(blocked, '')
+    const unsavable = createShortcutManager({ ...options, directory: blocked })
+    assert.equal(unsavable.setHotkey('Control+Shift+B').reason, 'save')
+    assert.equal(keys.get(initial), handlers.toggle)
+    assert.equal(keys.has('Control+Shift+B'), false)
+  }
+})
+
+test('control numbers remain configurable while the global binding follows desktop AX', () => {
+  const keys = new Set()
+  const mgr = createShortcutManager({
+    platform: 'darwin',
+    controlNumbersEnabled: () => true,
+    controlNumbersActive: false,
+    globalShortcut: { register: (key) => Boolean(keys.add(key)), unregister: (key) => keys.delete(key) },
+    handlers: { controlNumbers() {} },
+  })
+  const key = mgr.status().values.controlNumbers
+  assert(mgr.status().controlNumbersSupported)
+  assert(!keys.has(key))
+  mgr.setControlNumbersActive(true)
+  assert(keys.has(key))
+  mgr.setControlNumbersActive(false)
+  assert(!keys.has(key))
+  mgr.setSuspended(true)
+  mgr.setControlNumbersActive(true)
+  assert(!keys.has(key))
+  mgr.setSuspended(false)
+  assert(keys.has(key))
+})

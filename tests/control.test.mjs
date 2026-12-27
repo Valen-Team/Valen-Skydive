@@ -601,6 +601,78 @@ test('native panel ownership wins over stale Electron focus during review and re
   assert.equal(seen.at(-1), 11)
 })
 
+test('X11 native panel ownership preserves the external target despite stale Electron focus', async (t) => {
+  let native = 10
+  const panelHandle = Buffer.alloc(8)
+  panelHandle.writeUInt32LE(77)
+  const seen = []
+  const { control, state } = harness(t, {
+    os: 'linux',
+    callbacks: { focus: (id) => seen.push(id) },
+    panel: { getNativeWindowHandle: () => panelHandle },
+    driver: {
+      foreground: () => native,
+      focusState: () => ({ panel: native === 77, external: native === 77 ? null : native }),
+      activate(id) {
+        assert.equal(id, 10)
+        native = id
+        state.panelFocused = true // delayed Electron blur
+      },
+    },
+  })
+  native = 77
+  assert.equal(state.panelFocused, false) // delayed Electron focus
+  state.sample.typing = true
+  control.observe()
+  assert.deepEqual(seen, [])
+  assert.deepEqual(state.takes, [])
+  assert.equal(control.focusToken(), 10)
+  state.sample.typing = false
+  await control.perform({ name: 'type', text: 'Alpine journal' }, {}, new AbortController().signal)
+  assert.deepEqual(state.events, [['type', 'Alpine journal']])
+  assert.equal(control.focusToken(), 10)
+  assert.equal(state.panelFocused, true)
+  state.sample.typing = true
+  control.observe()
+  assert.equal(state.takes.at(-1).keyboardOnly, true)
+  assert.equal(state.takes.at(-1).changedFocus, true)
+})
+
+test('X11 native panel focus at startup is not an approved external typing target', async (t) => {
+  const { control, state } = harness(t, {
+    os: 'linux',
+    panel: { getNativeWindowHandle: () => Buffer.from([77, 0, 0, 0]) },
+    driver: {
+      foreground: () => 77,
+      focusState: () => ({ panel: true, external: null }),
+    },
+  })
+  assert.equal(control.target, null)
+  assert.equal(control.focusToken(), null)
+  await assert.rejects(control.perform({ name: 'type', text: 'Alpine journal' }, {}), /请先切换/)
+  assert.deepEqual(state.events, [])
+})
+
+test('X11 native restore rejects a third external window before dispatch', async (t) => {
+  let native = 10
+  const { control, state } = harness(t, {
+    os: 'linux',
+    panel: { getNativeWindowHandle: () => Buffer.from([77, 0, 0, 0]) },
+    driver: {
+      foreground: () => native,
+      focusState: () => ({ panel: native === 77, external: native === 77 ? null : native }),
+      activate(id) {
+        assert.equal(id, 10)
+        native = 11
+      },
+    },
+  })
+  native = 77
+  state.panelFocused = false
+  await assert.rejects(control.perform({ name: 'key', key: 'enter' }, {}), /无法确认目标窗口/)
+  assert.deepEqual(state.events, [])
+})
+
 test('a third window during restoration vetoes input even if the original returns', async (t) => {
   let restoring = false
   let samples = 0
@@ -1963,4 +2035,79 @@ test('a focus change mid-drag releases the button once and stops pointer travel'
   assert.deepEqual(state.events.filter(e => e[0] === 'button').map(e => e[2]), [true, false])
   assert.equal(state.sample.x, 300)
   assert.equal(control.activePointerInput, false)
+})
+
+test('positioned scroll rejects pointer drift during the final native check', async (t) => {
+  for (const drift of [0, 1, -499]) {
+    const { control, state } = harness(t, { driver: { capabilities: { pointerSample: true } } })
+    const target = { name: 'scroll', x: 800, y: 500, dy: 500 }
+    let checked = 0
+    const operation = control.perform(target, { speed: 'fast' }, new AbortController().signal, undefined, async () => {
+      checked++
+      assert.deepEqual({ x: state.sample.x, y: state.sample.y }, { x: 799, y: 500 })
+      state.sample.x += drift
+    })
+    if (drift) await assert.rejects(operation, /指针偏离目标/)
+    else await operation
+    assert.equal(checked, 1)
+    assert.deepEqual(state.events.filter(([kind]) => kind === 'wheel'), drift ? [] : [['wheel', 500]])
+  }
+})
+
+test('portal positioned scroll honors a final input check before emitting wheel input', async (t) => {
+  const { control, state } = harness(t, { driver: { capabilities: { pointerSample: false } } })
+  let checked = 0
+  await assert.rejects(control.perform(
+    { name: 'scroll', x: 800, y: 500, dy: 500 }, { speed: 'fast' },
+    new AbortController().signal, undefined, async () => {
+      checked++
+      throw Error('target changed')
+    },
+  ), /target changed/)
+  assert.equal(checked, 1)
+  assert.deepEqual(state.events.filter(([kind]) => kind === 'wheel'), [])
+})
+
+test('restoring focus ignores a transient gap but reports other windows and resumes after failure', async (t) => {
+  const seen = []
+  const { control, state } = harness(t, {
+    callbacks: { focus: (id) => seen.push(id) },
+    driver: { activate(id) {
+      state.panelFocused = false
+      state.foreground = null
+      control.observe()
+      state.foreground = id
+    } },
+  })
+  state.panelFocused = true
+  await control.restore(new AbortController().signal)
+  assert(!seen.includes(null))
+  state.panelFocused = true
+  control.driver.activate = () => {
+    state.panelFocused = false
+    state.foreground = 11
+    control.observe()
+    state.foreground = 10
+  }
+  await assert.rejects(control.restore(new AbortController().signal), /无法确认目标窗口/)
+  assert(seen.includes(11))
+  state.foreground = null
+  control.observe()
+  assert.equal(seen.at(-1), null)
+})
+
+test('pointer travel can be fast independently of planning speed', async (t) => {
+  const { control, state } = harness(t)
+  await control.perform({ name: 'move', x: 800, y: 500 }, {
+    speed: 'slow', pointerSpeed: 'fast',
+  }, new AbortController().signal)
+  assert.equal(state.events.filter(([kind]) => kind === 'move').length, 1)
+})
+
+test('an invalid pointer override falls back to fast travel', async (t) => {
+  const { control, state } = harness(t)
+  await control.perform({ name: 'move', x: 800, y: 500 }, {
+    speed: 'fast', pointerSpeed: 'invalid',
+  }, new AbortController().signal)
+  assert.equal(state.events.filter(([kind]) => kind === 'move').length, 1)
 })

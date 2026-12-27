@@ -1368,3 +1368,228 @@ test('bound typing and keys stop on a different field, including a focus change 
     assert.deepEqual(performed, [])
   }
 })
+
+function scrollReplay({ workflow, store = { get: () => workflow }, desktop, observation = null, beforePerform = () => {}, hitTest = () => ({ ok: true, matched: true }) }) {
+  const wheels = []
+  let fallbackCalls = 0
+  let focus = 'editor'
+  const session = new Session({
+    focusToken: () => focus,
+    focusName: () => 'Editor',
+    perform: async (a, _cfg, signal, assertFocus, beforePress) => {
+      beforePerform()
+      assertFocus?.()
+      await beforePress?.()
+      signal.throwIfAborted()
+      assertFocus?.()
+      wheels.push(a)
+    },
+  }, () => {})
+  session.config = { ...session.config, desktop, mode: 'vision', localAx: true, localOcr: true }
+  const runner = createWorkflowRunner({
+    session, store, hasControl: () => true,
+    getFocusToken: () => focus, getFocusName: () => 'Editor',
+    getLocalAx: () => ({
+      snapshot: async () => (typeof observation === 'function' ? observation() : observation),
+      ...(hitTest && { hitTest }),
+    }),
+    getCanvasControls: async () => ({}),
+    locateOcr: () => { fallbackCalls++; throw Error('unexpected OCR fallback') },
+    hasAuthorizedVisionModel: () => true,
+    relocateWithVision: () => { fallbackCalls++; throw Error('unexpected vision fallback') },
+  })
+  return { session, runner, wheels, fallbackCalls: () => fallbackCalls, switchFocus: () => { focus = 'other'; session.observeFocus(focus) } }
+}
+
+test('a saved positioned scroll keeps its coordinates on the practice canvas', async () => {
+  const { workflow } = extractWorkflowDraft({ desktop: false, steps: [
+    { name: 'scroll', x: 800, y: 500, dy: 600 },
+  ] }, { name: 'Scroll right pane' })
+  assert.deepEqual(workflow.steps[0].relativePos, { x: 800, y: 500 })
+  assert.deepEqual(resolveCanvasWorkflowStep(workflow.steps[0], {}).action, { name: 'scroll', x: 800, y: 500, dy: 600 })
+  const { session, runner, wheels } = scrollReplay({ workflow, desktop: false })
+  await runner.trigger(workflow.id).promise
+  assert.equal(session.state.phase, 'done')
+  assert.deepEqual(wheels, [{ name: 'scroll', x: 800, y: 500, dy: 600 }])
+})
+
+const scrollField = { id: 'pane', name: 'Results', role: 'AXScrollArea', context: 'Editor', x: 800, y: 500 }
+const scrollObservation = (...candidates) => ({ ok: true, observation: makeAxObservation({ candidates }) })
+
+test('desktop positioned scroll asks before relocating a named pane away from its saved position', async () => {
+  const workflow = validateWorkflow({ name: 'Scroll results', scope: 'desktop', steps: [
+    { name: 'scroll', target: 'Results', role: 'AXScrollArea', context: 'Editor',
+      relativePos: { x: 250, y: 300 }, dy: 500, dx: -120 },
+  ] })
+  const { session, runner, wheels, fallbackCalls } = scrollReplay({
+    workflow, desktop: true, observation: scrollObservation(scrollField),
+  })
+  await runner.trigger(workflow.id).promise
+  assert.equal(session.state.workflowPause?.reason, 'confirm_scroll_target')
+  assert.deepEqual(wheels, [])
+  await session.resolveWorkflowDisambiguation('pane')
+  assert.equal(session.state.phase, 'done')
+  assert.equal(wheels.length, 1)
+  const { name, x, y, dx, dy } = wheels[0]
+  assert.deepEqual({ name, x, y, dx, dy }, { name: 'scroll', x: 800, y: 500, dx: -120, dy: 500 })
+  assert.equal(fallbackCalls(), 0)
+})
+
+test('desktop positioned scroll pauses rather than applying stale or unverifiable coordinates', async () => {
+  const base = { name: 'scroll', relativePos: { x: 800, y: 500 }, dy: 600 }
+  const named = { ...base, target: 'Results', role: 'AXScrollArea', context: 'Editor' }
+  for (const [step, observation, reason] of [
+    [base, scrollObservation(scrollField), 'local_target_required'],
+    [named, null, 'local_target_required'],
+    [named, scrollObservation({ ...scrollField, name: 'Other pane' }), 'target_not_found'],
+    [named, scrollObservation(scrollField, { ...scrollField, id: 'second', x: 300 }), 'ambiguous_target'],
+  ]) {
+    const workflow = validateWorkflow({ name: 'Scroll pane', scope: 'desktop', steps: [step] })
+    const { session, runner, wheels, fallbackCalls } = scrollReplay({ workflow, desktop: true, observation })
+    await runner.trigger(workflow.id).promise
+    assert.equal(session.state.phase, 'paused', reason)
+    assert.equal(session.state.workflowPause?.reason, reason)
+    assert.deepEqual(wheels, [])
+    assert.equal(fallbackCalls(), 0)
+  }
+})
+
+test('desktop positioned scroll blocks protected panes and rechecks after pointer travel', async () => {
+  const workflow = validateWorkflow({ name: 'Scroll results', scope: 'desktop', steps: [
+    { name: 'scroll', target: 'Results', context: 'Editor', relativePos: { x: 800, y: 500 }, dy: 600 },
+  ] })
+  const protectedObservation = { ok: true, observation: makeAxObservation({
+    candidates: [scrollField], protectedRects: [{ rawRect: { x: 780, y: 490, width: 40, height: 20 } }],
+  }) }
+  let fixture = scrollReplay({ workflow, desktop: true, observation: protectedObservation })
+  await fixture.runner.trigger(workflow.id).promise
+  assert.equal(fixture.session.state.phase, 'error')
+  assert.deepEqual(fixture.wheels, [])
+  for (const change of ['moved', 'replaced', 'foreign-window', 'foreign-focus', 'occluded']) {
+    let observation = scrollObservation(scrollField)
+    let hit = true
+    fixture = scrollReplay({
+      workflow, desktop: true, observation: () => observation,
+      hitTest: ({ binding, point }) => {
+        assert.equal(binding.id, 'pane')
+        assert.deepEqual(point, { x: 799, y: 500 })
+        return { ok: hit, matched: hit }
+      },
+      beforePerform: () => {
+        if (change === 'moved') observation = scrollObservation({ ...scrollField, x: 300 })
+        if (change === 'replaced') observation = scrollObservation({ ...scrollField, name: 'Other pane' })
+        if (change === 'foreign-window') observation = { ok: true, observation: makeAxObservation({ windowId: 'other-window', candidates: [scrollField] }) }
+        if (change === 'foreign-focus') fixture.switchFocus()
+        if (change === 'occluded') hit = false
+      },
+    })
+    await fixture.runner.trigger(workflow.id).promise
+    assert.equal(fixture.session.state.phase, 'error', change)
+    assert.deepEqual(fixture.wheels, [], change)
+  }
+})
+
+test('unpositioned workflow scroll still follows the current pointer', async () => {
+  for (const desktop of [false, true]) {
+    const workflow = validateWorkflow({ name: 'Scroll current pane', steps: [
+      { name: 'scroll', target: 'Previously focused field', dy: -300 },
+    ] })
+    const { session, runner, wheels, fallbackCalls } = scrollReplay({ workflow, desktop })
+    await runner.trigger(workflow.id).promise
+    assert.equal(session.state.phase, 'done')
+    assert.deepEqual(wheels, [{ name: 'scroll', dy: -300 }])
+    assert.equal(fallbackCalls(), 0)
+  }
+})
+
+test('recording a positioned scroll does not mistake an unrelated focused field for its target', async () => {
+  const session = new Session({
+    focusToken: () => 'editor',
+    focusName: () => 'Editor',
+    plan(task) {
+      task.observe({ hash: String(task.rounds) })
+      if (task.rounds === 1) {
+        task.recordObservation(makeAxObservation({ candidates: [
+          { id: 'search', name: 'Search', role: 'AXTextField', x: 100, y: 100, focused: true },
+        ] }))
+        return [{ name: 'scroll', x: 800, y: 500, dy: 600 }]
+      }
+      return [{ name: 'done', text: 'Scrolled' }]
+    },
+    perform: async () => {},
+  }, () => {})
+  session.config = { ...session.config, desktop: true, mode: 'vision', axTree: true, quick: false }
+  await session.submit('Scroll the right pane')
+  assert.equal(session.state.phase, 'done', session.state.text)
+  const { workflow } = extractWorkflowDraft(session.lastCompletedTask, { name: 'Scroll pane' })
+  assert.deepEqual(workflow.steps[0], { name: 'scroll', relativePos: { x: 800, y: 500 }, dy: 600 })
+})
+
+test('an ambiguous positioned scroll can resume with the selected semantic pane', async () => {
+  const workflow = validateWorkflow({ name: 'Scroll results', scope: 'desktop', steps: [
+    { name: 'scroll', target: 'Results', role: 'AXScrollArea', relativePos: { x: 250, y: 300 }, dy: 600 },
+  ] })
+  const { session, runner, wheels } = scrollReplay({
+    workflow, desktop: true, observation: scrollObservation(scrollField, { ...scrollField, id: 'second', x: 300 }),
+  })
+  await runner.trigger(workflow.id).promise
+  assert.equal(session.state.phase, 'paused')
+  assert.deepEqual(wheels, [])
+  await session.resolveWorkflowDisambiguation('second')
+  assert.equal(session.state.phase, 'done')
+  const { x, y, dy } = wheels[0]
+  assert.deepEqual({ x, y, dy }, { x: 300, y: 500, dy: 600 })
+})
+
+test('a legacy coordinate-only desktop scroll can be retargeted in the workflow editor', async () => {
+  const directory = makeTempDir()
+  try {
+    const store = createWorkflowStore({ directory })
+    const workflow = store.save({ name: 'Scroll results', scope: 'desktop', steps: [
+      { name: 'scroll', relativePos: { x: 250, y: 300 }, dy: 600 },
+    ] })
+    const { session, runner, wheels } = scrollReplay({ store, desktop: true, observation: scrollObservation(scrollField) })
+    await runner.trigger(workflow.id).promise
+    assert.equal(session.state.workflowPause?.reason, 'local_target_required')
+    await session.resume()
+    assert.equal(session.state.phase, 'paused')
+    assert.deepEqual(wheels, [])
+    session.stop()
+    store.save({ ...workflow, steps: [{ ...workflow.steps[0], target: 'Results', context: 'Editor' }] })
+    await runner.trigger(workflow.id).promise
+    assert.equal(session.state.workflowPause?.reason, 'confirm_scroll_target')
+    await session.resolveWorkflowDisambiguation('pane')
+    assert.equal(session.state.phase, 'done')
+    const { x, y, dy } = wheels[0]
+    assert.deepEqual({ x, y, dy }, { x: 800, y: 500, dy: 600 })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('legacy scroll with unrelated focused control metadata cannot auto-scroll that control', async () => {
+  const workflow = validateWorkflow({ name: 'Scroll right pane', scope: 'desktop', steps: [
+    { name: 'scroll', target: 'Search', role: 'AXTextField', relativePos: { x: 800, y: 500 }, dy: 600 },
+  ] })
+  const search = { id: 'search', name: 'Search', role: 'AXTextField', x: 100, y: 100, focused: true }
+  const { session, runner, wheels } = scrollReplay({ workflow, desktop: true, observation: scrollObservation(search, scrollField) })
+  await runner.trigger(workflow.id).promise
+  assert.equal(session.state.workflowPause?.reason, 'confirm_scroll_target')
+  assert.equal(session.state.workflowPause.candidates[0].name, 'Search')
+  await session.resume()
+  assert.equal(session.state.workflowPause?.reason, 'confirm_scroll_target')
+  assert.deepEqual(wheels, [])
+})
+
+test('desktop positioned scroll retains its exact saved point within a verified target', async () => {
+  const workflow = validateWorkflow({ name: 'Scroll results', scope: 'desktop', steps: [
+    { name: 'scroll', target: 'Results', relativePos: { x: 790, y: 495 }, dy: 600 },
+  ] })
+  const { session, runner, wheels } = scrollReplay({
+    workflow, desktop: true, observation: scrollObservation(scrollField),
+  })
+  await runner.trigger(workflow.id).promise
+  assert.equal(session.state.phase, 'done')
+  const { x, y, dy } = wheels[0]
+  assert.deepEqual({ x, y, dy }, { x: 790, y: 495, dy: 600 })
+})

@@ -494,3 +494,23 @@ test('Wayland trial asks again before undo and discards consent after a state ch
   assert.deepEqual(prompts, [200, 200, 200, -200])
   assert.deepEqual(wheels(), [['wheel', 200, 0]])
 })
+
+test('first real trial can bind the visible center window only while the panel owns focus', (t) => {
+  const { state, control, driver } = makeHarness(t, { dryRun: false })
+  control.target = null
+  state.foreground = null
+  driver.trialTargetAt = (point) => {
+    assert.deepEqual(point, { x: 600, y: 400 })
+    return 42
+  }
+  assert.throws(() => control.verifyTargetInArea(), /请先点击/)
+  state.panelFocused = true
+  const verified = control.verifyTargetInArea()
+  assert.equal(verified.targetId, 42)
+  assert.equal(control.focusToken(), 42)
+  driver.trialWindowAt = () => null
+  assert.throws(() => control.assertTrialTarget(verified), /目标已变化/)
+  control.target = null
+  state.panelBounds = { x: 500, y: 300, width: 200, height: 200 }
+  assert.throws(() => control.verifyTargetInArea(), /请先点击/)
+})

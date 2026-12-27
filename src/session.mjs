@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
- * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主。
+ * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主，限制首次体验在练习画布内。
  * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,6 +109,17 @@ export const defaults = Object.freeze({
   observerLocalModel: '',
   experimentalAlignmentMode: 'baseline_veto',
 })
+
+// The setup demo is a fixed canvas annotation, never a renderer-supplied command.
+export async function openPractice(session, configure, trial) {
+  if (session.task) return { ok: false }
+  const { desktop, mode, guide, dryRun } = session.config
+  if (desktop || mode !== 'local' || guide || dryRun) await configure({ ...defaults })
+  if (session.config.desktop || session.config.mode !== 'local' || session.task) return { ok: false }
+  if (!trial) return { ok: true }
+  await session.submit('mark 500,500')
+  return { ok: session.state.phase === 'done' }
+}
 
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])
 const repeatableNavKeys = new Set(['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'tab', 'shift+tab'])
@@ -872,11 +883,14 @@ function buildRecordedStep(a, approvalContext, cfg, host) {
   // Never retain secret/password text or protected coordinates even in memory.
   if (sensitive) return { name: a.name, sensitiveFocused: true }
   const canvasTarget = !cfg.desktop ? findCanvasTargetAt(a, host.anchors?.()) : ''
+  // A positioned scroll targets the pointer, not necessarily the focused field.
+  const positionedScroll = cfg.desktop && a.name === 'scroll' && a.x != null
+  const recordedTarget = positionedScroll ? (approvalContext.observedLabel || approvalContext.ocrTarget) : target
   return {
     name: a.name,
-    ...(target ? { target } : canvasTarget ? { target: canvasTarget } : {}),
-    ...(role ? { role } : {}),
-    ...(context ? { context } : {}),
+    ...(recordedTarget ? { target: recordedTarget } : canvasTarget ? { target: canvasTarget } : {}),
+    ...(!positionedScroll && role ? { role } : {}),
+    ...(!positionedScroll && context ? { context } : {}),
     ...(canvasTarget ? { canvasTarget } : {}),
     ...(a.expectedEffect ? { expectedEffect: a.expectedEffect } : {}),
     ...(a.x != null && a.y != null ? { relativePos: { x: a.x, y: a.y } } : {}),
@@ -2424,7 +2438,7 @@ export class Session {
           }
           if (resolved.status === 'pause') {
             const candidates = Array.isArray(resolved.candidates) ? resolved.candidates : null
-            if (resolved.reason === 'ambiguous_target' && candidates?.length) {
+            if (['ambiguous_target', 'confirm_scroll_target'].includes(resolved.reason) && candidates?.length) {
               wf.disambiguation = {
                 workflowId: wf.id,
                 workflowName: wf.name,
@@ -3272,7 +3286,9 @@ export class Session {
         }
         signal.throwIfAborted()
         dispatchEpoch = epoch
-      } : task.checkClick ? () => task.checkClick(signal) : undefined
+      } : task.checkClick ? () => task.checkClick(signal) :
+        a.name === 'scroll' && task.workflow?.stepMeta?.recheckFocus
+          ? () => task.workflow.stepMeta.recheckFocus() : undefined
       let verifyAx
       if (axClick) {
         const resolved = resolveAxBinding(a, task.axContext)

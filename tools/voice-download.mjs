@@ -283,6 +283,7 @@ export async function resolveVoiceSources(url, options = {}) {
     sources: explicitSources,
     preferredSourceId,
     skipProbe = false,
+    probeSingle = false,
     fetchImpl = fetch,
     timeoutMs = PROBE_TIMEOUT_MS,
     sampleBytes = PROBE_BYTES,
@@ -299,8 +300,7 @@ export async function resolveVoiceSources(url, options = {}) {
     if (!hit) return list
     return [hit, ...list.filter((s) => s.id !== preferredSourceId)]
   }
-  // A single source or explicit skipProbe needs no speed comparison.
-  if (sources.length === 1 || skipProbe) return { probes: [], ranked: prioritize(sources) }
+  if ((sources.length === 1 && !probeSingle) || skipProbe) return { probes: [], ranked: prioritize(sources) }
   const probes = await Promise.all(
     sources.map(async (source) => {
       try {

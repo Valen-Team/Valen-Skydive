@@ -1,8 +1,8 @@
 # Your first session with Open Skydive
 
-[简体中文](getting-started.zh-CN.md) · [Download v0.6.5](../README.md#download) · [Run from source](../README.md#build) · [MCP setup](mcp.md)
+[简体中文](getting-started.zh-CN.md) · [Download v0.6.6](../README.md#download) · [Run from source](../README.md#build) · [MCP setup](mcp.md)
 
-> This guide covers [Open Skydive v0.6.5](../README.md#download). Practice offline first, then choose which display or region to share.
+> This guide covers [Open Skydive v0.6.6](../README.md#download). Practice offline first, then choose which display or region to share.
 
 ## 1. Try the offline practice canvas (no key or permissions)
 
@@ -128,6 +128,8 @@ In **v0.6.2**, choose **Set up speech → Download · 134 MB** from Welcome (SHA
 
 In **v0.6.4**, you can also download or import the optional **Multilingual · Whisper Base + VAD (198 MB · MIT)** pack (`#145`) under **Offline speech pack**, adding Bengali (`বাংলা`, `bn`), Hindi (`हिन्दी`, `hi`), Polish (`pl`) and multilingual auto-detect (`auto`) while keeping all audio strictly on device. Unlike the default streaming `zh-en` Zipformer pack, this optional pack uses **VAD-segmented offline decoding** (`streaming: false`, no speculative streaming lookahead). As a compact `74M` model, Bengali (`bn`), Hindi (`hi`) and code-switched speech may output phonetic spelling variations or Latin romanization, whereas deterministic offline `bn`/`hi` shortcuts match Bengali and Devanagari Unicode script phrases; live-microphone WER and latency remain pending wider real-device verification.
 
+The Whisper pack also supports Portuguese (`Português`, `pt`) in the offline speech language selector. Choosing Portuguese switches an incompatible speech pack to Whisper Base + VAD; real-microphone recognition accuracy and latency still need device verification.
+
 In **v0.6.5**, you can also download or import the optional **High-accuracy · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)** pack (`#279`) under **Offline speech pack**, supporting `auto`, `zh`, `en`, `hi`, and `pl` with a Silero VAD pre-roll ring and deterministic pinyin hotwords while keeping all audio strictly on device.
 
 - **Speech warmup.** Once a pack is installed, **Speech and action options → Preload local speech while ready** loads the recognizer without opening the mic. Turn it off there or launch with `SKYDIVE_SPEECH_WARMUP=0`.
@@ -234,7 +236,7 @@ node desktop/mcp.mjs --print-config claude
 - **Window won’t respond.** On macOS, grant **Accessibility** and **Screen Recording** under Privacy & Security. On Windows, target a non-elevated window. On Linux, [check your display session](#linux).
 - **Connection fails or local model rejected.** Check network access, API key, quota and model permissions. Local Ollama / LM Studio models must pass the built-in blue-square vision probe (text-only models are rejected).
 - **Codex works in Terminal but Open Skydive can’t find it on macOS.** Quit Open Skydive with **⌘Q**. In the shell where `codex --version` works, run `open -a "Open Skydive" --env "PATH=$PATH" --env "SKYDIVE_CODEX_PATH=$(command -v codex)"`, then click **Refresh status**. This gives the app access to both Codex and Node.js for that launch.
-- **Codex account unavailable.** Check that the CLI is signed in. Set `SKYDIVE_CODEX_PATH` in the app’s launch environment if needed. The app blocks planning when it cannot verify read-only isolation.
+- **Codex account unavailable.** Check that the CLI is signed in. Set `SKYDIVE_CODEX_PATH` in the app’s launch environment if needed. The app blocks planning when it cannot verify read-only isolation. If your Codex config uses a custom provider, a profile or an MCP server the app cannot turn off, the app keeps a separate Codex sign-in. Sign in once from the app.
 - **Wrong target.** Narrow the selected working area while keeping nearby labels visible.
 - **Speech download fails.** Downloads use GitHub directly by default. If slow, set `SKYDIVE_GITHUB_MIRRORS=auto` or [install offline](packaging.md#optional-speech-pack).
 
@@ -260,7 +262,7 @@ With full-display control and local Accessibility reading enabled, leave a Notes
 
 In desktop control, enable local Accessibility reading and install a local speech pack. Leave Live, Guide and dry run off. Type `/dictate on` in the command bar to register **Control + Option + V** for this session. Focus an enabled, non-secure text field fully inside the shared area, with an insertion point and no selection. Hold the chord to speak and release to insert literally. No command planner or automatic Return. Unsupported fields and changed focus or caret stop insertion.
 
-Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
+Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Latin terms match whole words only. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
 
 ### Ask about or rewrite a text selection
 
@@ -298,19 +300,11 @@ Single-model typed task planning displays and sends the current app's preference
 
 <a id="source-capabilities"></a>
 
-## 7. Source-build capabilities, data flow, platform matrix and turning features off
+## 7. Desktop features, data flow and platform support in v0.6.6
 
-> Sections 1–6 cover the released **v0.6.5** desktop installers. The features below are available in the **current source checkout** and will ship in a future release. To try them now, clone the repository and run from source:
->
-> ```sh
-> git clone https://github.com/Valen-Team/open-skydive.git
-> cd open-skydive
-> npm ci
-> npx install-electron
-> npm start
-> ```
+The [v0.6.6 desktop installers](../README.md#download) include the features below. To use document tools, install their optional runtime in Settings. The npm commands below are for source checkouts.
 
-### What is new in the source build
+### Desktop features
 
 - **Target-aware yield, natural follow-ups and stall recovery.** Interrupting a task lets you ask a mid-task question, revise the goal or switch tasks with voice or text; stopping always takes priority. Opt-in **Auto-resume after passive yield** (`autoResumeOnYield`, off by default) waits 3 / 6 / 12 seconds and re-observes a fresh frame before proposing the next step. Repeated no-progress steps pause with a blocker hint and recovery suggestions.
 - **Per-app privacy rules and sensitive window masking.** Assign any local app to **Allow**, **Observe only** (blocks real input) or **Exclude** (masks its window rectangles in screenshots and blocks Accessibility, OCR, text selection, Live sharing and MCP bridge access). Changing rules raises the policy revision and cancels affected pending actions and caches immediately. If visible windows cannot be verified reliably, sharing pauses automatically.
@@ -329,7 +323,7 @@ Single-model typed task planning displays and sends the current app's preference
   All inputs are copied read-only into a temporary workspace; macros (`.xlsm`/`.pptm`/VBA) are blocked on write; write operations verify the reopened output, show a change preview and only save as a new copy after your confirmation.
 - **Private local IPC MCP bridge, resumable updates and redacted diagnostics.** Local MCP auto-discovery defaults to a user-private Unix domain socket (macOS/Linux) or named pipe (Windows) with session expiry and zero TCP listeners; legacy localhost HTTP remains available only when `SKYDIVE_MCP_PORT` is set explicitly. Speech pack downloads and app updates support cancellation, HTTP `Range` resume, mirror switching and offline archive import. **Diagnostics** exports a local JSON report with keys, tokens, URLs, emails, base64 images and home paths redacted.
 
-### Isolated practice (desktop source build)
+### Isolated practice
 
 On the practice canvas, choose **Isolated practice** to open **Settings → Extensions**. Choose an **Action limit** before starting **Agenda demo** or **Quotes demo**. A click costs one action. Filling a field costs two actions and needs one approval. If the remaining budget cannot cover the whole field, the run stops before changing it.
 
@@ -340,7 +334,7 @@ On the practice canvas, choose **Isolated practice** to open **Settings → Exte
 
 Each run uses fresh temporary pages for the bundled samples. A saved draft stays inside that session. It never creates a real calendar event or purchase. The desktop entry isolates only the sample pages on macOS, Windows and Linux. The separate Linux private display test harness has no interactive approval channel.
 
-### Data flow (source build)
+### Data flow
 
 | Feature | Local only (default) | Sent when you explicitly choose a cloud model or service | Never sent automatically |
 | --- | --- | --- | --- |
@@ -352,7 +346,7 @@ Each run uses fresh temporary pages for the bundled samples. A saved draft stays
 | Private MCP bridge | Local Unix socket / named pipe (`bridge.json` scoped to OS user) | Only when your connected MCP client sends tool results to its model | Unshared screen areas when `SKYDIVE_MCP_BRIDGE_ONLY=1` |
 | Redacted diagnostics | Generated locally; saved only where you choose | None (you decide whether to attach the saved JSON to an issue) | API keys, Bearer/JWT tokens, screenshots, home directory paths |
 
-### Platform capability matrix (source build)
+### Platform capability matrix
 
 | Capability | macOS (Apple silicon) | Windows (x64) | Linux (X11) | Linux (Wayland) | Browser offline HTML |
 | --- | --- | --- | --- | --- | --- |

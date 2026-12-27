@@ -517,7 +517,7 @@ export class StateObserver {
 
   // Decides whether recent summaries suffice for planning or whether a fresh full frame
   // must be requested under original permissions. Summaries never authorize actions.
-  async requestEvidenceForPlan(request = {}, { signal } = {}) {
+  async requestEvidenceForPlan(request = {}, { signal, requestFreshFrame = this.requestFreshFrame } = {}) {
     signal?.throwIfAborted?.()
     const now = this.now()
     const context = this.getContext()
@@ -562,8 +562,8 @@ export class StateObserver {
 
     this.#stats.fullFrameEscalations++
     let fullFrame = null
-    if (this.requestFreshFrame) {
-      fullFrame = await this.requestFreshFrame({
+    if (requestFreshFrame) {
+      fullFrame = await requestFreshFrame.call(this, {
         reasons: assessment.reasons,
         seq: this.#seq,
         epoch: this.#epoch,

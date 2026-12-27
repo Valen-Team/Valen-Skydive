@@ -106,7 +106,7 @@ const ROLE_ALIASES = new Map([
   ['axstatictext', 'statictext'],
 ])
 
-function normText(value) {
+export function normText(value) {
   return String(value ?? '')
     .normalize('NFKC')
     .trim()
@@ -481,6 +481,13 @@ export function validateWorkflow(raw, { generateId = true } = {}) {
   }
   assertNoSensitivePayload(JSON.stringify(cleaned))
   return cleaned
+}
+
+// Legacy entries without timestamps receive new dates on every read.
+export function workflowRevision(workflow) {
+  if (!workflow) return undefined
+  const { createdAt, updatedAt, ...definition } = workflow
+  return JSON.stringify(definition)
 }
 
 export function validateWorkflowStore(raw) {
@@ -881,6 +888,9 @@ export function importWorkflowJson(rawJson) {
     throw Error(`导入的工作流数量须在 1 到 ${MAX_WORKFLOWS} 条之间`)
   }
   const workflows = rawList.map((wf) => validateWorkflow(wf))
+  if (new Set(workflows.map(w => w.id)).size !== workflows.length) {
+    throw Error('导入内容包含重复的工作流 id')
+  }
   assertNoSensitivePayload(JSON.stringify(workflows))
   return workflows
 }
@@ -1136,13 +1146,14 @@ export function matchCanvasControl(step, controls) {
 
 // Shared pure builders for non-pointer steps and practice-canvas steps so
 // desktop/workflows.mjs and ui/app.mjs share one exact contract.
-export function buildNonPointerWorkflowAction(step) {
+export function buildNonPointerWorkflowAction(step, scrollPoint = null) {
   return action({
     name: step.name,
     ...(step.text !== undefined ? { text: step.text } : {}),
     ...(step.key !== undefined ? { key: step.key } : {}),
     ...(step.dy !== undefined ? { dy: step.dy } : {}),
     ...(step.dx !== undefined ? { dx: step.dx } : {}),
+    ...(step.name === 'scroll' && scrollPoint ? { x: scrollPoint.x, y: scrollPoint.y } : {}),
     ...(step.ms !== undefined ? { ms: step.ms } : {}),
     ...(step.expectedEffect ? { expectedEffect: step.expectedEffect } : {}),
     ...(step.messageReview ? { messageReview: { ...step.messageReview } } : {}),
@@ -1162,7 +1173,7 @@ export function resolveCanvasWorkflowStep(step, controls) {
       status: 'ready',
       mode: 'local',
       controlLabel: step.target || '',
-      action: buildNonPointerWorkflowAction(step),
+      action: buildNonPointerWorkflowAction(step, step.relativePos),
     }
   }
   const matched = matchCanvasControl(step, controls)

@@ -101,6 +101,18 @@ test('es-419 translates core UI copy, dynamic messages, and falls back without l
   assert.equal(es.pick('EN', 'ZH', 'ES'), 'ES')
 })
 
+test('es-419 translates errors built at runtime, including their field names', async () => {
+  const { t } = await loadLanguage('es-419')
+  assert.equal(t('第 3 步目标控件不能为空'), 'Completa «Control de destino (paso 3)».')
+  assert.equal(t('第 2 步格式无效'), 'El paso 2 tiene un formato no válido.')
+  assert.equal(t('模型请求失败 (HTTP 429)，请检查模型名称、权限和额度'), 'Falló la solicitud al modelo (HTTP 429). Revisa el nombre del modelo, el acceso y la cuota.')
+  assert.equal(t('风险护栏已拦下：高风险操作'), 'La protección de riesgos bloqueó esta acción: acción de alto riesgo')
+  assert.equal(t('编号 12 超出有效范围（1–9），请重新确认或说“显示编号”'), 'El número 12 está fuera de rango (1–9). Revísalo o di «show numbers».')
+  assert.equal(t('Anthropic 45 秒内没有响应'), 'Anthropic no respondió en 45 segundos.')
+  // An unknown field name is left alone rather than half translated.
+  assert.equal(t('未知字段不能为空'), '未知字段不能为空')
+})
+
 test('es-419 covers every English translation entry in ui/language.mjs', () => {
   const src = readFileSync(new URL('../ui/language.mjs', import.meta.url), 'utf8')
   const enMatch = src.match(/const translations = \{([\s\S]*?)\r?\n\}/)

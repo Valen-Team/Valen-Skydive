@@ -128,8 +128,8 @@ jobs:
       actions: read
     env: &windows-env
       BUNDLE_VOICE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.with_voice) }}
-      # v0.6.4 and v0.6.5 ship unsigned while the Windows release certificate is pending.
-      SIGN_POLICY: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.6.4' && github.ref != 'refs/tags/v0.6.5' && 'release-signing' || (github.event_name == 'workflow_dispatch' && inputs.sign_windows && 'test-signing') || '' }}
+      # v0.6.4 through v0.6.6 ship unsigned while the Windows release certificate is pending.
+      SIGN_POLICY: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.6.4' && github.ref != 'refs/tags/v0.6.5' && github.ref != 'refs/tags/v0.6.6' && 'release-signing' || (github.event_name == 'workflow_dispatch' && inputs.sign_windows && 'test-signing') || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -446,7 +446,7 @@ jobs:
           test -n "$VERIFIED_WINDOWS_SHA256"
           npm run build:demo
           node tools/release-manifest.mjs out --version "$version" --repo "$GITHUB_REPOSITORY" \
-            --require-sidecars --expected-sha256 "win32-x64-exe=${VERIFIED_WINDOWS_SHA256}"
+            --require-sidecars --expected-sha256 "win32-x64-installer=${VERIFIED_WINDOWS_SHA256}"
           (cd out && sha256sum -c SHA256SUMS.txt)
       - name: Upload assets to GitHub Release
         env:

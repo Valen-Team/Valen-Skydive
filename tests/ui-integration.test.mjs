@@ -160,6 +160,14 @@ test(
       await page.waitForSelector('body[data-ready=yes]', { timeout: 5000 })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
 
+      // The setup trial uses the real local planner and draws only on the practice canvas.
+      await page.locator('#config').click()
+      await page.locator('#setupJourneyBox summary').click()
+      await page.locator('[data-action="offline-trial"]').click()
+      await page.waitForSelector('#setupJourneyHost [data-step-tab="trial"][data-status="completed"]', { state: 'attached', timeout: 4000 })
+      assert.equal(await page.locator('#settings').isHidden(), true)
+      assert.ok(await page.locator('#ink > *').count())
+
       // Offline practice demo still works
       await page.locator('#runDemo').click()
       await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done', null, {
@@ -234,6 +242,15 @@ test(
       await page.keyboard.press('Escape')
       assert.equal(await page.locator('#settings').isHidden(), true)
 
+      // Opening a settings drawer from the keyboard should put focus on its summary.
+      const manage = page.locator('#qaCapsuleMount [data-qa-manage]')
+      await manage.focus()
+      await page.keyboard.press('Enter')
+      assert.equal(await page.locator('#quickActionsDrawer[open]').isVisible(), true)
+      assert.equal(await page.locator('#quickActionsDrawer > summary:focus').count(), 1)
+      await page.keyboard.press('Escape')
+      assert.equal(await manage.evaluate(el => el === document.activeElement), true)
+
       // Office Document Tools preview dialog
       await page.locator('#studioDocsBtn').click()
       await page.waitForSelector('#documentToolsDialog[open]', { timeout: 3000 })
@@ -293,15 +310,17 @@ test(
 test(
   'real Chromium host-IPC simulation: yield countdown, voice follow-up revision, privacy pause, IPC MCP bridge, model effort channel, memory proposal, and isolated workflow evidence',
   { skip: !chromiumPath ? 'No local Chromium binary found' : false },
-  async () => {
+  async (t) => {
     const { chromium } = await import('playwright-core')
     const server = startStaticUiServer()
+    t.after(() => server.close())
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = `http://127.0.0.1:${server.address().port}`
     const browser = await chromium.launch({ executablePath: chromiumPath })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1120, height: 820 }, locale: 'zh-CN' })
     try {
-      const page = await browser.newPage({ viewport: { width: 1120, height: 820 }, locale: 'zh-CN' })
       const errors = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => {
@@ -368,6 +387,10 @@ test(
             if (op === 'appPolicyApps') return [{ stableKey: 'mac:com.bank', platform: 'darwin', displayName: 'BankApp', bundleId: 'com.bank' }]
             if (op === 'preferences') return { global: ['保持简洁'], apps: {}, activeApp: 'Notes', canUndo: false, skipOnce: false, binding: { app: 'Notes', notes: [], globalNotes: ['保持简洁'], recipient: 'OpenAI' } }
             if (op === 'listUpdateSources') return [{ id: 'github', label: 'GitHub', active: true }]
+            if (op === 'importOfflineUpdate') return { currentVersion: '0.6.5', phase: 'idle', canImportOffline: true }
+            if (op === 'setAutoUpdate') return {
+              currentVersion: '0.6.5', phase: 'idle', autoCheck: data, autoCheckSaveFailed: false,
+            }
             if (op === 'getModelEffortState') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: 'auto', effective: 'low', complexity: 'simple', model: 'gpt-5' }
             if (op === 'setModelEffort') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: data.requested, effective: data.requested, complexity: 'complex', model: 'gpt-5' }
             if (op === 'documentTools') return { runtime: { available: true, enabled: true }, files: [], preview: null }
@@ -388,6 +411,37 @@ test(
 
       // Close launch welcome to interact with main dock
       await page.locator('#launchPractice').click()
+
+      const offlineUpdate = page.locator('#importOfflineUpdateBtn')
+      assert.equal(await offlineUpdate.getAttribute('hidden'), '')
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'idle', canImportOffline: true,
+      }))
+      assert.equal(await offlineUpdate.getAttribute('hidden'), null)
+      await offlineUpdate.evaluate(button => button.click())
+      assert.equal(await page.evaluate(() => window.__calls.filter(c => c.op === 'importOfflineUpdate' && c.data === undefined).length), 1)
+
+      // A failed preference save must stay visible without reverting the session opt-out.
+      const updateNote = page.locator('#updateNote')
+      const autoUpdate = page.locator('#autoUpdate')
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'idle', autoCheck: false, autoCheckSaveFailed: true,
+      }))
+      assert.equal(await autoUpdate.isChecked(), false)
+      assert.equal(await updateNote.getAttribute('hidden'), null)
+      assert.match(await updateNote.textContent(), /未能保存/)
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'up-to-date', autoCheck: false, autoCheckSaveFailed: true,
+      }))
+      assert.match(await updateNote.textContent(), /当前已是最新版本/)
+      assert.match(await updateNote.textContent(), /未能保存/)
+      const retry = page.locator('#retryAutoUpdateSave')
+      assert.equal(await retry.getAttribute('hidden'), null)
+      await retry.evaluate(button => button.click())
+      await page.waitForFunction(() => document.querySelector('#updateNote').hidden)
+      assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c.op === 'setAutoUpdate').map(c => c.data)), [false])
+      assert.equal(await autoUpdate.isChecked(), false)
+      assert.equal(await retry.getAttribute('hidden'), '')
 
       // Open the existing isolated runner from the canvas without starting a run.
       await page.locator('#openIsolatedPractice').click()
@@ -524,10 +578,213 @@ test(
       assert.ok((await page.locator('#micStatusHost').innerText()).includes('AirPods'))
 
       assert.deepEqual(errors, [], 'Unexpected console/page errors: ' + errors.join('; '))
-      await page.close()
     } finally {
-      await browser.close()
-      server.close()
+      await page.close()
     }
   },
 )
+
+test('capsule controls follow the active input owner and paused turn in the desktop renderer',
+  { skip: !chromiumPath ? 'No local Chromium binary found' : false }, async (t) => {
+    const { chromium } = await import('playwright-core')
+    const server = startStaticUiServer()
+    t.after(() => server.close())
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const origin = `http://127.0.0.1:${server.address().port}`
+    // A fresh browser context with synthetic microphone samples: never opens the physical mic.
+    const browser = await chromium.launch({
+      executablePath: chromiumPath,
+      headless: true,
+      args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    })
+    t.after(() => browser.close())
+    async function withRenderer(mode, fn) {
+      const page = await browser.newPage({ viewport: { width: 1120, height: 820 }, locale: 'en-US' })
+      const errors = []
+      page.on('pageerror', e => errors.push(e.message))
+      await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+      await page.addInitScript(mode => {
+        localStorage.setItem('voiceInputMode', mode)
+        const listeners = new Set()
+        window.__calls = []
+        window.__emit = (op, data) => {
+          for (const fn of listeners) fn(op, data)
+        }
+        window.sky = {
+          audio() {},
+          reply() {},
+          listen(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+          async call(op, data) {
+            window.__calls.push({ op, data })
+            if (op === 'boot') return {
+              platform: 'darwin', voice: true, speechPack: 'zh-en', speechLanguage: 'en',
+              speechPacks: [{ id: 'zh-en', installed: true, languages: ['zh', 'en'] }],
+              connection: { source: 'none', saved: false, provider: 'openai', locked: false },
+              settings: { mode: 'local', desktop: false, speed: 'normal', guide: false },
+              displays: [{ id: '1', primary: true, bounds: { width: 1440, height: 900 } }],
+              capsule: { mode: 'panel' },
+              openaiRealtime: { configured: true, model: 'gpt-realtime', endpoint: 'https://example.invalid' },
+            }
+            if (op === 'appPolicyState') return { snapshot: { revision: 1, rules: [] } }
+            if (op === 'appPolicyApps' || op === 'listUpdateSources') return []
+            if (op === 'mic' && (data === true || data?.ptt)) return 16000
+            if (op === 'mic' && (data === false || data?.action === 'mute')) window.__emit('endMic')
+            if (op === 'liveStop') window.__emit('liveState', null)
+            return { ok: true }
+          },
+        }
+      }, mode)
+      try {
+        await page.goto(origin + '/ui/index.html?lang=en-US')
+        await page.waitForSelector('body[data-ready=yes]', { timeout: 5000 })
+        await page.locator('#launchPractice').click({ timeout: 5000 })
+        await page.locator('#studioCapsuleBtn').click({ timeout: 5000 })
+        assert.equal(await page.locator('#panel').isHidden(), true)
+        const emit = (op, data) => page.evaluate(([op, data]) => window.__emit(op, data), [op, data])
+        const calls = ops => page.evaluate(ops => window.__calls.filter(c => ops.includes(c.op)), ops)
+        const clearCalls = () => page.evaluate(() => { window.__calls.length = 0 })
+        await clearCalls()
+        await fn({ page, emit, calls, clearCalls, mic: page.locator('.skydive-capsule-mic') })
+        assert.deepEqual(errors, [])
+      } finally {
+        await page.close()
+      }
+    }
+    const paused = (turnId, extra = {}, pausedExtra = {}) => ({
+      provider: 'openai', ready: true, state: 'connected', micActive: true, screenSharing: true,
+      sessionId: 'fixture-session', turnId, ...extra, paused: { active: true, goal: 'Complete form', ...pausedExtra },
+    })
+    await t.test('pointer and keyboard PTT share the same lifecycle with no toggle on release', () => withRenderer('ptt', async ({page, mic, calls}) => {
+      const hold = async () => {
+        await page.waitForSelector('#mic[data-ptt=holding]', { state: 'attached', timeout: 4000 })
+        const starts = (await calls(['mic'])).filter(c => c.data?.ptt)
+        assert.equal(starts.length > 0, true)
+        return starts.at(-1).data.pttId
+      }
+      const finish = async () => page.waitForSelector('#mic[data-ptt=idle]', { state: 'attached', timeout: 4000 })
+      await mic.hover()
+      await page.mouse.down()
+      let pointerId
+      try { pointerId = await hold() } finally { await page.mouse.up() }
+      await finish()
+      assert.deepEqual(await calls(['mic']), [
+        { op: 'mic', data: { ptt: true, pttId: pointerId } },
+        { op: 'mic', data: { action: 'commit', pttId: pointerId } },
+      ])
+      let count = 1
+      for (const key of ['Space', 'Enter']) {
+        await mic.focus()
+        await page.keyboard.down(key)
+        let id
+        try { id = await hold() } finally { await page.keyboard.up(key) }
+        await finish()
+        const log = await calls(['mic'])
+        assert.deepEqual(log.slice(count * 2), [
+          { op: 'mic', data: { ptt: true, pttId: id } },
+          { op: 'mic', data: { action: 'commit', pttId: id } },
+        ])
+        count++
+      }
+      await mic.hover()
+      await page.mouse.down()
+      const cancelId = await hold()
+      await mic.dispatchEvent('pointercancel')
+      await page.mouse.up()
+      await finish()
+      assert.deepEqual((await calls(['mic'])).slice(count * 2), [
+        { op: 'mic', data: { ptt: true, pttId: cancelId } },
+        { op: 'mic', data: { action: 'cancel', pttId: cancelId, reason: 'pointer-cancel' } },
+      ])
+      await mic.focus()
+      await page.keyboard.down('Space')
+      const escId = await hold()
+      await page.keyboard.press('Escape')
+      await page.keyboard.up('Space')
+      await finish()
+      assert.deepEqual((await calls(['mic', 'stop'])).slice((count + 1) * 2), [
+        { op: 'mic', data: { ptt: true, pttId: escId } },
+        { op: 'mic', data: { action: 'cancel', pttId: escId, reason: 'escape' } },
+      ], 'cancel the recording, not the underlying desktop task')
+    }))
+    await t.test('local toggle mode remains local', () => withRenderer('toggle', async ({page, mic, calls}) => {
+      await mic.click()
+      await page.waitForSelector('.skydive-capsule-mic[aria-pressed=true]', {timeout: 4000})
+      await mic.click()
+      await page.waitForSelector('.skydive-capsule-mic[aria-pressed=false]', {timeout: 4000})
+      assert.deepEqual(await calls(['mic', 'liveStart', 'liveStop']), [
+        { op: 'mic', data: true }, { op: 'mic', data: { action: 'mute' } },
+      ])
+    }))
+    await t.test('Live mic disconnects Live instead of starting local recognition', () => withRenderer('toggle', async ({emit, mic, calls}) => {
+      await emit('liveState', { provider: 'openai', state: 'connected', ready: true, micActive: true })
+      assert.equal(await mic.getAttribute('aria-pressed'), 'true')
+      assert.equal(await mic.getAttribute('aria-label'), 'Disconnect Live')
+      await mic.click()
+      assert.deepEqual(await calls(['mic', 'liveStart', 'liveStop']), [{ op: 'liveStop', data: undefined }])
+      assert.equal(await mic.getAttribute('aria-pressed'), 'false')
+      assert.notEqual(await mic.getAttribute('aria-label'), 'Disconnect Live')
+    }))
+    await t.test('Live remains the input owner with local PTT selected, including spoken-only Qwen choices', () => withRenderer('ptt', async ({page, emit, mic, calls}) => {
+      await emit('liveState', paused('spoken', { provider: 'qwen', inputMode: 'microphone' }))
+      assert.equal(await mic.getAttribute('aria-label'), 'Disconnect Live')
+      assert.equal(await page.locator('.skydive-capsule-resume').isEnabled(), false)
+      assert.equal(await page.locator('.skydive-capsule-revise').isHidden(), true)
+      await mic.click()
+      assert.deepEqual(await calls(['mic', 'liveStart', 'liveStop', 'resume', 'liveContinue']), [
+        { op: 'liveStop', data: undefined },
+      ])
+    }))
+    await t.test('Live continue/revise target the current turn and reject uncertain or replaced choices', () => withRenderer('toggle', async ({page, emit, calls, clearCalls}) => {
+      await emit('liveState', paused('turn-a'))
+      const resume = page.locator('.skydive-capsule-resume')
+      const revise = page.locator('.skydive-capsule-revise')
+      await resume.click({timeout: 3000})
+      assert.deepEqual(await calls(['resume', 'liveContinue']), [
+        { op: 'liveContinue', data: { sessionId: 'fixture-session', turnId: 'turn-a' } },
+      ])
+      await clearCalls()
+      await emit('liveState', paused('turn-b', {}, {uncertain:true}))
+      assert.equal(await resume.isEnabled(), false)
+      assert.equal(await revise.isHidden(), true)
+      await resume.evaluate(el => el.click())
+      assert.deepEqual(await calls(['resume', 'liveContinue']), [])
+      await emit('liveState', paused('turn-c'))
+      await revise.click({timeout: 3000})
+      assert.equal(await page.locator('#panel').isVisible(), true)
+      assert.equal(await page.locator('#prompt').evaluate(el => el === document.activeElement), true)
+      await page.locator('#prompt').fill('Revise: Select Active instead')
+      await page.locator('#submit').click({timeout: 3000})
+      assert.deepEqual(await calls(['submit', 'resume', 'liveContinue']), [
+        { op: 'liveContinue', data: { sessionId: 'fixture-session', turnId: 'turn-c', revision: 'Select Active instead' } },
+      ])
+      await clearCalls()
+      await page.locator('#studioCapsuleBtn').click({ timeout: 3000 })
+      await revise.click({timeout: 3000})
+      await page.locator('#prompt').fill('Revise: Replaced target')
+      await emit('liveState', paused('turn-d'))
+      assert.equal(await page.locator('#prompt').inputValue(), '')
+      assert.deepEqual(await calls(['submit', 'resume', 'liveContinue']), [])
+    }))
+    await t.test('review remains actionable over active Live voice and takeover', () => withRenderer('toggle', async ({ page, emit, calls }) => {
+      await emit('liveState', paused('reviewing'))
+      await emit('state', { phase: 'review', id: 42, kind: 'click', text: 'Select Active?', review: 'Select Active' })
+      assert.equal(await page.locator('.skydive-capsule-root').getAttribute('data-state'), 'review')
+      assert.equal(await page.locator('.skydive-capsule-approval-slot #review').count(), 1)
+      await page.locator('.skydive-capsule-approval-slot #deny').click({ timeout: 3000 })
+      assert.deepEqual(await calls(['review', 'resume', 'liveContinue']), [
+        { op: 'review', data: { id: 42, accept: false } },
+      ])
+    }))
+    await t.test('local revision opens the editor with the existing draft intact', () => withRenderer('toggle', async ({ page, emit, calls }) => {
+      await page.locator('.skydive-capsule-expand').click()
+      await page.locator('#prompt').fill('Use the Active tab')
+      await page.locator('#studioCapsuleBtn').click({ timeout: 3000 })
+      await emit('state', { phase: 'paused', text: 'Paused', canRevise: true })
+      await page.locator('.skydive-capsule-revise').click({ timeout: 3000 })
+      assert.equal(await page.locator('#panel').isVisible(), true)
+      assert.equal(await page.locator('#prompt').inputValue(), 'Revise: Use the Active tab')
+      assert.equal(await page.locator('#prompt').evaluate(el => document.activeElement === el), true)
+      assert.deepEqual(await calls(['submit', 'resume', 'liveContinue']), [])
+    }))
+  })
