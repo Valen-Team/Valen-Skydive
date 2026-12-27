@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -548,7 +551,11 @@ class SheetToolTests(unittest.TestCase):
 
       stats = res['preview']['stats']
       self.assertEqual([stats[c]['sum'] for c in 'ABC'], [13000, 3.234, 4200.5])
-      self.assertEqual(res['warnings'], [])
+      self.assertEqual(len(res['warnings']), 2)
+      self.assertTrue(all('numberStyles' in w for w in res['warnings']))
+      explicit = sheet.run('summarize', [src], None, {'numberStyles': {'1': 'dot', '2': 'dot'}})
+      self.assertEqual(explicit['preview']['stats'], stats)
+      self.assertEqual(explicit['warnings'], [])
 
   def test_contradictory_or_unreadable_numbers_warn_instead_of_guessing(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -681,6 +688,106 @@ class SheetToolTests(unittest.TestCase):
         self.assertEqual(res['preview']['matchedRows'], matched, value)
       res = run('V\n9.5\n5\n', 'filter', {'filters': [{'column': 'V', 'op': 'eq', 'value': '9,50'}]})
       self.assertEqual(res['preview']['matchedRows'], 1)
+
+  def test_filter_preserves_decimal_evidence_for_staged_csv_and_xlsx(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      for suffix in ('.csv', '.xlsx'):
+        with self.subTest(suffix=suffix):
+          src = base / ('source' + suffix)
+          rows = [['Item', 'Valor'], ['A', '1.200,00'], ['B', '99,90'], ['C', '500'], ['D', '1.234']]
+          if suffix == '.csv':
+            src.write_text('\n'.join(';'.join(row) for row in rows) + '\n', encoding='utf-8')
+          else:
+            wb = openpyxl.Workbook()
+            for row in rows:
+              wb.active.append(row)
+            wb.save(src)
+            wb.close()
+          digest = _sha256(src)
+          rule = {'column': 'Item', 'op': 'eq', 'value': 'D'}
+          options = {'filters': [rule]}
+          dest = base / ('filtered' + suffix)
+          payload = {
+            'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+            'options': options, 'tempDir': str(base), 'readOnly': False, 'reopenInspect': True,
+          }
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          result = json.loads(proc.stdout)
+          self.assertTrue(result['ok'])
+          self.assertTrue(result['outputs'][0]['verified'])
+          self.assertTrue(result['outputs'][0]['reopened']['checked'])
+          self.assertEqual(result['outputs'][0]['reopened']['preview']['rows'][0], ['D', '1.234'])
+          preview = result['result']['preview']
+          self.assertEqual(preview['numberStyles'], {'2': 'comma'})
+          self.assertTrue(any('numberStyles' in w and 'Valor' in w for w in result['result']['warnings']))
+          self.assertEqual(sheet.run('summarize', [src], None, options)['preview']['stats']['Valor']['sum'], 1234)
+          raw = sheet.run('summarize', [dest], None, {})
+          self.assertTrue(any('numberStyles' in w and 'Valor' in w for w in raw['warnings']))
+          restored = sheet.run('summarize', [dest], None, {'numberStyles': preview['numberStyles']})
+          self.assertEqual(restored['preview']['stats']['Valor']['sum'], 1234)
+          # Feed the metadata back through the runner, not just the Python entry point.
+          payload.update(operation='summarize', inputs=[str(dest)], output=None,
+                         options={'numberStyles': preview['numberStyles']}, readOnly=True)
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          restored_from_runner = json.loads(proc.stdout)
+          self.assertTrue(restored_from_runner['ok'])
+          self.assertEqual(restored_from_runner['result']['preview']['stats']['Valor']['sum'], 1234)
+          self.assertEqual(restored_from_runner['result']['warnings'], [])
+          payload['options'] = {}
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          unconfirmed = json.loads(proc.stdout)['result']
+          self.assertTrue(any('numberStyles' in w for w in unconfirmed['warnings']))
+          matched = sheet.run('filter', [dest], None, {'numberStyles': preview['numberStyles'],
+            'filters': [{'column': 'Valor', 'op': 'gt', 'value': 1230}]})
+          self.assertEqual(matched['preview']['matchedRows'], 1)
+          self.assertEqual(_sha256(src), digest)
+
+  def test_unconfirmed_quote_number_requires_explicit_style(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Shipping\nA;1.234;0\nB;5;0\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+      restored = sheet.run('quotes', [src], None, {'numberStyles': {'2': 'comma'}})
+      self.assertEqual(restored['preview']['winner']['vendor'], 'B')
+      self.assertEqual(restored['preview']['ranked'][1]['total'], 1234)
+      self.assertEqual(restored['warnings'], [])
+      for invalid in ({'0': 'dot'}, {'2': 'unknown'}, {'4': 'comma'}):
+        with self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('quotes', [src], None, {'numberStyles': invalid})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      # A hint cannot override contrary evidence.
+      src.write_text('Vendor;Unit price\nA;1.25\nB;2\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'numberStyles': {'2': 'comma'}})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
+  def test_quote_lead_time_uses_column_evidence_and_rejects_ambiguous_limit(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1.25 days\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': 2})
+      self.assertEqual(result['preview']['winner']['vendor'], 'B')
+      a = next(row for row in result['preview']['ranked'] if row['vendor'] == 'A')
+      self.assertEqual((a['leadTimeDays'], a['qualified']), (1500, False))
+
+      # A separator with three trailing digits and no independent evidence is ambiguous.
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1 day\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': 2})
+      self.assertEqual(result['preview']['winner']['vendor'], 'B')
+      self.assertTrue(any('1,500 days' in w for w in result['warnings']))
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'maxLeadTime': '1,500 days'})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
+      src.write_text('Vendor;Unit price;Lead time\nA;10;1,500 days\nB;20;1,25 days\n', encoding='utf-8')
+      result = sheet.run('quotes', [src], None, {'maxLeadTime': '1,5 days'})
+      self.assertEqual((result['preview']['winner']['vendor'], result['preview']['winner']['leadTimeDays']), ('A', 1.5))
 
   def test_filter_fill_totals_and_gb18030_csv(self):
     with tempfile.TemporaryDirectory() as tmp:

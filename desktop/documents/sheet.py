@@ -143,7 +143,7 @@ _AMOUNT_LIKE_RE = re.compile(r"^\s*[(+-]?\s*(?:R\$|US\$|[¥$€£￥])?\s*[+-]?\
 _DOT_DECIMAL_RE = re.compile(r'[+-]?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?')
 _COMMA_DECIMAL_RE = re.compile(r'[+-]?(?:[1-9]\d{0,2}(?:\.\d{3})+|\d+)(?:,\d+)?')
 _LEAD_TIME_RE = re.compile(
-  r'^\s*(\d+(?:[.,]\d+)?)\s*(?:business\s+days?|work(?:ing)?\s+days?|days?|d|hours?|hrs?|h|weeks?|wks?|w|工作日|天|日|小时|周)?\s*$',
+  r'^\s*(\d(?:[\d.,]*\d)?)\s*(?:business\s+days?|work(?:ing)?\s+days?|days?|d|hours?|hrs?|h|weeks?|wks?|w|工作日|天|日|小时|周)?\s*$',
   re.IGNORECASE,
 )
 
@@ -252,23 +252,78 @@ def _decimal_evidence(value: Any) -> set[str]:
   return set()
 
 
-def _number_style(values: list[Any], column: str = '', warnings: list[str] | None = None) -> str | None:
-  """Decide the decimal separator once per column: None (dot), 'comma' or 'mixed'."""
+def _ambiguous_number(value: Any) -> bool:
+  if not isinstance(value, str) or _decimal_evidence(value):
+    return False
+  dot, comma = _parse_number(value, 'dot'), _parse_number(value, 'comma')
+  return dot is not None and comma is not None and dot != comma
+
+
+def _number_style(
+  values: list[Any], column: str = '', warnings: list[str] | None = None, hint: str | None = None,
+) -> str | None:
+  """Return an evidenced decimal style, or None for the historical dot fallback."""
   seen: set[str] = set()
   for value in values:
     seen |= _decimal_evidence(value)
-  style = 'mixed' if len(seen) > 1 else ('comma' if 'comma' in seen else None)
+  if len(seen) > 1 or (hint is not None and seen - {hint}):
+    style = 'mixed'
+  else:
+    style = hint or next(iter(seen), None)
   if warnings is not None:
-    message = None
+    messages = []
     if style == 'mixed':
-      message = f'列 "{column}" 中的数字格式相互矛盾（逗号小数与点号小数混用），未猜测其数值，请统一格式后重试'
+      messages.append(f'列 "{column}" 中的数字格式相互矛盾（逗号小数与点号小数混用或与指定格式不符），未猜测其数值，请统一格式后重试')
     else:
+      ambiguous = next((v for v in values if _ambiguous_number(v)), None) if style is None else None
+      if ambiguous is not None:
+        messages.append(f'列 "{column}" 的数字 "{sanitize_text(ambiguous, 80)}" 小数格式不明确，暂按点号小数；请通过 options.numberStyles 确认格式后再使用统计结果')
       bad = [v for v in values if isinstance(v, str) and _AMOUNT_LIKE_RE.match(v) and _parse_number(v, style) is None]
       if bad and any(_parse_number(value, style) is not None for value in values):
-        message = f'列 "{column}" 中有无法解析的数值（如 "{bad[0]}"），已按非数值处理'
-    if message and message not in warnings:
-      warnings.append(message)
+        messages.append(f'列 "{column}" 中有无法解析的数值（如 "{bad[0]}"），已按非数值处理')
+    for message in messages:
+      if message not in warnings:
+        warnings.append(message)
   return style
+
+
+def _number_style_hints(options: dict[str, Any], width: int) -> dict[int, str]:
+  """Explicit styles are keyed by 1-based position in the selected table."""
+  raw = options.get('numberStyles')
+  if raw is None:
+    return {}
+  if not isinstance(raw, dict):
+    raise DocumentToolError('INVALID_OPTIONS', 'options.numberStyles 必须是列位置与小数格式的对象')
+  hints = {}
+  for index, style in raw.items():
+    if not re.fullmatch(r'[1-9][0-9]*', str(index)) or int(index) > width or style not in ('dot', 'comma'):
+      raise DocumentToolError('INVALID_OPTIONS', 'options.numberStyles 使用从 1 开始的列位置，值为 dot 或 comma')
+    hints[int(index) - 1] = style
+  return hints
+
+
+def _staged_number_styles(
+  headers: list[str], source: list[list[Any]], selected: list[list[Any]],
+  options: dict[str, Any], warnings: list[str], *, csv_output: bool = False,
+) -> dict[str, str]:
+  """Keep cells unchanged; report the style if a filtered copy lost its evidence."""
+  hints = _number_style_hints(options, len(headers))
+  result = {}
+  for idx, column in enumerate(headers):
+    values = [r[idx] for r in selected if idx < len(r)]
+    if csv_output:
+      values = [_csv_safe_cell(v) for v in values]
+    if not any(_ambiguous_number(v) for v in values):
+      continue
+    original = _number_style([r[idx] for r in source if idx < len(r)], hint=hints.get(idx))
+    inferred = _number_style(values)
+    if original in ('dot', 'comma') and inferred != original:
+      position = str(idx + 1)
+      result[position] = original
+      warnings.append(f'列 "{column}" 的输出缺少原始小数格式证据，保留原始文本。再次读取时请使用 preview.numberStyles 作为 options.numberStyles（{position}: {original}）以避免误读')
+    elif original == 'mixed' and inferred != 'mixed':
+      warnings.append(f'列 "{column}" 的原始数字格式相互矛盾，筛选输出中的歧义数值需确认格式后再计算')
+  return result
 
 
 def _parse_number(value: Any, style: str | None = None) -> float | None:
@@ -308,20 +363,24 @@ def _parse_target(value: Any, style: str | None) -> float | None:
   return _parse_number(value, 'comma' if 'comma' in seen or (not seen and style == 'comma') else None)
 
 
-def _parse_lead_time_days(value: Any) -> float | None:
+def _lead_time_number(value: Any) -> str | None:
+  match = _LEAD_TIME_RE.match(value.strip()) if isinstance(value, str) else None
+  return match.group(1) if match else None
+
+
+def _parse_lead_time_days(value: Any, style: str | None = None) -> float | None:
   if value is None or isinstance(value, bool):
     return None
   if isinstance(value, (int, float, Decimal)):
     num = float(value)
     return num if math.isfinite(num) else None
   text = str(value).strip()
-  if not text:
+  amount = _lead_time_number(text)
+  if not amount or style == 'mixed' or (style is None and _ambiguous_number(amount)):
     return None
-  m = _LEAD_TIME_RE.match(text)
-  if not m:
-    return None
-  num = float(m.group(1).replace(',', '.'))
-  if not math.isfinite(num):
+  inferred = style or ('comma' if 'comma' in _decimal_evidence(amount) else 'dot')
+  num = _parse_number(amount, inferred)
+  if num is None:
     return None
   lower = text.lower()
   if any(unit in lower for unit in ('hour', 'hr', '小时')) or re.search(r'\d\s*h$', lower):
@@ -914,8 +973,8 @@ def _parse_rule_spec(spec: dict[str, Any]) -> dict[str, Any]:
   raise DocumentToolError('INVALID_OPTIONS', f'无效的筛选/标色规则: {sanitize_text(spec, 120)}')
 
 
-def _compute_column_stats_context(column_values: list[Any], column: str = '', warnings: list[str] | None = None) -> dict[str, Any]:
-  style = _number_style(column_values, column, warnings)
+def _compute_column_stats_context(column_values: list[Any], column: str = '', warnings: list[str] | None = None, hint: str | None = None) -> dict[str, Any]:
+  style = _number_style(column_values, column, warnings, hint)
   counts: dict[str, int] = {}
   nums: list[float] = []
   for val in column_values:
@@ -1053,6 +1112,7 @@ def _prepare_filters_for_matrix(
   warnings: list[str] | None = None,
 ) -> tuple[list[tuple[int, dict[str, Any], dict[str, Any]]], str]:
   raw_specs, logic = _normalize_filter_specs(options)
+  hints = _number_style_hints(options, len(headers))
   prepared: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
   for raw_spec in raw_specs:
     spec = _parse_rule_spec(raw_spec)
@@ -1061,7 +1121,7 @@ def _prepare_filters_for_matrix(
     if rel_idx < 0 or rel_idx >= len(headers):
       raise DocumentToolError('INVALID_OPTIONS', f'列 {spec.get("column")} 超出数据范围')
     col_vals = [r[rel_idx] if rel_idx < len(r) else None for r in rows]
-    ctx = _compute_column_stats_context(col_vals, headers[rel_idx], warnings)
+    ctx = _compute_column_stats_context(col_vals, headers[rel_idx], warnings, hints.get(rel_idx))
     prepared.append((rel_idx, spec, ctx))
   return prepared, logic
 
@@ -1139,15 +1199,33 @@ def _evaluate_quotes_records(
       f'无法识别报价表的供应商或单价列，请在 options.columns 中指定（当前表头: {", ".join(headers)}）',
     )
 
+  hints = _number_style_hints(options, len(headers))
+
+  def column_values(key: str) -> list[Any]:
+    idx = col_map[key]
+    return [r[idx] for r in (column_rows or rows) if idx < len(r)] if idx is not None else []
+
+  raw_qty = options.get('quantity')
+  use_row_qty = bool(options.get('useRowQuantity', raw_qty is None or not str(raw_qty).strip()))
   styles = {
-    key: _number_style([r[idx] for r in (column_rows or rows) if idx < len(r)]) if idx is not None else None
+    key: _number_style(column_values(key), headers[idx], warnings, hints.get(idx)) if idx is not None else None
     for key, idx in col_map.items()
+    if key in {'unit_price', 'shipping'} or (key == 'quantity' and (use_row_qty or raw_qty is None or not str(raw_qty).strip()))
   }
+  styles.setdefault('quantity', None)
+  lead_idx = col_map['lead_time']
+  lead_style = _number_style([_lead_time_number(v) for v in column_values('lead_time')], hint=hints.get(lead_idx))
+
+  def quote_number(raw: Any, key: str, row_idx: int, label: str) -> float | None:
+    style = styles[key]
+    if style is None and _ambiguous_number(raw):
+      raise DocumentToolError('INVALID_INPUT', f'第 {row_idx + 2} 行的{label} "{sanitize_text(raw, 80)}" 小数格式不明确，请使用 options.numberStyles 确认')
+    return _parse_number(raw, style)
 
   def optional_number(row: list[Any], key: str, row_idx: int, label: str) -> float | None:
     idx = col_map[key]
     raw = row[idx] if idx is not None and idx < len(row) else None
-    num = _parse_number(raw, styles[key])
+    num = quote_number(raw, key, row_idx, label)
     text = str(raw or '').strip()
     if num is None and any(ch.isdigit() for ch in text):
       raise DocumentToolError('INVALID_INPUT', f'第 {row_idx + 2} 行的{label} "{raw}" 格式无法确定')
@@ -1156,13 +1234,13 @@ def _evaluate_quotes_records(
     return num
 
   def option_number(raw: Any, name: str, style: str | None) -> float | None:
+    if style in (None, 'mixed') and _ambiguous_number(raw):
+      raise DocumentToolError('INVALID_OPTIONS', f'选项 {name} 的小数格式不明确，请使用 JSON 数字或无歧义格式')
     num = _parse_target(raw, style)
     if num is None and raw is not None and str(raw).strip():
       raise DocumentToolError('INVALID_OPTIONS', f'选项 {name} 无法解析为数值: {sanitize_text(raw, 80)}')
     return num
 
-  raw_qty = options.get('quantity')
-  use_row_qty = bool(options.get('useRowQuantity', raw_qty is None or not str(raw_qty).strip()))
   if not use_row_qty and isinstance(raw_qty, str) and not _decimal_evidence(raw_qty):
     dot_qty = _parse_number(raw_qty)
     comma_qty = _parse_number(raw_qty, 'comma')
@@ -1181,7 +1259,7 @@ def _evaluate_quotes_records(
     if vendor_raw is None or not str(vendor_raw).strip():
       continue
     vendor = str(vendor_raw).strip()
-    unit_price = _parse_number(row[col_map['unit_price']] if col_map['unit_price'] < len(row) else None, styles['unit_price'])
+    unit_price = quote_number(row[col_map['unit_price']] if col_map['unit_price'] < len(row) else None, 'unit_price', row_idx, '单价')
     if unit_price is None:
       raise DocumentToolError('INVALID_INPUT', f'第 {row_idx + 2} 行供应商 "{vendor}" 的单价无法解析为数值')
 
@@ -1195,7 +1273,11 @@ def _evaluate_quotes_records(
 
     lead_days = None
     if col_map['lead_time'] is not None and col_map['lead_time'] < len(row):
-      lead_days = _parse_lead_time_days(row[col_map['lead_time']])
+      raw_lead = row[col_map['lead_time']]
+      lead_days = _parse_lead_time_days(raw_lead, lead_style)
+      if lead_days is None and _lead_time_number(raw_lead) and warnings is not None:
+        message = f'第 {row_idx + 2} 行交货时限 "{sanitize_text(raw_lead, 80)}" 数字格式不明确或矛盾，未猜测其数值'
+        warnings.append(message)
 
     total = unit_price * qty + shipping
     reasons: list[str] = []
@@ -1439,8 +1521,9 @@ def _op_summarize(inputs: list[Path], output: Path | None, options: dict[str, An
     raw_cols = options['columns'] if isinstance(options['columns'], list) else [options['columns']]
     col_indices = [_resolve_column_index(c, headers, min_col=1, max_col=len(headers)) - 1 for c in raw_cols]
 
+  hints = _number_style_hints(options, len(headers))
   styles = {
-    i: _number_style([row[i] for row in body if i < len(row)], headers[i], warnings)
+    i: _number_style([row[i] for row in body if i < len(row)], headers[i], warnings, hints.get(i))
     for i in (col_indices if col_indices is not None else range(len(headers)))
   }
   stats = _build_column_summary(headers, matched, col_indices, styles)
@@ -1459,12 +1542,14 @@ def _op_summarize(inputs: list[Path], output: Path | None, options: dict[str, An
   quote_eval = None
   quote_opts = options.get('quote') or options.get('quotes')
   if isinstance(quote_opts, dict):
-    quote_eval = _evaluate_quotes_records(headers, matched, quote_opts, column_rows=body, warnings=warnings)
+    quote_eval = _evaluate_quotes_records(headers, matched, {'numberStyles': options.get('numberStyles'), **quote_opts}, column_rows=body, warnings=warnings)
 
   numeric_parts = [f'{col} 合计 {info["sum"]}' for col, info in stats.items() if 'sum' in info][:4]
   summary = f'工作表 "{sheet_name}" 统计完成：共 {len(body)} 行，匹配 {len(matched)} 行'
   if numeric_parts:
     summary += '；' + '，'.join(numeric_parts)
+  if any('小数格式不明确' in warning for warning in warnings):
+    summary += '；小数格式待确认，相关统计仅供参考'
   if quote_eval and quote_eval.get('winner'):
     w = quote_eval['winner']
     summary += f'；最优报价 {w["vendor"]}（总价 {w["total"]}）'
@@ -1534,8 +1619,9 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
     sort_keys = _normalize_sort_keys(options, headers, min_col=1, max_col=max(1, len(headers)))
 
     indexed = list(enumerate(body))
+    hints = _number_style_hints(options, len(headers))
     styles = {
-      col_abs: _number_style([r[col_abs - 1] for r in body if col_abs - 1 < len(r)], label, warnings)
+      col_abs: _number_style([r[col_abs - 1] for r in body if col_abs - 1 < len(r)], label, warnings, hints.get(col_abs - 1))
       for col_abs, _, label in sort_keys
     }
     indexed.sort(
@@ -1594,11 +1680,13 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
       # Snapshot every full row (value, style, formula, comment, hyperlink, row height).
       full_max_col = max(max_col, ws.max_column or max_col) if not options.get('range') else max_col
       row_records = []
+      hints = _number_style_hints(options, len(headers))
       styles = {
         col_abs: _number_style(
           [cached_vals.get((r, col_abs), ws.cell(row=r, column=col_abs).value) for r in range(data_start, max_row + 1)],
           lbl,
           warnings,
+          hints.get(col_abs - min_col),
         )
         for col_abs, _, lbl in sort_keys
       }
@@ -1693,6 +1781,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
     ]
     prepared, logic = _prepare_filters_for_matrix(headers, body, options, min_col=1, warnings=warnings)
     matched = [r for r in body if _evaluate_row_filters(r, prepared, logic)]
+    number_styles = _staged_number_styles(headers, body, matched, options, warnings, csv_output=output.suffix.lower() != '.xlsx')
     if output.suffix.lower() == '.xlsx':
       _write_rows_to_new_xlsx(output, options.get('targetSheet') or 'Sheet1', headers if has_header else None, matched, warnings=warnings)
     else:
@@ -1701,7 +1790,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
       f'CSV 筛选完成：共 {len(body)} 行，保留 {len(matched)} 行',
       changes=[{'sheet': 'Sheet1', 'action': 'filter', 'totalRows': len(body), 'matchedRows': len(matched)}],
       warnings=warnings,
-      preview={'sheet': 'Sheet1', 'headers': headers, 'totalRows': len(body), 'matchedRows': len(matched), 'rows': matched[:20]},
+      preview={'sheet': 'Sheet1', 'headers': headers, 'totalRows': len(body), 'matchedRows': len(matched), 'rows': matched[:20], 'numberStyles': number_styles},
     )
 
   if ext in XLSX_EXTENSIONS or ext in MACRO_SHEET_EXTENSIONS:
@@ -1720,6 +1809,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
       ]
       prepared, logic = _prepare_filters_for_matrix(headers, body_matrix, options, min_col=min_col, warnings=warnings)
       matched_rows = [data_start + i for i, row_vals in enumerate(body_matrix) if _evaluate_row_filters(row_vals, prepared, logic)]
+      number_styles = _staged_number_styles(headers, body_matrix, [body_matrix[r - data_start] for r in matched_rows], options, warnings)
 
       if target_sheet_name:
         # Non-destructive: keep source sheet untouched, write filtered copy to new sheet.
@@ -1749,7 +1839,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
           f'已将 "{ws.title}" 中命中的 {len(matched_rows)}/{len(body_matrix)} 行写入新工作表 "{dest_name}"（原表保持不变）',
           changes=[{'sheet': dest_name, 'sourceSheet': ws.title, 'action': 'filter', 'matchedRows': len(matched_rows), 'totalRows': len(body_matrix)}],
           warnings=warnings,
-          preview={'sheet': dest_name, 'headers': headers, 'totalRows': len(body_matrix), 'matchedRows': len(matched_rows), 'rows': preview_rows},
+          preview={'sheet': dest_name, 'headers': headers, 'totalRows': len(body_matrix), 'matchedRows': len(matched_rows), 'rows': preview_rows, 'numberStyles': number_styles},
         )
 
       # In-place filter on target sheet copy: enforce strict formula & merge safety first.
@@ -1775,7 +1865,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
         f'工作表 "{ws.title}" 筛选完成：保留 {len(matched_rows)}/{len(body_matrix)} 行',
         changes=[{'sheet': ws.title, 'action': 'filter', 'matchedRows': len(matched_rows), 'totalRows': len(body_matrix)}],
         warnings=warnings,
-        preview={'sheet': ws.title, 'headers': headers, 'totalRows': len(body_matrix), 'matchedRows': len(matched_rows), 'rows': preview_rows},
+        preview={'sheet': ws.title, 'headers': headers, 'totalRows': len(body_matrix), 'matchedRows': len(matched_rows), 'rows': preview_rows, 'numberStyles': number_styles},
       )
     finally:
       wb.close()
@@ -1831,10 +1921,11 @@ def _op_highlight(inputs: list[Path], output: Path | None, options: dict[str, An
     flag_col = options.get('flagColumn', '异常标记')
     out_headers = [*headers, flag_col]
     parsed_rules = []
+    hints = _number_style_hints(options, len(headers))
     for item in rule_items:
       spec = _parse_rule_spec(item)
       c_idx = _resolve_column_index(spec['column'], headers, min_col=1, max_col=len(headers)) - 1
-      ctx = _compute_column_stats_context([r[c_idx] if c_idx < len(r) else None for r in body], headers[c_idx] if c_idx < len(headers) else _index_to_col(c_idx + 1), warnings)
+      ctx = _compute_column_stats_context([r[c_idx] if c_idx < len(r) else None for r in body], headers[c_idx] if c_idx < len(headers) else _index_to_col(c_idx + 1), warnings, hints.get(c_idx))
       parsed_rules.append((c_idx, spec, ctx, item.get('label') or str(item.get('rule') or spec['op'])))
     out_body = []
     matched_count = 0
@@ -1906,7 +1997,7 @@ def _apply_highlight_xlsx(
         cached_by_col[col_abs][i] if (col_abs in cached_by_col and i < len(cached_by_col[col_abs]) and cached_by_col[col_abs][i] is not None) else col_vals[i]
         for i in range(len(col_vals))
       ]
-      ctx = _compute_column_stats_context(eval_vals, headers[col_abs - min_col] if min_col <= col_abs <= max_col else _index_to_col(col_abs), warnings)
+      ctx = _compute_column_stats_context(eval_vals, headers[col_abs - min_col] if min_col <= col_abs <= max_col else _index_to_col(col_abs), warnings, _number_style_hints(options, len(headers)).get(col_abs - min_col))
       prepared.append((col_abs, spec, ctx, fill_hex, font_hex, scope, eval_vals))
 
     highlighted_cells = 0
