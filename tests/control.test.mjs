@@ -2073,6 +2073,7 @@ test('restoring focus ignores a transient gap but reports other windows and resu
   const { control, state } = harness(t, {
     callbacks: { focus: (id) => seen.push(id) },
     driver: { activate(id) {
+      state.panelFocused = false
       state.foreground = null
       control.observe()
       state.foreground = id
@@ -2083,6 +2084,7 @@ test('restoring focus ignores a transient gap but reports other windows and resu
   assert(!seen.includes(null))
   state.panelFocused = true
   control.driver.activate = () => {
+    state.panelFocused = false
     state.foreground = 11
     control.observe()
     state.foreground = 10
