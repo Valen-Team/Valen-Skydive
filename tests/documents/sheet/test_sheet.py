@@ -1184,6 +1184,101 @@ class SheetToolTests(unittest.TestCase):
           self.assertFalse(dest.exists())
           self.assertEqual(_sha256(src), digest)
 
+  def test_filter_to_new_sheet_rejects_references_hidden_in_function_openers(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      cases = [
+        ('=SUM(C3:INDEX(C3:C5,2))', None),
+        ('=SUM($C$3:INDEX(C3:C5,2))', None),
+        ('=SUM(C3 :INDEX(C3:C5,2))', None),
+        ('=SUM(INDEX(C3:C5,2):C5)', None),
+        ("=SUM('Rates'!$B$1:INDEX(C3:C5,2))", None),
+        ("=SUM(INDEX(C3:C5,2):'Rates'!$B$1)", None),
+        ('=INDEX(C3:C5,2)', '=INDEX(A2:A4,2)'),
+        ('=_xlfn.XLOOKUP(C3,C3:C5,C3:C5)', '=_xlfn.XLOOKUP(A2,A2:A4,A2:A4)'),
+        ("=SUM('Rates'!$B$1:$B$2)+LOG10(C3)", "=SUM('Rates'!$B$1:$B$2)+LOG10(A2)"),
+        ('=SUM(C3:C5)', '=SUM(A2:A4)'),
+        ('''=IF(C3>0,"C3:INDEX(",LOG10(C3))''', '''=IF(A2>0,"C3:INDEX(",LOG10(A2))'''),
+        ("='Rates'!$B$1+INDEX(C3:C5,2)", "='Rates'!$B$1+INDEX(A2:A4,2)"),
+      ]
+      for i, (formula, expected) in enumerate(cases):
+        with self.subTest(formula=formula):
+          src, dest = base / f'input-{i}.xlsx', base / f'output-{i}.xlsx'
+          wb = openpyxl.Workbook()
+          for row in [('Unused', 'Other', 'Amount', 'Total'), ('a', 'b', 0, '=C2'),
+                      ('a', 'b', 3, formula), ('a', 'b', 5, '=C4'), ('a', 'b', 7, '=C5')]:
+            wb.active.append(row)
+          wb.create_sheet('Rates')['B1'] = 2
+          wb.save(src)
+          wb.close()
+          digest = _sha256(src)
+          payload = {'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+                     'tempDir': str(base), 'options': {'range': 'C1:D5', 'targetSheet': 'Chosen',
+                       'filters': [{'column': 'Amount', 'op': 'gt', 'value': 0}]}}
+          p = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                             input=json.dumps(payload), text=True, capture_output=True)
+          result = json.loads(p.stdout)
+          if expected is None:
+            self.assertEqual(p.returncode, 1)
+            self.assertEqual(result['error']['code'], 'UNMAINTAINABLE_FORMULA')
+            self.assertFalse(dest.exists())
+          else:
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(result['outputs'][0]['reopened']['checked'])
+            wb = openpyxl.load_workbook(dest, data_only=False)
+            try:
+              self.assertEqual(wb['Chosen']['B2'].value, expected)
+            finally:
+              wb.close()
+          self.assertEqual(_sha256(src), digest)
+
+  def test_filter_to_new_sheet_recognizes_names_outside_the_excel_grid(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      cases = [
+        ('YTD2026', '2', False, True),
+        ('XFE1', "'Rates'!$B$1", False, True),
+        ('A1048577', '-2', False, True),
+        ('YTD2026', '2', True, False),
+        ('YTD2026', "OFFSET('Rates'!$B$1,1,0)", False, False),
+        ('YTD2026', None, False, False),
+        ('TaxRate', "'Rates'!$XFE$1", False, False),
+      ]
+      for i, (name, definition, shadow, accepted) in enumerate(cases):
+        with self.subTest(name=name, definition=definition, shadow=shadow):
+          src, dest = base / f'source-{i}.xlsx', base / f'filtered-{i}.xlsx'
+          wb = openpyxl.Workbook()
+          for row in [('Amount', 'Total'), (3, '=A2'), (7, f'=A3*{name}')]:
+            wb.active.append(row)
+          wb.create_sheet('Rates')['B1'] = 2
+          if definition is not None:
+            wb.defined_names.add(DefinedName(name, attr_text=definition))
+          if shadow:
+            wb.active.defined_names.add(DefinedName(name.lower(), attr_text='99'))
+          wb.save(src)
+          wb.close()
+          digest = _sha256(src)
+          payload = {'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+                     'tempDir': str(base), 'options': {'targetSheet': 'Chosen',
+                       'filters': [{'column': 'Amount', 'op': 'gt', 'value': 5}]}}
+          p = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                             input=json.dumps(payload), text=True, capture_output=True)
+          result = json.loads(p.stdout)
+          if accepted:
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(result['outputs'][0]['reopened']['checked'])
+            wb = openpyxl.load_workbook(dest)
+            try:
+              self.assertEqual(wb['Chosen']['B2'].value, f'=A2*{name}')
+              self.assertEqual(wb.defined_names[name].attr_text, definition)
+            finally:
+              wb.close()
+          else:
+            self.assertEqual(p.returncode, 1)
+            self.assertEqual(result['error']['code'], 'UNMAINTAINABLE_FORMULA')
+            self.assertFalse(dest.exists())
+          self.assertEqual(_sha256(src), digest)
+
   def test_unconfirmed_quote_number_requires_explicit_style(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'quotes.csv'

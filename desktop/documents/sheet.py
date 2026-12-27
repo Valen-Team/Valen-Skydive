@@ -1840,6 +1840,17 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
   raise DocumentToolError('UNSUPPORTED_FEATURE', f'不支持的表格文件格式: {ext}')
 
 
+def _excel_a1_range_match(ref: str) -> re.Match[str] | None:
+  """A cell-looking defined name can still sit outside Excel's A1 grid."""
+  match = re.fullmatch(r'(\$?)([A-Za-z]{1,3})(\$?)([1-9][0-9]*)(?::(\$?)([A-Za-z]{1,3})(\$?)([1-9][0-9]*))?', ref)
+  if match:
+    for col, row in ((match.group(2), match.group(4)), (match.group(6), match.group(8))):
+      # XFD and 1048576 are the final column and row in an Excel worksheet.
+      if col is not None and (_col_to_index(col) > 16384 or len(row) > 7 or int(row) > 1048576):
+        return None
+  return match
+
+
 def _is_static_workbook_name(ws, name: str) -> bool:
   """Recognize only global names that keep their meaning on another sheet."""
   from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
@@ -1877,7 +1888,10 @@ def _is_static_workbook_name(ws, name: str) -> bool:
   # Only a fully absolute A1 reference to a worksheet in this workbook is
   # context-independent. Do not accept relative, external or dynamic names.
   sheet_name, address = token.value.rsplit('!', 1)
-  if not re.fullmatch(r'\$[A-Za-z]{1,3}\$[1-9]\d*(?::\$[A-Za-z]{1,3}\$[1-9]\d*)?', address):
+  match = _excel_a1_range_match(address)
+  if not match or match.group(1) != '$' or match.group(3) != '$':
+    return False
+  if match.group(6) is not None and (match.group(5) != '$' or match.group(7) != '$'):
     return False
   if sheet_name.startswith("'") and sheet_name.endswith("'"):
     sheet_name = _strip_sheet_quotes(sheet_name[1:-1])
@@ -1920,12 +1934,24 @@ def _relocate_filtered_formula(cell, row_map: dict[int, int], min_col: int, max_
   parts = []
   for token in tokens:
     ref = token.value
-    if token.type != 'OPERAND' or token.subtype != 'RANGE' or '!' in ref:
-      # An explicitly qualified reference still points to its original
-      # worksheet, which remains present and unchanged in the output.
+    # Tokenizer can label an entire reference-plus-function opener
+    # like C3:INDEX( as FUNC. Dynamic range endpoints cannot be mapped by
+    # this copier; rejecting such tokens prevents leaving hidden cells
+    # at their old coordinates. Plain FUNC tokens remain intact.
+    if token.type == 'FUNC' and token.subtype == 'OPEN':
+      if ':' in ref or '$' in ref.rsplit('!', 1)[-1]:
+        unsupported(ref)
+    if token.type != 'OPERAND' or token.subtype != 'RANGE':
       parts.append(ref)
       continue
-    match = re.fullmatch(r'(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)(?::(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*))?', ref)
+    if ref.startswith(':') or ref.endswith(':'):
+      unsupported(ref)
+    if '!' in ref:
+      # A complete explicitly qualified reference still points to its
+      # original worksheet, which remains present and unchanged.
+      parts.append(ref)
+      continue
+    match = _excel_a1_range_match(ref)
     if not match:
       if _is_static_workbook_name(cell.parent, ref):
         parts.append(ref)
