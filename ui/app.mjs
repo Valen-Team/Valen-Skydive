@@ -5401,7 +5401,10 @@ function openSettingsAt(tab, focusEl = null) {
   if (!settingsOpen) showSettings()
   setSettingsTab(tab)
   if (focusEl) {
-    if (focusEl.tagName === 'DETAILS') focusEl.open = true
+    if (focusEl.tagName === 'DETAILS') {
+      focusEl.open = true
+      focusEl = focusEl.querySelector(':scope > summary') ?? focusEl
+    }
     focusEl.scrollIntoView({ block: 'nearest' })
     if (typeof focusEl.focus === 'function') focusEl.focus({ preventScroll: true })
   }
