@@ -720,7 +720,9 @@ class SheetToolTests(unittest.TestCase):
           self.assertTrue(result['outputs'][0]['reopened']['checked'])
           self.assertEqual(result['outputs'][0]['reopened']['preview']['rows'][0], ['D', '1.234'])
           preview = result['result']['preview']
-          self.assertEqual(preview['numberStyles'], {'2': 'comma'})
+          self.assertEqual(preview['numberStyles']['columns'], {'2': 'comma'})
+          self.assertEqual(preview['numberStyles']['table']['range'], 'A1:B2')
+          self.assertEqual(preview['numberStyles']['table']['headers'], ['Item', 'Valor'])
           self.assertTrue(any('numberStyles' in w and 'Valor' in w for w in result['result']['warnings']))
           self.assertEqual(sheet.run('summarize', [src], None, options)['preview']['stats']['Valor']['sum'], 1234)
           raw = sheet.run('summarize', [dest], None, {})
@@ -745,6 +747,69 @@ class SheetToolTests(unittest.TestCase):
             'filters': [{'column': 'Valor', 'op': 'gt', 'value': 1230}]})
           self.assertEqual(matched['preview']['matchedRows'], 1)
           self.assertEqual(_sha256(src), digest)
+
+  def test_staged_number_styles_bind_shifted_xlsx_table(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src, dest = base / 'source.xlsx', base / 'filtered.xlsx'
+      wb = openpyxl.Workbook()
+      ws = wb.active
+      ws.title = 'Quotes'
+      for row in [
+        ['ID', 'Unrelated', 'Item', 'Valor'],
+        [1, '1.234', 'A', '1.200,00'],
+        [2, '2.345', 'D', '1.234'],
+      ]:
+        ws.append(row)
+      wb.save(src)
+      wb.close()
+      source_hash = _sha256(src)
+      payload = {
+        'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+        'options': {'sheet': 'Quotes', 'range': 'C1:D3', 'filters': [{'column': 'Item', 'op': 'eq', 'value': 'D'}]},
+        'tempDir': str(base), 'readOnly': False, 'reopenInspect': True,
+      }
+      proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                            input=json.dumps(payload), text=True, capture_output=True, check=True)
+      result = json.loads(proc.stdout)
+      self.assertTrue(result['ok'])
+      self.assertTrue(result['outputs'][0]['verified'])
+      self.assertTrue(result['outputs'][0]['reopened']['checked'])
+      preview = result['result']['preview']
+      self.assertEqual(preview['range'], 'C1:D2')
+      self.assertEqual(preview['headerRow'], 1)
+      metadata = preview['numberStyles']
+      self.assertEqual(metadata['columns'], {'2': 'comma'})
+      self.assertEqual(metadata['table'], {
+        'sheet': 'Quotes', 'range': 'C1:D2', 'headerRow': 1, 'hasHeader': True, 'headers': ['Item', 'Valor'],
+      })
+      self.assertTrue(any('numberStyles' in w and 'range' in w for w in result['result']['warnings']))
+      payload.update(operation='summarize', inputs=[str(dest)], output=None,
+                     options={'numberStyles': metadata}, readOnly=True)
+      proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                            input=json.dumps(payload), text=True, capture_output=True, check=True)
+      restored = json.loads(proc.stdout)['result']
+      self.assertEqual(set(restored['preview']['stats']), {'Item', 'Valor'})
+      self.assertEqual(restored['preview']['stats']['Valor']['sum'], 1234)
+      self.assertEqual(restored['warnings'], [])
+      explicit = sheet.run('summarize', [dest], None, {
+        'numberStyles': metadata, 'sheet': 'Quotes', 'range': 'C1:D2', 'headerRow': 1,
+      })
+      self.assertEqual(explicit['preview']['stats']['Valor']['sum'], 1234)
+      for conflict in ({'range': 'A1:B3'}, {'sheet': 'Wrong'}, {'headerRow': 2}, {'hasHeader': False}):
+        with self.subTest(conflict=conflict), self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('summarize', [dest], None, {'numberStyles': metadata, **conflict})
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      wb = openpyxl.load_workbook(dest)
+      self.assertEqual([wb.active['B2'].value, wb.active['B3'].value], ['1.234', '2.345'])
+      wb.active['D1'] = 'Different header'
+      changed = base / 'changed.xlsx'
+      wb.save(changed)
+      wb.close()
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('summarize', [changed], None, {'numberStyles': metadata})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+      self.assertEqual(_sha256(src), source_hash)
 
   def test_unconfirmed_quote_number_requires_explicit_style(self):
     with tempfile.TemporaryDirectory() as tmp:
