@@ -125,6 +125,30 @@ def _create_500_row_workbook(dest: Path) -> dict[str, dict]:
 
 
 class SheetToolTests(unittest.TestCase):
+  def test_csv_highlight_to_xlsx_keeps_preamble_and_header_position(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'ledger.csv'
+      dest = Path(tmp) / 'highlighted.xlsx'
+      original = 'Ledger,"Q1, branch"\nRegion,São Paulo\nStatus,Label\nlate,beta\nok,gamma\n'
+      src.write_text(original, encoding='utf-8')
+      result = sheet.run('highlight', [src], dest, {
+        'headerRow': 3, 'column': 'Status', 'op': 'eq', 'value': 'late',
+      })
+      self.assertEqual(result['preview']['highlightedRows'], 1)
+      self.assertEqual(src.read_text(encoding='utf-8'), original)
+      wb = openpyxl.load_workbook(dest)
+      try:
+        ws = wb.active
+        self.assertEqual(list(ws.values), [
+          ('Ledger', 'Q1, branch'), ('Region', 'São Paulo'),
+          ('Status', 'Label'), ('late', 'beta'), ('ok', 'gamma'),
+        ])
+        self.assertEqual(ws['A4'].fill.patternType, 'solid')
+        self.assertIsNone(ws['A5'].fill.patternType)
+        self.assertIsNone(ws['A1'].fill.patternType)
+      finally:
+        wb.close()
+
   def test_500_rows_sort_highlight_linkage_and_styles(self):
     with tempfile.TemporaryDirectory() as tmp:
       tmp_dir = Path(tmp)
