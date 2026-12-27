@@ -109,7 +109,7 @@ export function appPreferences(directory) {
       loadedVersion = parsed.schemaVersion
       store = { global: parsed.global, apps: parsed.apps }
     } catch (e) {
-      if (e.code !== 'ENOENT') throw Error('无法读取应用偏好')
+      if (e.code !== 'ENOENT') throw Object.assign(Error('无法读取应用偏好'), { code: 'PREFERENCES_UNREADABLE' })
       loadedVersion = PREFERENCES_SCHEMA_VERSION
       store = { global: [], apps: new Map() }
     }
@@ -166,6 +166,16 @@ export function appPreferences(directory) {
       canUndo: undoStack.length > 0,
       undoSummary: undoStack.at(-1)?.summary ?? null,
       skipOnce: skipNext,
+    }
+  }
+
+  function recoveryState() {
+    try {
+      load()
+      return null
+    } catch (error) {
+      if (error.code !== 'PREFERENCES_UNREADABLE') throw error
+      return { corrupt: true, binding: { corrupt: true, inject: false, reason: 'corrupt' } }
     }
   }
 
@@ -353,6 +363,7 @@ export function appPreferences(directory) {
     listGlobal,
     listApps,
     snapshot,
+    recoveryState,
     add,
     update,
     remove,

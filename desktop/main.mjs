@@ -5077,6 +5077,10 @@ function register() {
           return quickActionRunner.resumeAfterPermissionRestore(data?.token)
         case 'preferences': {
           if (!preferences) throw Error('偏好存储未初始化')
+          if (data?.action === 'snapshot') {
+            const recovery = preferences.recoveryState()
+            if (recovery) return recovery
+          }
           const active = activeApplication()
           const { action: prefAction, scope, app: targetApp, index, note, enabled, proposal, confirmed } = data || {}
           if (prefAction === 'snapshot') {

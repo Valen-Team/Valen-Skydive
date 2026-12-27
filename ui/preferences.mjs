@@ -330,7 +330,7 @@ export function mountPreferences(root, callbacks = {}) {
     skipBtn.type = 'button'
     skipBtn.dataset.action = 'skip-once'
     skipBtn.setAttribute('aria-pressed', String(vm.skipOnce))
-    skipBtn.disabled = pending
+    skipBtn.disabled = pending || vm.corrupt
     skipBtn.addEventListener('click', () => invoke(callbacks.onToggleSkipOnce, !vm.skipOnce))
 
     header.append(title, skipBtn)
@@ -490,6 +490,16 @@ export function mountPreferences(root, callbacks = {}) {
   function renderManager(vm) {
     const card = makeEl('div', 'sd-prefs-card')
     card.dataset.role = 'manager'
+
+    if (vm.corrupt) {
+      const recoverBtn = makeEl('button', 'sd-prefs-btn sd-prefs-btn-danger', tr('Backup & reset', '备份并重置'))
+      recoverBtn.type = 'button'
+      recoverBtn.dataset.action = 'recover'
+      recoverBtn.disabled = pending
+      recoverBtn.addEventListener('click', () => invoke(callbacks.onRecover))
+      card.append(recoverBtn)
+      return card
+    }
 
     const effectiveTab = activeTab === 'app' && !vm.appName ? 'global' : activeTab
 
@@ -682,15 +692,6 @@ export function mountPreferences(root, callbacks = {}) {
     )
 
     footer.append(undoBtn, clearBtn)
-
-    if (vm.corrupt) {
-      const recoverBtn = makeEl('button', 'sd-prefs-btn sd-prefs-btn-danger', tr('Backup & reset', '备份并重置'))
-      recoverBtn.type = 'button'
-      recoverBtn.dataset.action = 'recover'
-      recoverBtn.disabled = pending
-      recoverBtn.addEventListener('click', () => invoke(callbacks.onRecover))
-      footer.append(recoverBtn)
-    }
 
     card.append(footer)
     return card
