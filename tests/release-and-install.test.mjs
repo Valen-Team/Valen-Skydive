@@ -320,6 +320,48 @@ test('scripts/install.sh resolves both latest.json and legacy sidecar releases a
   }
 })
 
+test('portable Linux launchers work outside the installer cwd for relative and absolute install directories', {
+  skip: process.platform !== 'linux' || process.arch !== 'x64',
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-launcher-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const source = join(dir, 'open-skydive-linux-x64')
+  mkdirSync(join(source, 'resources/app/assets'), { recursive: true })
+  writeFileSync(join(source, 'resources/app/assets/icon.png'), 'fixture')
+  writeFileSync(join(source, 'open-skydive'), '#!/bin/sh\necho fixture-launched\n', { mode: 0o755 })
+  const archive = join(dir, 'fixture.tar.gz')
+  await runFile('tar', ['-czf', archive, '-C', dir, 'open-skydive-linux-x64'])
+  const payload = readFileSync(archive)
+  const asset = '/releases/download/v0.7.0/open-skydive-linux-x64.tar.gz'
+  const server = createServer((req, res) => {
+    if (req.url === asset) return res.end(payload)
+    if (req.url === asset + '.sha256') return res.end(hexSha(payload) + '\n')
+    res.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections?.(); server.close() })
+  const base = `http://127.0.0.1:${server.address().port}/releases`
+  for (const relative of [true, false]) {
+    await t.test(relative ? 'relative target with spaces' : 'absolute target with spaces', async () => {
+      const cwd = join(dir, relative ? 'relative' : 'absolute')
+      mkdirSync(cwd)
+      const dest = join(cwd, 'portable app')
+      const bin = join(cwd, 'bin dir/open-skydive')
+      const data = join(cwd, 'data')
+      const home = join(cwd, 'home')
+      mkdirSync(home)
+      const opts = { cwd, env: { PATH: process.env.PATH, HOME: home, XDG_DATA_HOME: data, TMPDIR: cwd } }
+      await runFile('/bin/sh', [join(root, 'scripts/install.sh'), '--base-url', base, '--version', '0.7.0',
+        '--install-dir', relative ? 'portable app' : dest, '--bin-dir', 'bin dir'], opts)
+      assert.equal((await runFile(bin, [], { cwd: home })).stdout.trim(), 'fixture-launched')
+      const desktop = readFileSync(join(data, 'applications/open-skydive.desktop'), 'utf8').split('\n')
+      assert.ok(desktop.includes(`Exec="${dest}/open-skydive"`))
+      assert.ok(desktop.includes(`Icon=${dest}/resources/app/assets/icon.png`))
+    })
+  }
+})
+
 test('scripts/install.sh rejects unsafe manifest names/URLs and accepts trailing-slash tag redirects', { skip: process.platform === 'win32' }, async () => {
   if (process.platform === 'darwin' && process.arch !== 'arm64') return
   if (process.platform === 'linux' && process.arch !== 'x64') return
