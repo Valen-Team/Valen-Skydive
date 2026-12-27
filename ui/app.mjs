@@ -2460,8 +2460,15 @@ function event(op, data) {
       openSettingsAt('extensions', $('companionDrawer'))
       break
     case 'oneShotGuideState':
-      if ($('oneShotGuideSlot') && data?.status && data.status !== 'idle') {
-        $('oneShotGuideSlot').hidden = false
+      const guideSlot = $('oneShotGuideSlot')
+      const localDismissal = data?.status === 'exited' && data.reason === 'dismiss'
+      if (localDismissal && guideSlot?.dataset.guideDismissal === 'reopened') {
+        // Accept the stopped state, but do not close an explicitly reopened panel
+        // or replace a newer guide state with the old dismissal acknowledgement.
+        if (oneShotGuideUi?.getState?.()?.generationId > data.generationId) return
+        data = { ...data, status: 'ready', reason: '', message: '' }
+      } else if (guideSlot && data?.status && data.status !== 'idle') {
+        guideSlot.hidden = localDismissal
       }
       oneShotGuideUi?.update?.({
         ...data,
@@ -2689,7 +2696,8 @@ document.addEventListener('keydown', (e) => {
     }
     if ($('oneShotGuideSlot') && !$('oneShotGuideSlot').hidden) {
       e.preventDefault()
-      if (native) call('oneShotGuide', { action: 'stop', reason: 'escape' }).catch(() => {})
+      $('oneShotGuideSlot').dataset.guideDismissal = 'closed'
+      if (native) call('oneShotGuide', { action: 'stop', reason: 'dismiss' }).catch(() => {})
       $('oneShotGuideSlot').hidden = true
       return
     }
@@ -6225,15 +6233,26 @@ function initIntegratedWidgets() {
   }
 
   // 10. One-shot guide & read-only screen suggestions
+  const dismissGuide = () => {
+    $('oneShotGuideSlot').dataset.guideDismissal = 'closed'
+    if (native) void call('oneShotGuide', { action: 'stop', reason: 'dismiss' }).catch(() => {})
+    $('oneShotGuideSlot').hidden = true
+  }
+  const showPracticeGuide = ({ step, language }) =>
+    oneShotGuideUi.update({
+      status: 'guiding',
+      mode: 'teachNext',
+      stepNumber: 1,
+      instruction: `${step.title}. ${step.detail}`,
+      language,
+    })
   if ($('oneShotGuideSlot')) {
     oneShotGuideUi = mountOneShotGuide($('oneShotGuideSlot'), {
       language: en ? 'en' : 'zh',
       onTeachNext: ({ goal, entry }) =>
         native
           ? call('oneShotGuide', { action: 'teachNext', goal, entry })
-          : oneShotGuideUi.update({
-              status: 'step',
-              mode: 'teachNext',
+          : showPracticeGuide({
               step: {
                 title: pick('Try switching the poster theme', '试着切换海报配色', 'Prueba cambiar el tema del póster'),
                 detail: pick(
@@ -6273,10 +6292,8 @@ function initIntegratedWidgets() {
         else if (item.prompt) void submit(item.prompt)
       },
       onResume: () => (native ? call('oneShotGuide', { action: 'resume' }) : null),
-      onStop: ({ reason } = {}) => {
-        if (native) void call('oneShotGuide', { action: 'stop', reason }).catch(() => {})
-        $('oneShotGuideSlot').hidden = true
-      },
+      onStop: dismissGuide,
+      onDismiss: dismissGuide,
     })
   }
   for (const id of ['oneShotToggle', 'studioGuideBtn']) {
@@ -6286,6 +6303,7 @@ function initIntegratedWidgets() {
         if (!slot) return
         slot.hidden = !slot.hidden
         if (!slot.hidden) {
+          if (slot.dataset.guideDismissal === 'closed') slot.dataset.guideDismissal = 'reopened'
           oneShotGuideUi?.update?.({
             status: 'ready',
             language: en ? 'en' : 'zh',
