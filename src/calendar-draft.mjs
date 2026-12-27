@@ -366,6 +366,11 @@ function parseHtmlBlocks(html) {
 function extractDurationMinutes(text) {
   // A localized clock such as 14h30min supplies a start time, not a duration.
   if (PT_ES_SIGNAL.test(text)) {
+    const halfHour = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(?:(?:meia|media)\s+hora|(\d{1,2}|uma|una)\s+horas?\s+(?:e meia|y media)(?!\s+(?:dúzia|docena)))(?![\p{L}\p{N}])/iu.exec(text)
+    if (halfHour) {
+      const hours = /^(?:uma|una)$/i.test(halfHour[1]) ? 1 : Number(halfHour[1] ?? 0)
+      return hours * 60 + 30
+    }
     // Keep the hour component when the text explicitly names an event duration.
     const duration = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d{1,2}(?:[,.]\d{1,2})?)\s*(?:horas?(?:\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?|h(?:([0-5]\d)(?:\s*(?:min(?:utos?)?|m))?|\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?)(?![\p{L}\p{N}])/iu.exec(text)
     if (duration) return Math.round(Number(duration[1].replace(',', '.')) * 60 + Number(duration[2] ?? duration[3] ?? duration[4] ?? 0))
@@ -741,9 +746,9 @@ function extractPtEsTimes(text, durationMinutes) {
     }
   }
   // "às 15", "a las 8 horas". A bare "às 8" could be morning or evening, and "às 15 pessoas" is not a time.
-  const at = /(?<!\p{L})(?:às|a las)\s+(\d{1,2})(\s+horas?)?(?=\s*(?:$|[.,;!?)]|(?:de|do|da|no|na|em|en|el|com|con|hoje|hoy|amanhã|mañana)(?!\p{L})))/iu.exec(text)
+  const at = /(?<!\p{L})(?:às|a las)\s+(\d{1,2})(\s+horas?)?(?=\s*(?:$|[.,;!?)]|(?:de|do|da|no|na|em|en|el|com|con|hoje|hoy|amanhã|mañana|(por|durante|dura))(?!\p{L})))/iu.exec(text)
   const hour = Number(at?.[1])
-  if (at && (at[2] || hour > 12)) {
+  if (at && (!at[3] || durationMinutes) && (at[2] || hour > 12)) {
     return {
       allDay: false,
       startTime: formatTimeParts({ hour, minute: 0 }),
