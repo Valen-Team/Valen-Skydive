@@ -4,6 +4,7 @@ import { choiceAnswer } from './decision-answer.mjs'
 import { selectModel } from './config.mjs'
 import { isJevModel, officialJev, requestJev } from './jev-decision.mjs'
 import { queryValen } from './valen-decision.mjs'
+import { maskQuotedSpans } from '../src/follow-up.mjs'
 import { observedLabel, ocrTarget, visibleOnly } from '../src/actions.mjs'
 
 const GOAL_CHECK_TIMEOUT_MS = 1500
@@ -16,9 +17,18 @@ const asksToSave =
   /\b(?:click|press|select|tap)\s+(?:the\s+)?["'“]?save\b|\b(?:and|then|please)\s+save\b|(?:^|[.!?]\s+)save\b|\bsave\s+(?:the|this|a|my|your|draft|agenda|note|changes?)\b|保存/i
 const leavesUnsaved =
   /\b(?:unsaved|without saving|do not save|don['’]t save|skip (?:the )?sav(?:e|ing))\b|(?:不(?:要|用|必)?|(?:^|先|请|暂时|[，。；,;\s])别|无需|取消)保存|保持未保存/i
-const saveControl = /^(?:save\b|保存)/i
+// Only explicit save instructions qualify. In particular, Spanish "guarda"
+// can mean "keep"; its object (or a named Save control) matters.
+const localSaveIntent =
+  /(?:^|[\s,;])(?:salve|salva|salvar|guarda|guarde|guardar)\s+(?:(?:o|a|os|as|el|la|los|las|este|esse|esta|essa|estos|estas)\s+)?(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b|(?:^|[\s,;])(?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*(?:salvar|guardar)\b/i
+const localUnsavedIntent =
+  /\b(?:não\s+(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
+const saveControl = /^(?:save\b|salvar\b|guardar\b|保存)/i
 const savedStatus = /\bsaved\b|\breceipt (?:#|[A-Z]+-)?\d+\b|已保存|保存成功/i
-const unsavedStatus = /\b(?:not|never)\s+saved\b|未保存|保存失败/i
+const localSavedStatus =
+  /^(?:salv[oa]s?|guardad[oa]s?)[.!]?$|\b(?:salv[oa]s?\s+com\s+sucesso|guardad[oa]s?\s+correctamente)\b|\b(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b(?:\s+[\w#-]+){0,2}\s+(?:salv[oa]s?|guardad[oa]s?)\b/i
+const unsavedStatus =
+  /\b(?:not|never)\s+saved\b|\b(?:não|no)\s+(?:(?:foi|foram|se\s+ha|fue)\s+)?(?:salv[oa]s?|guardad[oa]s?)\b|\b(?:sem salvar|sin guardar)\b|未保存|保存失败/i
 const saveReceipts = new WeakMap()
 const goalQuestion = {
   name: 'goal_status',
@@ -44,8 +54,13 @@ function questionForGoal(question, goal) {
 
 export function requiresSave(goal) {
   const requests = typeof goal === 'string' ? [goal] : [goal.originalRequest, ...(goal.revisions ?? [])]
-  const directive = requests.findLast((request) => asksToSave.test(request) || leavesUnsaved.test(request))
-  return !!directive && !leavesUnsaved.test(directive)
+  for (const request of requests.toReversed()) {
+    if (typeof request !== 'string') continue
+    const local = maskQuotedSpans(request.normalize('NFC')).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
+    if (leavesUnsaved.test(request) || localUnsavedIntent.test(local)) return false
+    if (asksToSave.test(request) || localSaveIntent.test(local)) return true
+  }
+  return false
 }
 
 function awaitingSave({ goal, history, activity }, rows) {
@@ -53,7 +68,7 @@ function awaitingSave({ goal, history, activity }, rows) {
 
   const before = activity && saveReceipts.get(activity)
   const receipts = new Set(rows.flat()
-    .filter((text) => savedStatus.test(text) && !unsavedStatus.test(text))
+    .filter((text) => (savedStatus.test(text) || localSavedStatus.test(text)) && !unsavedStatus.test(text))
     .map((text) => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')))
   if (activity) saveReceipts.set(activity, receipts)
 
