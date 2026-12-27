@@ -495,6 +495,36 @@ export function planDeadline(signal, ms = 45000) {
   return { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, expiresAt }
 }
 
+// Retry-After allows non-negative seconds or an HTTP date. Normalize the
+// obsolete date forms too, but do not let Date.parse accept unrelated formats.
+function retryAfterMs(response) {
+  const value = response.headers?.get?.('retry-after')?.trim()
+  if (!value) return 0
+  if (/^\d+$/.test(value)) return Number(value) * 1000
+
+  const now = Date.now()
+  let date = value
+  const asctime = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( [1-9]|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(value)
+  const rfc850 =
+    /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(value)
+  if (asctime) {
+    const [, day, month, number, time, year] = asctime
+    date = `${day}, ${number.trim().padStart(2, '0')} ${month} ${year} ${time} GMT`
+  } else if (rfc850) {
+    const [, day, number, month, shortYear, time] = rfc850
+    // A two-digit year may be at most 50 years ahead; otherwise use the past.
+    const horizon = new Date(now)
+    const latest = horizon.getUTCFullYear() + 50
+    horizon.setUTCFullYear(latest)
+    let year = latest - latest % 100 + Number(shortYear)
+    const format = (y) => `${day.slice(0, 3)}, ${number} ${month} ${y} ${time} GMT`
+    if (year > latest || Date.parse(format(year)) > horizon.getTime()) year -= 100
+    date = format(year)
+  }
+  const timestamp = Date.parse(date)
+  return Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === date ? Math.max(0, timestamp - now) : 0
+}
+
 // All native vision providers share one opt-in, cancellation and retry policy.
 // A speculative lookup or independent reviewer never owns a session channel.
 export async function requestPlan(
@@ -565,12 +595,15 @@ export async function requestPlan(
       if (res.status === 429 && !emitted && quotaRetries < 2) {
         const configured = Number(process.env.SKYDIVE_QUOTA_RETRY_MS)
         const base = Number.isFinite(configured) && configured >= 0 ? configured : 10000
-        const wait = base * (quotaRetries + 1)
-        if (performance.now() + wait < expiresAt) {
+        const wait = Math.max(base * (quotaRetries + 1), retryAfterMs(res))
+        // Node converts oversized timer delays into 1 ms. Never retry early.
+        if (wait <= 2_147_483_647 && performance.now() + wait < expiresAt) {
           quotaRetries++
           void discardErrorBody(res)
           finish()
           await delay(wait, signal)
+          signal.throwIfAborted()
+          if (performance.now() >= expiresAt) return { res }
           return await request(stream)
         }
       }
