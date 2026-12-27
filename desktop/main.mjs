@@ -742,7 +742,14 @@ function recentImage(signal, compact = false, after = -Infinity) {
     : image(signal, compact)
 }
 function startStream(turn) {
-  if (control && session.config.continuous && !session.config.axTree) stream.start(turn, !session.config.localOcr)
+  if (!control || !session.config.continuous || session.config.axTree) return
+  const flow = session.controller && session.task?.flow
+  // After muting, the confirmed task can keep working without its speech turn.
+  // Do not replace its current lease (and abort a reader) on the next phase.
+  if (!turn && flow?.ended && flow.finalText && !flow.closed) {
+    if (stream.active && stream.ownsFlow(flow)) return
+    stream.start(flow, !session.config.localOcr)
+  } else stream.start(turn, !session.config.localOcr)
 }
 const fingerprint = (value) => digest(JSON.stringify(value))
 
@@ -3377,6 +3384,8 @@ function setLiveScreenShare(options = {}) {
   return formatLiveState(st.provider || (live === openaiRealtime ? 'openai' : 'gemini'), st)
 }
 
+const mutedFinalFlows = new WeakSet()
+
 function stopMic(reason = 'mic-stop') {
   voiceTest.stop()
   testingMic = false
@@ -3387,14 +3396,24 @@ function stopMic(reason = 'mic-stop') {
   ptt.cancel(reason)
   void globalPttController?.cancel(reason, pttId)
   targets.clear()
-  stream.stop()
-  if (session.task?.flow && typeof session.task.flow === 'object' && session.controller) {
+  const flow = session.task?.flow
+  const preserveFinalFlow = (reason === 'ipc-stop' || reason === 'tray-stop-voice') &&
+    session.controller && !session.controller.signal.aborted &&
+    !session.voiceHold && !turns.acoustic && flow?.ended && flow.finalText && !flow.closed &&
+    (turns.current
+      ? turns.current.committed && !turns.current.interrupted && flow === turns.current.flow
+      : !mic && mutedFinalFlows.has(flow))
+  if (preserveFinalFlow) mutedFinalFlows.add(flow)
+  // Keep only the active, committed task's visual lease. Stopping an unrelated
+  // or speculative lease still revokes its capture. Audio is always stopped.
+  if (!preserveFinalFlow || !stream.ownsFlow(flow)) stream.stop()
+  if (!preserveFinalFlow && session.task?.flow && typeof session.task.flow === 'object' && session.controller) {
     if (reason === 'mic-restart' || session.voiceHold) session.takeOver()
     else session.stop()
   }
   voiceReadiness.stop(reason)
   stableFinal.reset(reason)
-  turns.reset()
+  turns.reset(preserveFinalFlow)
   mic = false
   openedMicAt = -Infinity
   onset = null

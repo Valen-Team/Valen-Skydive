@@ -34,6 +34,13 @@ export class VisualStream {
     return false
   }
 
+  // The speculative owner is the spoken turn; a detached confirmed task
+  // may subsequently own the same lease directly through its flow.
+  ownsFlow(flow) {
+    const owner = this.#run?.owner
+    return Boolean(flow && (owner === flow || owner?.flow === flow))
+  }
+
   start(owner, compact = false) {
     if (this.active && this.#run.owner === owner && this.#run.compact === compact) return
     this.#begin(owner, compact, Symbol())
