@@ -488,6 +488,25 @@ test('end-to-end temp input -> preview -> reopen verify -> Save As copy -> open 
   assert.equal(openRes.opened, true)
   assert.deepEqual(opened, [realpathSync(destCsv)])
   await assert.rejects(() => service.openResult({ path: srcCsv }), (err) => err.code === 'OUT_OF_BOUNDS')
+
+  // Removing an unrelated file keeps the staged copy; removing its source
+  // invalidates approval and must not write another copy.
+  const otherCsv = join(temp, 'other.csv')
+  copyFileSync(FIXTURE_CSV, otherCsv)
+  const { added: other } = await service.registerFiles([otherCsv])
+  const pending = await service.runCommand({
+    module: 'sheet', operation: 'sort', handles: [handle], options: { column: '总价', order: 'asc' }, outputExt: '.csv',
+  })
+  service.removeFile(other[0].handle)
+  assert.equal(service.getPreview().runId, pending.runId)
+  service.removeFile(handle)
+  assert.equal(service.getPreview(), null)
+  const removedDest = join(temp, 'removed-source-copy.csv')
+  await assert.rejects(service.commitPreview({
+    runId: pending.runId, revision: pending.revision, destination: removedDest,
+  }), { code: 'NO_PENDING_PREVIEW' })
+  assert.equal(existsSync(removedDest), false)
+  assert.equal(readFileSync(srcCsv, 'utf8'), originalContent)
 })
 
 test('multi-output split dispatches multiple runner invocations and saves all parts without clobbering', async (t) => {
@@ -792,4 +811,163 @@ test('ui/document-tools.mjs bundles for browser and wires pick -> run -> preview
 
   mounted.dispose()
   assert.equal(root.children.length, 0)
+})
+
+
+function documentPreviewFixture(t, respond, { readOnly = false } = {}) {
+  const doc = makeFakeDom()
+  const root = doc.createElement('div')
+  doc.body.append(root)
+  const files = [
+    { handle: 'doc_1', name: 'source.csv', kind: 'sheet', size: 42 },
+    { handle: 'doc_2', name: 'other.csv', kind: 'sheet', size: 42 },
+  ]
+  const preview = {
+    runId: 'docrun_fixture',
+    revision: 1,
+    module: 'sheet',
+    operation: 'sort',
+    readOnly,
+    canSave: !readOnly,
+    handles: ['doc_1'],
+    result: { summary: 'Fixture', preview: { sample: ['placeholder only'] } },
+    outputs: [],
+  }
+  const runtime = { installed: true, enabled: true, status: 'ready' }
+  const mounted = mountDocumentTools(root, {
+    autoCheck: false,
+    t: (_zh, en) => en,
+    call: respond,
+  })
+  t.after(() => mounted.dispose())
+  mounted.update({ runtime, files, preview })
+  const button = (label) => root.findAll((node) => node.tagName === 'BUTTON').find((b) => b.textContent.includes(label))
+  const markerVisible = () => root.findAll((node) => node.tagName === 'PRE').some((node) => node.textContent.includes('placeholder only'))
+  const assertCleared = () => {
+    assert.equal(markerVisible(), false)
+    assert.equal(button('Approve').disabled, true)
+    assert.equal(button('Discard').disabled, true)
+  }
+  return { mounted, root, files, preview, runtime, button, markerVisible, assertCleared }
+}
+
+test('document preview disappears after its source is removed, but not after an unrelated file is removed', async (t) => {
+  const f = documentPreviewFixture(t, async (action, { handle }) => {
+    assert.equal(action, 'removeFile')
+    return { removed: true, files: handle === 'doc_2' ? [f.files[0]] : [] }
+  })
+  const removeButtons = () => f.root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === 'Remove')
+  await removeButtons()[1].onclick()
+  assert.equal(f.markerVisible(), true)
+  assert.equal(f.button('Approve').disabled, false)
+  await removeButtons()[0].onclick()
+  f.assertCleared()
+})
+
+test('clearing files removes the read-only preview and its displayed content', async (t) => {
+  const f = documentPreviewFixture(t, async (action) => {
+    assert.equal(action, 'clearFiles')
+    return { files: [] }
+  }, { readOnly: true })
+  assert.equal(f.markerVisible(), true)
+  await f.button('Clear').onclick()
+  f.assertCleared()
+})
+
+test('document status null is authoritative and removes stale preview content', async (t) => {
+  const f = documentPreviewFixture(t, async (action) => {
+    assert.equal(action, 'status')
+    return { runtime: f.runtime, files: [], preview: null, savedPaths: [] }
+  })
+  await f.mounted.refresh()
+  f.assertCleared()
+})
+
+test('a status response captured during removal cannot resurrect a discarded document preview', async (t) => {
+  const remove = Promise.withResolvers()
+  const status = Promise.withResolvers()
+  const f = documentPreviewFixture(t, (action) => {
+    if (action === 'removeFile') return remove.promise
+    if (action === 'status') return status.promise
+    assert.fail('Unexpected action: ' + action)
+  })
+  const removal = f.button('Remove').onclick()
+  const refresh = f.mounted.refresh()
+  remove.resolve({ removed: true, files: [f.files[1]] })
+  await removal
+  f.assertCleared()
+  assert.equal(f.button('Run & Preview').disabled, true)
+  status.resolve({ runtime: f.runtime, files: f.files, preview: f.preview, savedPaths: [] })
+  await refresh
+  f.assertCleared()
+  assert.equal(f.button('Run & Preview').disabled, false)
+})
+
+test('late status replies cannot overwrite the latest document preview state', async (t) => {
+  const oldStatus = Promise.withResolvers()
+  const newStatus = Promise.withResolvers()
+  let calls = 0
+  const f = documentPreviewFixture(t, (action) => {
+    assert.equal(action, 'status')
+    return ++calls === 1 ? oldStatus.promise : newStatus.promise
+  })
+  const oldRefresh = f.mounted.refresh()
+  const newRefresh = f.mounted.refresh()
+  newStatus.resolve({ runtime: f.runtime, files: [], preview: null, savedPaths: [] })
+  await newRefresh
+  oldStatus.resolve({ runtime: f.runtime, files: f.files, preview: f.preview, savedPaths: [] })
+  await oldRefresh
+  f.assertCleared()
+})
+
+test('a late document run reply cannot display preview data after cancellation', async (t) => {
+  const run = Promise.withResolvers()
+  const f = documentPreviewFixture(t, (action) => {
+    if (action === 'run') return run.promise
+    if (action === 'cancel') return { cancelled: true }
+    assert.fail('Unexpected action: ' + action)
+  })
+  f.button('Run & Preview').onclick()
+  await f.button('Cancel').onclick()
+  f.assertCleared()
+  run.resolve(f.preview)
+  await new Promise((resolve) => setImmediate(resolve))
+  f.assertCleared()
+})
+
+test('a status response captured during Save As cannot restore the saved document preview or lose the new copy', async (t) => {
+  const save = Promise.withResolvers()
+  const status = Promise.withResolvers()
+  const path = '/tmp/fixture-saved.csv'
+  const f = documentPreviewFixture(t, (action) => {
+    if (action === 'saveCopy') return save.promise
+    if (action === 'status') return status.promise
+    assert.fail('Unexpected action: ' + action)
+  })
+  const saving = f.button('Approve').onclick()
+  const refresh = f.mounted.refresh()
+  save.resolve({ saved: true, paths: [path], primaryPath: path })
+  await saving
+  f.assertCleared()
+  status.resolve({ runtime: f.runtime, files: f.files, preview: f.preview, savedPaths: [] })
+  await refresh
+  f.assertCleared()
+  assert.ok(f.root.findAll((node) => node.textContent === path).length)
+})
+
+test('a successful Save As reply is recorded even if cancellation already cleared the preview', async (t) => {
+  const save = Promise.withResolvers()
+  const path = '/tmp/fixture-saved.csv'
+  const f = documentPreviewFixture(t, (action) => {
+    if (action === 'saveCopy') return save.promise
+    if (action === 'cancel') return { cancelled: true }
+    assert.fail('Unexpected action: ' + action)
+  })
+  const saving = f.button('Approve').onclick()
+  await f.button('Cancel').onclick()
+  f.assertCleared()
+  save.resolve({ saved: true, paths: [path], primaryPath: path })
+  await saving
+  f.assertCleared()
+  assert.ok(f.root.findAll((node) => node.textContent === path).length)
 })
