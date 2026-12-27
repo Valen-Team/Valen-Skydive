@@ -66,10 +66,12 @@ function explicitRequest(command) {
     const target = command.toLowerCase().replace(/^\w+ (?:a |the )?(?:new )?/, '').split(' ', 1)[0]
     return verb === 'take' ? target === 'screenshot' : ['folder', 'file', 'document'].includes(target)
   }
-  const [first, ...rest] = command.split(', ')
-  const target = goalPtEs.exec(first)?.[1].trim()
-  // Every other clause must be a request too: "clique em Salvar, desisti" is not.
-  if (target) return rest.every((clause) => goalPtEs.test(clause) && !notRequestPtEs.test(clause)) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(target)
+  const parts = command.split(', ')
+  // Every clause must be a complete request, not just the first.
+  if (goalPtEs.test(parts[0])) return parts.every((clause) => {
+    const target = goalPtEs.exec(clause)?.[1].trim()
+    return !!target && !unfinished(clause) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(clause)
+  })
   if (voicePreview(command)) return true
   // Reuse the offline grammar for gestures, coordinates and key sequences.
   // Live never dispatches the resulting plan.
@@ -87,6 +89,12 @@ function spokenQuestion(part, index) {
   const subject = part.replace(/^(?:tell me |告诉我|(?:please )?do not )/i, '')
     .replace(/^((?:search(?: for)? |look up |type |(?:在\S+框)?(?:输入|搜索|查找)\s*))(?:what|which|where|who|how)(?= \S)/i, '$1""')
     .replace(/^((?:在\S+框)?(?:输入|搜索|查找)\s*)什么是(?=\s*\S)|^(输入\s*)(?:为什么|怎么)(?=\S)/, '$1$2""')
+  // Bare question tails after an action can lose their punctuation. Do not
+  // mistake a search term, dictated value or relative target for a question.
+  const ptEsTarget = goalPtEs.exec(subject)?.[1].trim()
+  const ptEsValue = /^(?:pesquis(?:a|e|ar)|procur(?:a|e|ar)|busc(?:a|á|ar)|busque|digit(?:a|e|ar)|escrev(?:a|e|er)|escrib(?:e|í|a|ir)) /iu.test(subject)
+  if (ptEsTarget && !ptEsValue &&
+      / (?:o que aconteceu|qu[eé] (?:pas[óo]|hiciste)|(?<! que )voc[eê] (?:abriu|clicou|fechou))$/iu.test(ptEsTarget)) return true
   if (questionKind(subject) || /啥|哪[里儿项]|第几|还是|对吧|(?:对不对|了吧|[哪谁][啊呀]?)$/.test(subject)) return true
   // ASR often drops the break before a follow-up ("Click Save did it work").
   const words = subject.toLowerCase().match(/[a-z]+/g) ?? []
@@ -136,7 +144,13 @@ function classifySpeech(text, paused, { final = false } = {}) {
   // is an imperative. Only strip its ending when there is such a wrapper.
   const phrase = text.trim().replace(/\s+/g, ' ')
     .replace(/^(?:wait\b|hold on\b|actually\b|等等|等一下|不对)[\s,，.。!！…]*/i, '')
-  const body = phrase.replace(/^(?:(?:can|could|would|will) you |¿?(?:puedes|pod[eé]s|podrías) (?:hacer )?|(?:voc[eê] )?(?:pode|poderia) |你?(?:可不可以|能不能|能否|可以|能))/i, '')
+  const withoutCourtesy = phrase.replace(/^por favor[ ,]+/i, '')
+  const withoutModal = withoutCourtesy.replace(/^(?:(?:can|could|would|will) you |¿?(?:puedes|pod[eé]s|podrías) (?:hacer )?|(?:voc[eê] )?(?:pode|poderia) |你?(?:可不可以|能不能|能否|可以|能))/i, '')
+  // Courtesy alone is not a modal request: "por favor, clicar abre o menu?"
+  // is still an information question, not authorization to click.
+  if (withoutModal === withoutCourtesy && /[?？]$/.test(phrase) &&
+      (/^por favor[ ,]+/i.test(phrase) || / por favor[?？]$/i.test(phrase))) return 'question'
+  const body = withoutModal
     .replace(/^(?:please[ ,]+|por favor[ ,]+|help me |请你?|麻烦你?)?(?:帮我)?\s*/i, '')
     .replace(/(?:,? please|,? por favor|好吗|可以吗)[?？.!。！]?$/i, '')
   // Preserve a spoken key for validation by planLocal before masking
@@ -168,7 +182,7 @@ function classifySpeech(text, paused, { final = false } = {}) {
     return
   }
   // "Clique no botão" is "click on the button", not a refusal.
-  const spoken = command.replace(/^((?:cli(?:que|ca|car)|to(?:que|ca|car)) )no (?=\S)/i, '$1em ')
+  const spoken = command.replace(/(^|, )((?:cli(?:que|ca|car)|to(?:que|ca|car)) )no (?=\S)/gi, '$1$2em ')
   if (vetoSpeech(spoken) || !explicitRequest(spoken)) return
   return selection || goal !== command ? 'correction' : 'request'
 }

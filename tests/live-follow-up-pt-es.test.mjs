@@ -44,3 +44,34 @@ test('Portuguese and Spanish questions, reports and withdrawals stay read-only',
     'Abre la calculadora o la cierro', 'Abre la calculadora verdad', 'Ya abrió la calculadora', 'Abre la calculadora, mejor no',
   ]) assert.equal(readOnlyAfterInterruption(text), true, text)
 })
+
+test('an unfinished target in any Portuguese or Spanish clause keeps the guard read-only', () => {
+  for (const text of [
+    'Abra a agenda, feche o', 'Abra a agenda, clique em', 'Abre la agenda, cierra la',
+    'Abra a agenda, feche', 'Abre la agenda, haz clic en',
+    'Abra a agenda, clique no botão e', 'Abra a agenda, feche o, clique em Salvar',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
+test('questions following an action request without ASR punctuation stay read-only', () => {
+  for (const text of [
+    'Abra a agenda o que aconteceu', 'Abre la agenda qué pasó', 'Abra a agenda você abriu',
+    'Clique em Salvar você clicou', 'Abre la ventana qué hiciste',
+    'Por favor clicar abre o menu?', 'Clicar abre o menu, por favor?',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
+
+test('compound and polite commands still qualify, with quoted questions or withdrawals as literal text', () => {
+  for (const text of [
+    'Clique no botão, clique no campo', 'Clica no botão, clica no campo',
+    'Por favor, pode abrir a janela?', 'Pode abrir a agenda, por favor?',
+    'Clique em Salvar, feche a janela', 'Abra o arquivo que você abriu',
+    'Pesquise como fazer pão', 'Pesquise o que aconteceu na votação',
+    'Pesquise "por que a água ferve?"', 'Digite "não abra a agenda"', 'Clique no botão "Não"',
+  ]) assert.equal(readOnlyAfterInterruption(text), false, text)
+  for (const text of [
+    'Clique no botão, clique no', 'Clique no botão, não clique no campo',
+    'Clique no botão, clique no campo, não', 'Clique no botão, clique no campo?',
+    'Por favor, pode abrir a janela se der?',
+  ]) assert.equal(readOnlyAfterInterruption(text), true, text)
+})
