@@ -290,6 +290,11 @@ function windowReader(koffi, display, root) {
         if (!koffi.decode(pos, 1, 'uint8_t')) return null
         parent = koffi.decode(pos, 8, 'uint32_t')
         if (parent === id) return id
+        if (id == null && parent) {
+          // Skip window-manager frames and bind to the first owning client.
+          const pid = focusPid(parent)
+          if (pid) return pid === process.pid ? null : parent
+        }
       } finally {
         koffi.free(pos)
       }
@@ -760,6 +765,7 @@ export function openX11({ clipboard, screen }, display, api = x11Api()) {
         return { panel: false, external: null }
       }
     },
+    trialTargetAt: (pos) => closed ? null : api.windowAt(toPhysical(pos)),
     trialWindowAt: (pos, id) => closed ? null : api.windowAt(toPhysical(pos), id),
     focusName: (id) => !closed && validWindow(id) && api.focusName?.(id),
     focusPid: (id) => (!closed && validWindow(id) ? (api.focusPid?.(id) ?? null) : null),

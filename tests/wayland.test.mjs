@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { Control, applyControlCapabilitiesToSettings } from '../desktop/control.mjs'
 import { snapshotWithMeta } from '../desktop/capture.mjs'
 import {
@@ -857,6 +858,18 @@ test('Wayland session detection, opt-out rollback flag, coordinate mapping, and 
   const caps = evaluateWaylandCapabilities(defaultAuthResult(), { emergencyStopAvailable: true })
   assert.equal(caps.pointerBorrowReturn, false)
   assert.equal(caps.keyboardInject, false)
+})
+
+test('PipeWire capture honors negotiated BGRA layout and rejects malformed buffers', (t) => {
+  const py = spawnSync('python3', ['--version'], { encoding: 'utf8', timeout: 5000 })
+  if (py.error || py.status !== 0) {
+    t.skip('Python unavailable')
+    return
+  }
+  const fixture = fileURLToPath(new URL('./wayland-capture.py', import.meta.url))
+  const run = spawnSync('python3', ['-B', fixture], { encoding: 'utf8', timeout: 15000 })
+  assert.equal(run.status, 0, run.error?.message || run.stderr)
+  if (run.stderr.includes('skipped=')) t.diagnostic('Native GStreamer cases skipped; packed-row tests ran')
 })
 
 test('desktop/wayland-portal.py compiles cleanly and --probe returns structured JSON on any host', () => {

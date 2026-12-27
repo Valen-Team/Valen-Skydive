@@ -2019,10 +2019,12 @@ def _op_highlight(inputs: list[Path], output: Path | None, options: dict[str, An
       _index_to_col(i + 1) for i in range(max((len(r) for r in rows), default=0))
     ]
     body = rows[header_row:] if (has_header and header_row >= 1) else rows
+    preamble = rows[:header_row - 1] if (has_header and header_row >= 1) else []
     if output.suffix.lower() == '.xlsx':
-      # Upgrade CSV to XLSX so real cell fill highlighting is written cleanly.
+      # Keep the original header row position when upgrading CSV to XLSX.
       tmp_wb_path = output
-      _write_rows_to_new_xlsx(tmp_wb_path, 'Sheet1', headers if has_header else None, body, warnings=warnings)
+      _write_rows_to_new_xlsx(tmp_wb_path, 'Sheet1', headers if has_header else None, body,
+                             warnings=warnings, preamble=preamble)
       # Re-open and apply highlight on the newly created XLSX.
       res = _apply_highlight_xlsx(tmp_wb_path, tmp_wb_path, rule_items, {**options, 'sheet': 'Sheet1'}, extra_warnings=warnings)
       return res
@@ -2046,7 +2048,7 @@ def _op_highlight(inputs: list[Path], output: Path | None, options: dict[str, An
         matched_count += 1
       padded = list(r) + [''] * max(0, len(headers) - len(r))
       out_body.append([*padded, '; '.join(tags)])
-    _write_csv_file(output, [out_headers, *out_body], delimiter=delimiter, warnings=warnings)
+    _write_csv_file(output, [*preamble, out_headers, *out_body], delimiter=delimiter, warnings=warnings)
     return make_result(
       f'CSV 异常标记完成：命中 {matched_count}/{len(body)} 行（已追加列 "{flag_col}"）',
       changes=[{'sheet': 'Sheet1', 'action': 'highlight-flag', 'matchedRows': matched_count}],
@@ -2381,6 +2383,7 @@ def _write_rows_to_new_xlsx(
   rows: list[list[Any]],
   *,
   warnings: list[str] | None = None,
+  preamble: list[list[Any]] | None = None,
 ) -> None:
   openpyxl = _load_openpyxl()
   Font = openpyxl.styles.Font
@@ -2390,6 +2393,12 @@ def _write_rows_to_new_xlsx(
   ws = wb.active
   ws.title = str(sheet_name or 'Sheet1')[:31]
   r_cur = 1
+  for row in preamble or []:
+    for c_idx, val in enumerate(row, start=1):
+      cell = ws.cell(row=r_cur, column=c_idx)
+      _write_literal_cell(cell, val, warnings, context=f'{ws.title}!{_index_to_col(c_idx)}{r_cur}')
+    r_cur += 1
+
   if headers:
     header_fill = PatternFill('solid', fgColor=_HEADER_FILL, start_color=_HEADER_FILL, end_color=_HEADER_FILL)
     header_font = Font(bold=True, color=_HEADER_FONT)

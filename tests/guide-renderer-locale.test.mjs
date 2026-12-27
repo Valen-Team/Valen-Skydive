@@ -35,6 +35,19 @@ for (const strings of languages) {
     assert.equal(f.fx.counts.observe, 1, 'selection suggestions must not capture the screen')
   })
 
+  for (const native of [false, true]) {
+    test(`practice suggestions keep ${locale} (native=${native})`, async () => {
+      const f = await guideRenderer({ locale, native, desktop: false })
+      f.toggle()
+      f.button('suggestWindow').dispatch('click')
+      await f.settle()
+      assert.equal(f.ui.getState().status, 'suggestions')
+      assert.equal(f.ui.getState().language, lang)
+      assert.equal(f.button('suggestWindow').textContent, button)
+      assert.equal(f.requests.length, 0)
+    })
+  }
+
   test('tray suggestions honor ' + locale, async () => {
     const f = await guideRenderer({ locale })
     const item = f.tray().find((item) => item.id === 'oneShotGuideSuggestWindow')
@@ -46,7 +59,6 @@ for (const strings of languages) {
     assert.match(f.requests[0].prompt, new RegExp('suggestions in ' + name))
   })
 }
-
 
 test('an IPC request without an explicit locale falls back to the booted UI language', async () => {
   const f = await guideRenderer({ locale: 'pt-BR', osLocale: 'zh-CN' })

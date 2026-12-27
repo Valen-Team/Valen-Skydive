@@ -437,19 +437,49 @@ export function mountDocumentTools(root, callbacks = {}) {
     statusLine.textContent = state.error || state.statusMessage || ''
   }
 
+  let pendingActions = 0
+  let pendingChanges = 0
+  let changeRevision = 0
+  let statusRevision = 0
+
+  function recordSavedCopy(result) {
+    const newPaths = Array.isArray(result.paths) ? result.paths : result.primaryPath ? [result.primaryPath] : []
+    state.savedPaths = [...new Set([...state.savedPaths, ...newPaths])]
+    callbacks.onSaved?.(result)
+  }
+
   async function runAction(action, payload = {}) {
     if (disposed) return null
-    state.error = ''
-    if (action !== 'cancel') state.busy = true
-    state.statusMessage = action === 'run' ? t('正在本地临时目录执行并核对…', 'Running in local temp workspace…') : ''
+    const checking = action === 'status'
+    const change = checking ? changeRevision : ++changeRevision
+    const status = checking ? ++statusRevision : null
+    const overlappingChange = checking && pendingChanges > 0
+    const current = () => change === changeRevision &&
+      (!checking || (!overlappingChange && status === statusRevision))
+    if (!checking) pendingChanges++
+    pendingActions++
+    state.busy = true
+    if (current()) {
+      state.error = ''
+      state.statusMessage = action === 'run' ? t('正在本地临时目录执行并核对…', 'Running in local temp workspace…') : ''
+    }
     render()
     try {
       const result = await invoke(action, payload)
       if (disposed) return null
+      // A refresh taken during an edit, or a reply to an already cancelled
+      // operation, cannot bring an obsolete document preview back.
+      if (!current()) {
+        if (action === 'saveCopy' && result?.saved) {
+          recordSavedCopy(result) // The copy exists even if cancellation arrived first.
+          callbacks.onChange?.({ ...state })
+        }
+        return null
+      }
       if (action === 'status' && result) {
         state.runtime = result.runtime ?? state.runtime
         state.files = Array.isArray(result.files) ? result.files : state.files
-        state.preview = result.preview ?? state.preview
+        if (Object.hasOwn(result, 'preview')) state.preview = result.preview
         state.savedPaths = Array.isArray(result.savedPaths) ? result.savedPaths : state.savedPaths
       } else if (action === 'install' || action === 'importOffline') {
         if (result?.status) state.runtime = result.status
@@ -465,6 +495,10 @@ export function mountDocumentTools(root, callbacks = {}) {
               : t('运行环境已启用', 'Runtime enabled')
       } else if (action === 'pickFiles' || action === 'removeFile' || action === 'clearFiles') {
         if (Array.isArray(result?.files)) state.files = result.files
+        const selected = new Set(state.files.map((file) => file.handle))
+        if (action === 'clearFiles' || state.preview?.handles?.some((handle) => !selected.has(handle))) {
+          state.preview = null
+        }
       } else if (action === 'run') {
         state.preview = result
         state.statusMessage = result?.readOnly
@@ -476,10 +510,8 @@ export function mountDocumentTools(root, callbacks = {}) {
       } else if (action === 'saveCopy') {
         if (result?.saved) {
           state.preview = null
-          const newPaths = Array.isArray(result.paths) ? result.paths : result.primaryPath ? [result.primaryPath] : []
-          state.savedPaths = [...new Set([...state.savedPaths, ...newPaths])]
           state.statusMessage = t('已另存新副本，原件未改动', 'Saved new copy; original untouched')
-          callbacks.onSaved?.(result)
+          recordSavedCopy(result)
         } else if (result?.cancelled) {
           state.statusMessage = t('已取消另存', 'Save cancelled')
         }
@@ -489,11 +521,14 @@ export function mountDocumentTools(root, callbacks = {}) {
       callbacks.onChange?.({ ...state })
       return result
     } catch (error) {
-      state.error = error?.message || String(error)
-      callbacks.onError?.(error)
+      if (current() && !disposed) {
+        state.error = error?.message || String(error)
+        callbacks.onError?.(error)
+      }
       return null
     } finally {
-      state.busy = false
+      if (!checking) pendingChanges--
+      state.busy = --pendingActions > 0
       render()
     }
   }

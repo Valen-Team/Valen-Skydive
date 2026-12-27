@@ -515,8 +515,6 @@ export function mountOneShotGuide(root, callbacks = {}) {
     selectionBtn.title = current.hasSelection ? '' : L.noSelectionHint
 
     resumeBtn.hidden = !(current.status === 'paused' && current.resumable)
-    // In narrowed capsule mode, control/read-only state and Stop button stay visible whenever active.
-    stopBtn.hidden = !active && !['error', 'exited', 'complete'].includes(current.status)
 
     goalForm.hidden = !goalOpen || active
 

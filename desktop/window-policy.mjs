@@ -60,8 +60,12 @@ export function shortcutCandidates(platform = process.platform) {
   }
 }
 
-// Guide-only drivers never poll the keyboard. Own Escape only while guiding
-// and never unregister an accelerator another feature already owns.
+// Keep Escape available for the second press until the user leaves guide mode.
+export function needsGuideEscape(control, config, walkthrough) {
+  return Boolean(control && !control.capabilities.keyState &&
+    (config.guide || (walkthrough?.active && !walkthrough.paused)))
+}
+
 export function createGuideEscape(globalShortcut, escape) {
   let registered = false
   return (active) => {
