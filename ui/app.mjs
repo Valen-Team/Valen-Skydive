@@ -3237,6 +3237,8 @@ function refreshLive() {
   pill.dataset.speaking = String(speaking)
   pill.dataset.paused = String(livePaused)
   renderLivePaused()
+  // Voice ownership can change even when there is no paused task to render.
+  if (!livePaused) syncCapsuleAndCompanion()
 }
 
 function isLivePaused() {
@@ -5267,54 +5269,57 @@ $('mic').onclick = () => {
   }
   listen()
 }
-$('mic').addEventListener('pointerdown', (e) => {
-  if (!native || voiceTriggerMode !== 'ptt' || e.button !== 0 || $('mic').disabled) return
-  if (globalPttState === 'starting' || globalPttState === 'holding') {
-    e.preventDefault()
-    void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
-    return
-  }
-  if (micOn && !pttController.isActive()) {
-    e.preventDefault()
-    call('mic', false)
-    return
-  }
-  e.preventDefault()
-  try {
-    $('mic').setPointerCapture?.(e.pointerId)
-  } catch {}
-  void pttController.start('pointer', e.pointerId)
-})
-$('mic').addEventListener('pointerup', (e) => {
-  if (pttController.triggerKind() === 'pointer') {
-    e.preventDefault()
-    void pttController.release('pointer', e.pointerId)
-  }
-})
-$('mic').addEventListener('pointercancel', () => {
-  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-cancel')
-})
-$('mic').addEventListener('lostpointercapture', () => {
-  if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-capture-lost')
-})
-$('mic').addEventListener('pointermove', (e) => {
-  if (pttController.triggerKind() === 'pointer') pttController.handlePointerMove(e.buttons)
-})
-$('mic').addEventListener('keydown', (e) => {
-  if (!native || voiceTriggerMode !== 'ptt' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('mic').disabled) return
-  if (e.code === 'Space' || e.code === 'Enter') {
-    e.preventDefault()
+function bindPttEvents(button, canStart = () => true) {
+  button.addEventListener('pointerdown', (e) => {
+    if (button.disabled || !canStart() || !native || voiceTriggerMode !== 'ptt' || e.button !== 0 || $('mic').disabled) return
     if (globalPttState === 'starting' || globalPttState === 'holding') {
+      e.preventDefault()
       void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
       return
     }
     if (micOn && !pttController.isActive()) {
+      e.preventDefault()
       call('mic', false)
       return
     }
-    void pttController.start('key', e.code)
-  }
-})
+    e.preventDefault()
+    try {
+      button.setPointerCapture?.(e.pointerId)
+    } catch {}
+    void pttController.start('pointer', e.pointerId)
+  })
+  button.addEventListener('pointerup', (e) => {
+    if (pttController.triggerKind() === 'pointer') {
+      e.preventDefault()
+      void pttController.release('pointer', e.pointerId)
+    }
+  })
+  button.addEventListener('pointercancel', () => {
+    if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-cancel')
+  })
+  button.addEventListener('lostpointercapture', () => {
+    if (pttController.triggerKind() === 'pointer') void pttController.cancel('pointer-capture-lost')
+  })
+  button.addEventListener('pointermove', (e) => {
+    if (pttController.triggerKind() === 'pointer') pttController.handlePointerMove(e.buttons)
+  })
+  button.addEventListener('keydown', (e) => {
+    if (button.disabled || !canStart() || !native || voiceTriggerMode !== 'ptt' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('mic').disabled) return
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault()
+      if (globalPttState === 'starting' || globalPttState === 'holding') {
+        void call('globalPttEvent', { action: 'cancel', pttId: activeGlobalPttId, reason: 'mic-button' }).catch(() => {})
+        return
+      }
+      if (micOn && !pttController.isActive()) {
+        call('mic', false)
+        return
+      }
+      void pttController.start('key', e.code)
+    }
+  })
+}
+bindPttEvents($('mic'))
 $('leave').onclick = () => call('exit')
 for (const id of ['quit', 'minimize', 'maximize']) $(id).onclick = () => call(id)
 for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
@@ -5434,6 +5439,10 @@ function setShellMode(mode, { fromHost = false } = {}) {
 
 function syncCapsuleAndCompanion() {
   const st = lastRenderedState || { phase }
+  const livePaused = isLivePaused()
+  const resumeControl = $(livePaused ? 'liveContinue' : 'resume')
+  const reviseControl = $(livePaused ? 'liveRevise' : 'revise')
+  const liveConnected = liveState.ready || liveState.state === 'connecting'
   capsuleShellUi?.update?.({
     phase: st.phase || phase,
     id: st.id,
@@ -5442,7 +5451,9 @@ function syncCapsuleAndCompanion() {
     messageReview: st.messageReview,
     backgroundApproval: st.backgroundApproval,
     countdownMs: st.countdownMs,
-    canRevise: st.canRevise,
+    uncertain: st.uncertain,
+    canResume: !resumeControl.hidden && !resumeControl.disabled,
+    canRevise: !reviseControl.hidden && !reviseControl.disabled,
     desktop: cfg.desktop,
     guide: cfg.guide,
     scope: $('scope')?.textContent || '',
@@ -5451,6 +5462,9 @@ function syncCapsuleAndCompanion() {
     globalPttState,
     partialTranscript,
     liveState,
+    micLabel: liveConnected ? pick('Disconnect Live', '断开实时语音', 'Desconectar Live') : $('mic').title,
+    micDisabled: liveBusy || (liveConnected ? $('liveVoiceToggle').disabled : $('mic').disabled),
+    micBusy: $('mic').getAttribute('aria-busy') === 'true' || liveBusy,
     language: lang,
     existingReviewEl: $('review'),
   })
@@ -5916,12 +5930,27 @@ function initIntegratedWidgets() {
     capsuleShellUi = mountCapsule(
       $('capsuleHost'),
       {
-        onMicToggle: () => $('mic').click(),
-        onStop: () => $('stop').click(),
+        onMicToggle: () => {
+          if (liveState.ready || liveState.state === 'connecting') $('liveVoiceToggle').click()
+          else $('mic').click()
+        },
+        onStop: (reason) => {
+          // The document-level Escape handler cancels PTT without stopping the task.
+          if (reason === 'escape' && (pttController.isActive() || globalPttState !== 'idle')) return
+          $('stop').click()
+        },
         onApprove: () => $('allow').click(),
         onDeny: () => $('deny').click(),
-        onResume: () => $('resume').click(),
-        onRevise: () => $('revise').click(),
+        onResume: () => {
+          const button = $(isLivePaused() ? 'liveContinue' : 'resume')
+          if (!button.hidden && !button.disabled) button.click()
+        },
+        onRevise: () => {
+          const button = $(isLivePaused() ? 'liveRevise' : 'revise')
+          if (button.hidden || button.disabled) return
+          setShellMode('panel')
+          button.click()
+        },
         onToggleMode: (mode) => setShellMode(mode),
         onHideToTray: () => setShellMode('tray'),
         onLayoutNeed: ({ mode, popoverOpen, height }) => {
@@ -5939,6 +5968,7 @@ function initIntegratedWidgets() {
         existingReviewEl: $('review'),
       },
     )
+    bindPttEvents(capsuleShellUi.elements.micBtn, () => !liveState.ready && liveState.state !== 'connecting')
   }
   for (const id of ['narrowCapsule', 'studioCapsuleBtn', 'settingsCapsuleToggle']) {
     if ($(id)) {
