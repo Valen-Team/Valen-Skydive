@@ -125,6 +125,76 @@ def _create_500_row_workbook(dest: Path) -> dict[str, dict]:
 
 
 class SheetToolTests(unittest.TestCase):
+  def test_sort_and_summary_reject_columns_outside_csv_table(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src, out = Path(tmp) / 'values.csv', Path(tmp) / 'sorted.csv'
+      src.write_text('Item,Value\nB,20\nA,12\n', encoding='utf-8')
+      for selector in ('Z', 3, '3', 0, -1):
+        for op, options in [('sort', {'column': selector}), ('sort', {'by': ['Item', selector]}),
+                            ('summarize', {'columns': selector}), ('summarize', {'groupBy': selector})]:
+          with self.subTest(selector=selector, op=op, options=options):
+            out.unlink(missing_ok=True)
+            with self.assertRaises(DocumentToolError) as err:
+              sheet.run(op, [src], out if op == 'sort' else None, options)
+            self.assertEqual(err.exception.code, 'INVALID_OPTIONS')
+            self.assertFalse(out.exists())
+      for selector in ('Value', 'value', 2, '2', 'B'):
+        with self.subTest(selector=selector):
+          result = sheet.run('summarize', [src], None, {'columns': selector})
+          self.assertEqual(result['preview']['stats']['Value']['sum'], 32)
+
+      # String headers take precedence over A1 and numeric notation.
+      src.write_text('Z,99\na,10\nb,20\n', encoding='utf-8')
+      for selector, header in [('Z', 'Z'), ('99', '99')]:
+        stats = sheet.run('summarize', [src], None, {'columns': selector})['preview']['stats']
+        self.assertEqual(list(stats), [header])
+
+  def test_csv_boolean_selector_cannot_match_a_string_header(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src, out = Path(tmp) / 'flags.csv', Path(tmp) / 'out.csv'
+      src.write_text('True,False\n1,8\n2,5\n', encoding='utf-8')
+      for flag in (False, True):
+        with self.subTest(flag=flag):
+          with self.assertRaises(DocumentToolError) as err:
+            sheet.run('sort', [src], out, {'column': flag})
+          self.assertEqual(err.exception.code, 'INVALID_OPTIONS')
+          self.assertFalse(out.exists())
+          with self.assertRaises(DocumentToolError):
+            sheet.run('summarize', [src], None, {'columns': [flag]})
+      for header, expected in [('True', 3), ('False', 13)]:
+        stats = sheet.run('summarize', [src], None, {'columns': header})['preview']['stats']
+        self.assertEqual(stats[header]['sum'], expected)
+
+  def test_sort_and_summary_use_absolute_columns_in_selected_xlsx_range(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src, out = Path(tmp) / 'values.xlsx', Path(tmp) / 'sorted.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Ignore', 'Item', 'Value'), (1, 'B', 20), (2, 'A', 12)]:
+        wb.active.append(row)
+      wb.save(src)
+      wb.close()
+      opts = {'range': 'B1:C3'}
+      for selector in ('A', 1, 'D', 4):
+        for op in ('sort', 'summarize'):
+          with self.subTest(selector=selector, op=op):
+            out.unlink(missing_ok=True)
+            with self.assertRaises(DocumentToolError) as err:
+              sheet.run(op, [src], out if op == 'sort' else None,
+                        {**opts, 'column' if op == 'sort' else 'columns': selector})
+            self.assertEqual(err.exception.code, 'INVALID_OPTIONS')
+            self.assertFalse(out.exists())
+      for selector in ('C', '3', 3, 'Value'):
+        with self.subTest(selector=selector):
+          summary = sheet.run('summarize', [src], None, {**opts, 'columns': selector, 'groupBy': 'B'})
+          self.assertEqual(summary['preview']['groups']['A']['stats']['Value']['sum'], 12)
+      out.unlink(missing_ok=True)
+      sheet.run('sort', [src], out, {**opts, 'column': 'C'})
+      wb = openpyxl.load_workbook(out)
+      try:
+        self.assertEqual(list(wb.active.values)[1:], [(1, 'A', 12), (2, 'B', 20)])
+      finally:
+        wb.close()
+
   def test_csv_sort_and_filter_to_xlsx_keep_preamble_and_staged_table_bounds(self):
     with tempfile.TemporaryDirectory() as tmp:
       base = Path(tmp)

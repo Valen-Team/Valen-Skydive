@@ -670,11 +670,16 @@ def _resolve_column_index(column_spec: Any, headers: list[str], min_col: int = 1
   """Resolve a column header name (Unicode/Chinese supported), A1 letter, or 1-based index to absolute 1-based col."""
   if column_spec is None or column_spec == '':
     raise DocumentToolError('INVALID_OPTIONS', '缺少列标识 column')
+
+  def checked(idx: int) -> int:
+    if idx < 1 or (max_col is not None and not min_col <= idx <= max_col):
+      raise DocumentToolError('INVALID_OPTIONS', f'列 {column_spec} 超出数据范围')
+    return idx
+
+  if isinstance(column_spec, bool):
+    raise DocumentToolError('INVALID_OPTIONS', '列标识必须是列名、字母或正整数')
   if isinstance(column_spec, int):
-    col_idx = column_spec
-    if col_idx < 1:
-      raise DocumentToolError('INVALID_OPTIONS', f'列序号必须 >= 1: {column_spec}')
-    return col_idx
+    return checked(column_spec)
 
   raw = str(column_spec).strip()
   # 1. Exact header match
@@ -688,12 +693,14 @@ def _resolve_column_index(column_spec: Any, headers: list[str], min_col: int = 1
       return min_col + offset
   # 3. Column letter (e.g. "B", "AA")
   if re.fullmatch(r'[A-Za-z]{1,3}', raw):
-    idx = _col_to_index(raw)
-    if max_col is None or idx <= max(max_col, 16384):
-      return idx
+    return checked(_col_to_index(raw))
   # 4. Numeric string (1-based index)
-  if raw.isdigit() and int(raw) >= 1:
-    return int(raw)
+  if raw.isdecimal():
+    try:
+      idx = int(raw)
+    except ValueError as exc:
+      raise DocumentToolError('INVALID_OPTIONS', f'无效的列序号: {raw}') from exc
+    return checked(idx)
   raise DocumentToolError('INVALID_OPTIONS', f'未找到列 "{raw}"，当前表头: {", ".join(headers[:20])}')
 
 
@@ -1601,13 +1608,15 @@ def _op_summarize(inputs: list[Path], output: Path | None, options: dict[str, An
   if not inputs:
     raise DocumentToolError('INVALID_INPUT', 'summarize 需要至少一个输入文件')
   sheet_name, rng, headers, body, warnings = _load_table_for_readonly(inputs[0], options)
-  prepared_filters, logic = _prepare_filters_for_matrix(headers, body, options, min_col=1, warnings=warnings)
+  min_col = _parse_range(rng)[1] if inputs[0].suffix.lower() not in CSV_EXTENSIONS else 1
+  max_col = min_col + len(headers) - 1
+  prepared_filters, logic = _prepare_filters_for_matrix(headers, body, options, min_col=min_col, warnings=warnings)
   matched = [r for r in body if _evaluate_row_filters(r, prepared_filters, logic)] if prepared_filters else body
 
   col_indices: list[int] | None = None
-  if options.get('columns'):
+  if options.get('columns') is not None and options['columns'] != []:
     raw_cols = options['columns'] if isinstance(options['columns'], list) else [options['columns']]
-    col_indices = [_resolve_column_index(c, headers, min_col=1, max_col=len(headers)) - 1 for c in raw_cols]
+    col_indices = [_resolve_column_index(c, headers, min_col, max_col) - min_col for c in raw_cols]
 
   hints = _number_style_hints(options, headers)
   styles = {
@@ -1619,7 +1628,7 @@ def _op_summarize(inputs: list[Path], output: Path | None, options: dict[str, An
   groups: dict[str, Any] = {}
   group_col = options.get('groupBy')
   if group_col is not None:
-    g_idx = _resolve_column_index(group_col, headers, min_col=1, max_col=len(headers)) - 1
+    g_idx = _resolve_column_index(group_col, headers, min_col, max_col) - min_col
     buckets: dict[str, list[list[Any]]] = {}
     for row in matched:
       key = str(row[g_idx]).strip() if g_idx < len(row) and row[g_idx] is not None else '(空)'
@@ -1706,7 +1715,7 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
     headers = [h.strip() or _index_to_col(i + 1) for i, h in enumerate(prefix[-1])] if prefix else [
       _index_to_col(i + 1) for i in range(max((len(r) for r in body), default=0))
     ]
-    sort_keys = _normalize_sort_keys(options, headers, min_col=1, max_col=max(1, len(headers)))
+    sort_keys = _normalize_sort_keys(options, headers, min_col=1, max_col=len(headers))
 
     indexed = list(enumerate(body))
     hints = _number_style_hints(options, headers)
