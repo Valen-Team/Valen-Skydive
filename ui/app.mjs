@@ -2549,7 +2549,7 @@ if (native) {
   const bootSpeechLang = caps.speechLanguage || (en ? 'en' : 'zh')
   const bootSpeechHotwords = speechHotwords
   if (['zh-en', 'multilingual', 'qwen3'].includes(savedSpeechPack)) speechPack = savedSpeechPack
-  if (['zh', 'en', 'bn', 'hi', 'pl', 'auto'].includes(savedSpeechLang)) speechLanguage = savedSpeechLang
+  if (['zh', 'en', 'bn', 'hi', 'pl', 'pt', 'auto'].includes(savedSpeechLang)) speechLanguage = savedSpeechLang
   if (typeof savedSpeechHotwords === 'string') speechHotwords = savedSpeechHotwords
   if (!supportsSpeechLanguage(speechPack)) speechPack = 'multilingual'
   if (

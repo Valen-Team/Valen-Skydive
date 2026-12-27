@@ -218,6 +218,7 @@ const translations = {
   'বাংলা · 孟加拉语 (bn)': 'বাংলা · Bengali (bn)',
   'हिन्दी · 印地语 (hi)': 'हिन्दी · Hindi (hi)',
   'Polski · 波兰语 (pl)': 'Polski · Polish (pl)',
+  'Português · 葡萄牙语 (pt)': 'Português · Portuguese (pt)',
   '自动识别 · 多语 (auto)': 'Auto-detect · Multilingual (auto)',
   '中英流式 · Zipformer (134 MB · 默认)': 'Mandarin & English · Zipformer (134 MB · Default)',
   '高精度中英多语 · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)':
@@ -1838,6 +1839,7 @@ const spanishTranslations = {
   "বাংলা · Bengali (bn)": "বাংলা · Bengalí (bn)",
   "हिन्दी · Hindi (hi)": "हिन्दी · Hindi (hi)",
   "Polski · Polish (pl)": "Polski · Polaco (pl)",
+  "Português · Portuguese (pt)": "Português · Portugués (pt)",
   "Auto-detect · Multilingual (auto)": "Detección automática · Multilingüe (auto)",
   "Mandarin & English · Zipformer (134 MB · Default)": "Mandarín e inglés · Zipformer (134 MB · Predeterminado)",
   "High-accuracy multilingual · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)": "Alta precisión multilingüe · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)",

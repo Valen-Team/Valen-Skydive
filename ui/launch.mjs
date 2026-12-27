@@ -1695,9 +1695,9 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
         )
       : speechPack === 'multilingual'
         ? pick(
-            'Whisper Base + Silero VAD recognizes Bengali, Hindi, Chinese and English locally. For offline import, put silero_vad.onnx next to the .tar.bz2 file. A connected remote model may receive transcripts and screenshots.',
-            'Whisper Base + Silero VAD 在本机识别孟加拉语、印地语、中文和英文。离线导入时请将 silero_vad.onnx 与 .tar.bz2 归档放在同一目录。连接远程模型后，转写文字和画面可能发给该模型。',
-            'Whisper Base + Silero VAD reconoce bengalí, hindi, chino e inglés en el dispositivo. Para importar sin conexión, coloca silero_vad.onnx junto al archivo .tar.bz2. El modelo remoto conectado puede recibir transcripciones y capturas.',
+            'Whisper Base + Silero VAD recognizes Bengali, Hindi, Polish, Portuguese, Chinese and English locally. For offline import, put silero_vad.onnx next to the .tar.bz2 file. A connected remote model may receive transcripts and screenshots.',
+            'Whisper Base + Silero VAD 在本机识别孟加拉语、印地语、波兰语、葡萄牙语、中文和英文。离线导入时请将 silero_vad.onnx 与 .tar.bz2 归档放在同一目录。连接远程模型后，转写文字和画面可能发给该模型。',
+            'Whisper Base + Silero VAD reconoce bengalí, hindi, polaco, portugués, chino e inglés en el dispositivo. Para importar sin conexión, coloca silero_vad.onnx junto al archivo .tar.bz2. El modelo remoto conectado puede recibir transcripciones y capturas.',
           )
         : t(caps.voice && caps.voiceSource === 'bundled'
             ? '已内置中英语音包，断网即可离线使用。'
