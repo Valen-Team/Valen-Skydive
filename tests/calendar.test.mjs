@@ -907,6 +907,11 @@ test(
     await page.waitForTimeout(400)
     assert.equal(saved.length, 3)
     assert.match(await page.locator('[data-testid="errors"]').textContent(), /incomplete/)
+    // Deliberately re-entering the previous date resolves the rejection too.
+    await field('startDate').fill('2027-06-05')
+    await field('startDate').fill('2027-06-06')
+    await field('location').focus()
+    await page.locator('[data-testid="errors"]').waitFor({ state: 'hidden' })
 
     // A later edit does not hide one that failed.
     failing = true
@@ -1047,4 +1052,137 @@ test('a confirmation covers only the attendees on screen', { skip: !chromiumPath
   assert.equal(await field('inviteApproved').isChecked(), false)
   assert.equal(await page.locator('[data-action="commit-ics"]').isDisabled(), true)
   assert.deepEqual(commits, [])
+})
+
+async function mountPreviewInChromium(t, input, holdUpdate = null) {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux',
+    provider: { available: false },
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'x.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', async (data) => {
+    if (data.action === 'update' && holdUpdate) await holdUpdate(data)
+    return session.request(data)
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: source + '\nopenCalendarPreview((op, data) => window.calendarCall(data), ' + JSON.stringify(input) + ')',
+  })
+  const field = (name) => page.locator('[data-field="' + name + '"]')
+  await field('title').waitFor()
+  return { page, field, saved, save: page.locator('[data-action="commit-ics"]'), errors: page.locator('[data-testid="errors"]') }
+}
+
+test('switching a candidate during a delayed edit cannot alter or save the next candidate', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  let releaseUpdate
+  let markStarted
+  const started = new Promise((resolve) => { markStarted = resolve })
+  const gate = new Promise((resolve) => { releaseUpdate = resolve })
+  const { page, field, save, saved } = await mountPreviewInChromium(t, {
+    html: '<h1>Schedule</h1><article><h2>First</h2><time>Tomorrow 10:00 - 11:00</time><small>First room</small></article>'
+      + '<article><h2>Second</h2><time>Tomorrow 12:00 - 13:00</time><small>Second room</small></article>',
+  }, async (data) => {
+    if (data.patch?.title === 'Edited first') {
+      markStarted()
+      await gate
+    }
+  })
+
+  await field('title').fill('Edited first')
+  await save.click()
+  await started
+  await field('activeIndex').selectOption('1')
+  // This is still the old candidate until the queued update and selection complete.
+  const wasLocked = await page.locator('[data-field]').evaluateAll((fields) => fields.every((field) => field.disabled))
+  if (!wasLocked) {
+    await field('location').fill('First candidate only')
+    await field('title').focus()
+  }
+  releaseUpdate()
+  await page.waitForFunction(() => document.querySelector('[data-field="title"]')?.value.includes('Second'))
+  await page.waitForTimeout(350)
+  assert.equal(saved.length, 0, 'a Save on the first draft must not save the second')
+  assert.equal(wasLocked, true, 'the old form must stop accepting edits immediately')
+  assert.equal(await field('location').inputValue(), 'Second room')
+
+  // A rejection on the first candidate must not leak into the second or disappear.
+  const errors = page.locator('[data-testid="errors"]')
+  await field('activeIndex').selectOption('0')
+  await page.waitForFunction(() => document.querySelector('[data-field="title"]')?.value === 'Edited first')
+  await field('startDate').fill('')
+  await field('location').focus()
+  await errors.waitFor()
+  await field('activeIndex').selectOption('1')
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.locator('[data-testid="notice"]').waitFor()
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].location, 'Second room')
+  assert.match(saved[0].title, /Second/)
+  await field('activeIndex').selectOption('0')
+  await errors.waitFor()
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 1, 'the first candidate still has its rejected date')
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 2)
+  assert.equal(saved[1].title, 'Edited first')
+  assert.equal(saved[1].startDate, '2026-05-10')
+})
+
+test('an empty clock or rejected date cannot be saved by clicking again before repair', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { page, field, save, errors, saved } = await mountPreviewInChromium(t, {
+    selection: 'Sync tomorrow 10:00 - 11:00',
+  })
+  await field('startTime').fill('')
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'clearing a clock must not silently substitute a default time')
+  await errors.waitFor()
+  assert.match(await errors.textContent(), /incomplete/)
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'a repeated Save must not approve a rejected edit')
+  await field('startTime').fill('10:30')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+
+  // Fixing one rejected field must not forget another, even across repeated Save clicks.
+  await field('startDate').fill('')
+  await field('endDate').fill('')
+  await field('location').focus()
+  await errors.waitFor()
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await save.click()
+  await save.click()
+  await page.waitForTimeout(250)
+  assert.equal(saved.length, 0, 'the unresolved end date still prevents Save')
+  await field('endDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden' })
+  await save.click()
+  await page.locator('[data-testid="notice"]').waitFor()
+  assert.equal(saved.length, 1)
+  assert.deepEqual([saved[0].startDate, saved[0].endDate, saved[0].startTime], ['2026-05-10', '2026-05-10', '10:30'])
 })
