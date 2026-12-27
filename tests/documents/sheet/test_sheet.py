@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 import openpyxl
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.formula import ArrayFormula
 
@@ -1055,6 +1056,133 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('summarize', [changed], None, {'numberStyles': metadata})
       self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
       self.assertEqual(_sha256(src), source_hash)
+
+  def test_filter_to_new_sheet_relocates_formulas_with_the_copied_cells(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src, dest = base / 'source.xlsx', base / 'filtered.xlsx'
+      wb = openpyxl.Workbook()
+      ws = wb.active
+      ws.title = "Source O'Brien"
+      for row in [
+        ['Preamble'],
+        ['Ignore', 'Ignore2', 'Amount', 'Fee', 'Total', 'Mixed', 'Label'],
+        ['a', 'b', 1, 5, '=INDIRECT("C3")', '=C3', '=C3'],  # excluded formulas aren't copied
+        ['a', 'b', 7, 3, '=SUM(C4:D4)', '=$C4+C$4+$C$4', '''=IF(C4>0,"C4",'Source O''Brien'!C3)'''],
+        ['a', 'b', 9, 2, '=SUM(C4:D5)', "=LOG10(C5)+'Rates'!$B$1", '=C5'],
+      ]:
+        ws.append(row)
+      rates = wb.create_sheet('Rates')
+      rates['B1'] = 2
+      wb.save(src)
+      wb.close()
+      digest = _sha256(src)
+      payload = {'module': 'sheet', 'operation': 'filter', 'inputs': [str(src)], 'output': str(dest),
+                 'tempDir': str(base), 'options': {'range': 'C2:G5', 'sheet': "Source O'Brien",
+                   'filters': [{'column': 'Amount', 'op': 'gt', 'value': 5}], 'targetSheet': 'Chosen'}}
+      proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                            input=json.dumps(payload), text=True, capture_output=True, check=True)
+      result = json.loads(proc.stdout)
+      self.assertTrue(result['ok'])
+      self.assertTrue(result['outputs'][0]['reopened']['checked'])
+      self.assertEqual(result['result']['preview']['matchedRows'], 2)
+      wb = openpyxl.load_workbook(dest, data_only=False)
+      try:
+        out = wb['Chosen']
+        self.assertEqual(list(out.values), [
+          ('Amount', 'Fee', 'Total', 'Mixed', 'Label'),
+          (7, 3, '=SUM(A2:B2)', '=$A2+A$2+$A$2', '''=IF(A2>0,"C4",'Source O''Brien'!C3)'''),
+          (9, 2, '=SUM(A2:B3)', "=LOG10(A3)+'Rates'!$B$1", '=A3'),
+        ])
+        self.assertEqual(wb["Source O'Brien"]['E4'].value, '=SUM(C4:D4)')
+        self.assertEqual(wb['Rates']['B1'].value, 2)
+      finally:
+        wb.close()
+      self.assertEqual(_sha256(src), digest)
+
+  def test_filter_to_new_sheet_rejects_unmappable_formula_references(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      for i, formula in enumerate([
+        '=C2*2', '=C3+A3', '=SUM(C2:C4)', '=INDIRECT("C3")',
+        '=TaxRate', '=SUM(C:C)', ArrayFormula('D3', '=C3*2'),
+      ]):
+        with self.subTest(formula=str(formula)):
+          src, dest = base / f'input-{i}.xlsx', base / f'output-{i}.xlsx'
+          wb = openpyxl.Workbook()
+          for row in [('Outside', 'Unused', 'Amount', 'Total'), (1, 2, 3, 0),
+                      (10, 2, 7, formula), (1, 2, 9, '=C4*2')]:
+            wb.active.append(row)
+          wb.save(src)
+          wb.close()
+          digest = _sha256(src)
+          with self.assertRaises(DocumentToolError) as error:
+            sheet.run('filter', [src], dest, {
+              'range': 'C1:D4', 'targetSheet': 'Chosen',
+              'filters': [{'column': 'Amount', 'op': 'gt', 'value': 5}],
+            })
+          self.assertEqual(error.exception.code, 'UNMAINTAINABLE_FORMULA')
+          self.assertFalse(dest.exists())
+          self.assertEqual(_sha256(src), digest)
+
+  def test_filter_to_new_sheet_preserves_static_global_defined_names(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      for i, definition in enumerate(('2', '-2', "'Rates'!$B$1", "'Rates'!$B$1:$B$2")):
+        with self.subTest(definition=definition):
+          src, dest = base / f'source-{i}.xlsx', base / f'filtered-{i}.xlsx'
+          wb = openpyxl.Workbook()
+          for row in [('Amount', 'Total'), (3, '=A2*SUM(TaxRate)'), (7, '=A3*SUM(taxrate)')]:
+            wb.active.append(row)
+          rates = wb.create_sheet('Rates')
+          rates['B1'], rates['B2'] = 2, 3
+          wb.defined_names.add(DefinedName('TaxRate', attr_text=definition))
+          wb.save(src)
+          wb.close()
+          digest = _sha256(src)
+          result = sheet.run('filter', [src], dest, {
+            'targetSheet': 'Chosen', 'filters': [{'column': 'Amount', 'op': 'gt', 'value': 5}],
+          })
+          self.assertEqual(result['preview']['matchedRows'], 1)
+          wb = openpyxl.load_workbook(dest)
+          try:
+            self.assertEqual(wb['Chosen']['B2'].value, '=A2*SUM(taxrate)')
+            self.assertEqual(wb.defined_names['TaxRate'].attr_text, definition)
+            self.assertEqual(wb['Rates']['B1'].value, 2)
+            self.assertEqual(wb['Sheet']['B3'].value, '=A3*SUM(taxrate)')
+          finally:
+            wb.close()
+          self.assertEqual(_sha256(src), digest)
+
+  def test_filter_to_new_sheet_rejects_relative_dynamic_or_shadowed_names(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      cases = [
+        ("'Rates'!B1", False), ("'Rates'!$B1", False), ("'Rates'!B$1", False),
+        ("OFFSET('Rates'!$B$1,1,0)", False), ("'[missing.xlsx]Rates'!$B$1", False),
+        ("'Missing'!$B$1", False), ('2+3', False), ('2', True),
+      ]
+      for i, (definition, shadow) in enumerate(cases):
+        with self.subTest(definition=definition, shadow=shadow):
+          src, dest = base / f'source-{i}.xlsx', base / f'filtered-{i}.xlsx'
+          wb = openpyxl.Workbook()
+          for row in [('Amount', 'Total'), (3, '=A2*TaxRate'), (7, '=A3*TaxRate')]:
+            wb.active.append(row)
+          rates = wb.create_sheet('Rates')
+          rates['B1'] = 2
+          wb.defined_names.add(DefinedName('TaxRate', attr_text=definition))
+          if shadow:
+            wb.active.defined_names.add(DefinedName('taxrate', attr_text='99'))
+          wb.save(src)
+          wb.close()
+          digest = _sha256(src)
+          with self.assertRaises(DocumentToolError) as error:
+            sheet.run('filter', [src], dest, {
+              'targetSheet': 'Chosen', 'filters': [{'column': 'Amount', 'op': 'gt', 'value': 5}],
+            })
+          self.assertEqual(error.exception.code, 'UNMAINTAINABLE_FORMULA')
+          self.assertFalse(dest.exists())
+          self.assertEqual(_sha256(src), digest)
 
   def test_unconfirmed_quote_number_requires_explicit_style(self):
     with tempfile.TemporaryDirectory() as tmp:
