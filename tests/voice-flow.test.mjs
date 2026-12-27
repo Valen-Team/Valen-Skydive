@@ -1071,9 +1071,10 @@ test('muting preserves only a finished voice task, while Stop and partial speech
   const { runInNewContext } = await import('node:vm')
   const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
   const source = main.match(/^function stopMic\([^]*?^}/m)[0]
-  for (const [reason, final, preserve] of [
-    ['ipc-stop', true, true], ['tray-stop-voice', true, true],
-    ['ipc-stop', false, false], ['stop', true, false], ['decoder-error', true, false],
+  for (const [reason, final, preserve, explicitMute = false] of [
+    ['ipc-stop', true, true, true], ['tray-stop-voice', true, true, true],
+    ['ipc-stop', true, false], ['escape', true, false],
+    ['ipc-stop', false, false, true], ['stop', true, false], ['decoder-error', true, false],
   ]) {
     const { turns, turn, tick } = segmentedTurn(t)
     turns.local(two, false)
@@ -1090,8 +1091,8 @@ test('muting preserves only a finished voice task, while Stop and partial speech
       stableFinal: { reset: noop }, speech: { stop: noop }, send: noop, trayController: null,
     }
     const mute = runInNewContext(source + '\nstopMic', scope)
-    mute(reason)
-    if (preserve) mute(reason)
+    mute(reason, { mute: explicitMute })
+    if (preserve) mute(reason, { mute: explicitMute })
     assert.equal(scope.mic, false)
     assert.equal(stopped, !preserve, reason)
     assert.equal(turn.flow.closed, !preserve, reason)
@@ -1155,7 +1156,7 @@ test('muting a committed flow preserves its in-flight visual lease and stops aud
       const reading = stream.read(controller.signal, { maxAge: 1000 })
       // Prevent unhandled rejection in the intentionally failing pre-fix run.
       reading.catch(noop)
-      mute('ipc-stop')
+      mute('ipc-stop', { mute: true })
       assert.equal(scope.mic, false)
       assert.equal(stops, 1)
       assert.equal(releases, 1)
@@ -1168,7 +1169,7 @@ test('muting a committed flow preserves its in-flight visual lease and stops aud
       }
       // Session state may re-enter thinking after the spoken turn is detached.
       restart(null)
-      mute('tray-stop-voice')
+      mute('tray-stop-voice', { mute: true })
       assert.equal(captureSignal.aborted, false)
       assert.equal(captureCount, 1)
       assert.equal(stops, 2)
@@ -1188,4 +1189,19 @@ test('muting a committed flow preserves its in-flight visual lease and stops aud
       t.mock.timers.reset()
     }
   }
+})
+
+test('an explicit mic mute never enters PTT startup, and ordinary cleanup cancels', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  const route = main.match(/case 'mic':[^]*?(?=case 'setTrayPreferences':)/)[0]
+  const stops = []
+  const dispatch = runInNewContext(`async data => { switch ('mic') { ${route} } }`, {
+    stopMic: (...args) => stops.push(args),
+    startMic: () => assert.fail('mute cannot start recording'),
+  })
+  await dispatch({ action: 'mute', ptt: true })
+  await dispatch(false)
+  assert.deepEqual(JSON.parse(JSON.stringify(stops)), [['ipc-stop', { mute: true }], ['ipc-stop']])
 })

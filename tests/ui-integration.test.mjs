@@ -620,7 +620,7 @@ test('capsule controls follow the active input owner and paused turn in the desk
             if (op === 'appPolicyState') return { snapshot: { revision: 1, rules: [] } }
             if (op === 'appPolicyApps' || op === 'listUpdateSources') return []
             if (op === 'mic' && (data === true || data?.ptt)) return 16000
-            if (op === 'mic' && data === false) window.__emit('endMic')
+            if (op === 'mic' && (data === false || data?.action === 'mute')) window.__emit('endMic')
             if (op === 'liveStop') window.__emit('liveState', null)
             return { ok: true }
           },
@@ -704,7 +704,7 @@ test('capsule controls follow the active input owner and paused turn in the desk
       await mic.click()
       await page.waitForSelector('.skydive-capsule-mic[aria-pressed=false]', {timeout: 4000})
       assert.deepEqual(await calls(['mic', 'liveStart', 'liveStop']), [
-        { op: 'mic', data: true }, { op: 'mic', data: false },
+        { op: 'mic', data: true }, { op: 'mic', data: { action: 'mute' } },
       ])
     }))
     await t.test('Live mic disconnects Live instead of starting local recognition', () => withRenderer('toggle', async ({emit, mic, calls}) => {

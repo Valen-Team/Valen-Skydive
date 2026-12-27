@@ -2009,7 +2009,7 @@ const pttController = createPttController({
 async function listen() {
   if (settingsOpen || !$('launch').hidden || $('mic').disabled || globalPttState !== 'idle') return
   if (!native) return report('浏览器练习页只接收文字。桌面版支持本地中英语音输入。')
-  if (micOn) return call('mic', false)
+  if (micOn) return call('mic', { action: 'mute' })
   if (!caps.voice) {
     if (studio.active) studio.close()
     return openSpeechSetup()
@@ -5304,7 +5304,7 @@ $('mic').onclick = () => {
     return
   }
   if (native && voiceTriggerMode === 'ptt') {
-    if (micOn && !pttController.isActive()) call('mic', false)
+    if (micOn && !pttController.isActive()) call('mic', { action: 'mute' })
     return
   }
   listen()
@@ -5319,7 +5319,7 @@ function bindPttEvents(button, canStart = () => true) {
     }
     if (micOn && !pttController.isActive()) {
       e.preventDefault()
-      call('mic', false)
+      call('mic', { action: 'mute' })
       return
     }
     e.preventDefault()
@@ -5352,7 +5352,7 @@ function bindPttEvents(button, canStart = () => true) {
         return
       }
       if (micOn && !pttController.isActive()) {
-        call('mic', false)
+        call('mic', { action: 'mute' })
         return
       }
       void pttController.start('key', e.code)
@@ -6374,7 +6374,7 @@ function initIntegratedWidgets() {
         if ($('micDevice')) $('micDevice').value = ''
         void listen()
       },
-      onStop: () => void call('mic', false).catch(report),
+      onStop: () => void call('mic', { action: 'mute' }).catch(report),
     })
     $('micStatusHost').hidden = true
   }

@@ -3386,7 +3386,7 @@ function setLiveScreenShare(options = {}) {
 
 const mutedFinalFlows = new WeakSet()
 
-function stopMic(reason = 'mic-stop') {
+function stopMic(reason = 'mic-stop', { mute = false } = {}) {
   voiceTest.stop()
   testingMic = false
   stopSpeaking(reason)
@@ -3397,7 +3397,7 @@ function stopMic(reason = 'mic-stop') {
   void globalPttController?.cancel(reason, pttId)
   targets.clear()
   const flow = session.task?.flow
-  const preserveFinalFlow = (reason === 'ipc-stop' || reason === 'tray-stop-voice') &&
+  const preserveFinalFlow = mute &&
     session.controller && !session.controller.signal.aborted &&
     !session.voiceHold && !turns.acoustic && flow?.ended && flow.finalText && !flow.closed &&
     (turns.current
@@ -4366,7 +4366,7 @@ function register() {
         (op === 'documentTools' && ['pickFiles', 'run', 'commitPreview'].includes(data?.action)) ||
         (op === 'calendar' && ['authorize', 'commit', 'saveIcs'].includes(data?.action)) ||
         (op === 'voiceTest' && !data?.stop) ||
-        (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
+        (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel' && data.action !== 'mute')
       )) throw Error('应用已暂停，请先唤出窗口')
       switch (op) {
         case 'boot':
@@ -5327,6 +5327,10 @@ function register() {
           break
         case 'mic':
           if (data && typeof data === 'object') {
+            if (data.action === 'mute') {
+              stopMic('ipc-stop', { mute: true })
+              break
+            }
             if (data.action === 'commit') return await commitPttMic(data.pttId)
             if (data.action === 'cancel') {
               if (!ptt.isActive() || ptt.currentId() !== data.pttId) return { cancelled: false }
@@ -5728,7 +5732,7 @@ else app.whenReady().then(async () => {
       onResumeDesktopGate: () => bridge?.resumeDesktop?.(),
       onRevealWindow: () => revealWindow(win),
       onToggleVoice: (wantOn) => {
-        if (wantOn === false) stopMic('tray-stop-voice')
+        if (wantOn === false) stopMic('tray-stop-voice', { mute: true })
         else send('voiceToggle', { fromTray: true })
       },
       onEmergencyStop: () => triggerEmergencyStop('tray-emergency-stop'),

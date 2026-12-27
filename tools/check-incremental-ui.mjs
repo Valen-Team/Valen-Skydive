@@ -579,6 +579,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
           window.trialSession?.review(data.id, data.accept)
         }
         if (op === 'mic' && data && typeof data === 'object') {
+          if (data.action === 'mute') return window.receive('endMic')
           window.pttCalls ??= []
           window.pttCalls.push(data)
           if (data.ptt === true) return 16000
