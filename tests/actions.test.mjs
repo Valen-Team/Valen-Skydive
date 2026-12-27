@@ -840,3 +840,52 @@ test('move/scroll hover notes, rightClick Turbo progress notes, and chat compose
     )
   }
 })
+
+test('normalizeActionShape rescues wrapped-name and verb-as-key shapes without weakening validation', () => {
+  const parse = (o) => parseResult(JSON.stringify({ actions: [o] }))
+  // {"done":"text"} → done with text
+  assert.deepEqual(parse({ done: '完成了' }), [{ name: 'done', text: '完成了' }])
+  // {"key":"enter"} → key action
+  assert.deepEqual(parse({ key: 'enter' }), [{ name: 'key', key: 'enter' }])
+  // {"click":{...}} verb-as-key with object value
+  assert.deepEqual(parse({ click: { x: 100, y: 200 } }), [{ name: 'click', x: 100, y: 200 }])
+  // {"type":"click","x":..,"y":..} wrapped-name field
+  assert.deepEqual(parse({ type: 'click', x: 50, y: 60 }), [{ name: 'click', x: 50, y: 60 }])
+  // {"action":"drag",...} wrapped-name with alias-free action
+  assert.deepEqual(parse({ action: 'drag', x: 1, y: 2, x2: 3, y2: 4 }),
+    [{ name: 'drag', x: 1, y: 2, x2: 3, y2: 4 }])
+  // {"wait":500} → wait with ms
+  assert.deepEqual(parse({ wait: 500 }), [{ name: 'wait', ms: 500 }])
+  // {"click":"c1"} pointer with string value → target (unresolved without ax → strict error, not fake type)
+  assert.throws(() => parse({ click: 'c1' }), /未解析的目标标识|不支持或未解析的目标/)
+  // THE FAKE-TYPING GUARD: {"type":"operator"} must NOT become typed text "operator".
+  // It is treated as an unknown action name and rejected by the enum.
+  assert.throws(() => parse({ type: 'operator' }), /未知的动作类型/)
+  assert.throws(() => parse({ action: 'operator', target: 'c1' }), /未知的动作类型|未解析的目标|不支持或未解析/)
+  // An unknown key with no action name is still rejected (strictness unchanged).
+  assert.throws(() => parse({ foo: 'bar' }), /动作格式无效/)
+  // A wrapped field whose value is a valid action still runs full validation:
+  // {"key":"notakey"} must be rejected by the key set, not silently accepted.
+  assert.throws(() => parse({ key: 'not-a-real-key' }), /不支持这个按键组合/)
+})
+
+test('model shorthand retains review fields and rejects conflicting action names', () => {
+  const parse = (input) => parseResult(JSON.stringify({ actions: [input] }))[0]
+  const review = 'Confirm before sending'
+  const messageReview = { recipient: 'Alex', text: 'OK' }
+  const expected = { name: 'key', key: 'enter', review, messageReview }
+  assert.deepEqual(parse({ key: 'enter', review, messageReview }), expected)
+  assert.deepEqual(parse({ action: 'key', key: 'enter', review, messageReview }), expected)
+  const click = { x: 10, y: 20 }
+  const reviewed = parse({ click, review })
+  assert.equal(reviewed.review, review)
+  assert.equal(needsReview(reviewed, { desktop: true, fastClicks: true }), true)
+  assert.deepEqual(parse({ type: { text: 'hello' } }), { name: 'type', text: 'hello' })
+  for (const conflict of [
+    { click, done: 'finished' }, { done: 'finished', click },
+    { type: 'click', action: 'move', ...click }, { action: 'click', done: 'finished', ...click },
+    { click: { ...click, name: 'move' } }, { click: { ...click, key: 'enter' } },
+    { click: { ...click, review: 'inner' }, review }, { click, target: 'other' },
+    { name: null, key: 'enter' },
+  ]) assert.throws(() => parse(conflict), /动作格式无效/)
+})

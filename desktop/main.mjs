@@ -4241,6 +4241,8 @@ function register() {
       switch (op) {
         case 'boot':
           updateLanguage = data
+          // The tray rebuilds its menu at once, so the starters need their language first.
+          quickActionStore?.setLanguage(data)
           trayController?.setLanguage(data)
           if (!speechPrefsInitialized) speechLanguage = data === 'zh' ? 'zh' : 'en'
           return capabilities()
@@ -5489,6 +5491,7 @@ else app.whenReady().then(async () => {
   quickActionStore = createQuickActionStore({
     directory: userDataDir,
     platform: process.platform,
+    language: app.getLocale(),
   })
   quickActionRunner = createQuickActionRunner({
     store: quickActionStore,
@@ -5517,7 +5520,9 @@ else app.whenReady().then(async () => {
     },
     requestPermissionRestore: (detail) => send('quickActionNeedsPermission', detail),
     submitTemplate: (prompt, meta) =>
-      session.submit(prompt, { voice: meta.voice, displayGoal: meta.displayGoal, historyLabel: meta.historyLabel }),
+      session.submit(prompt, {
+        voice: meta.voice, command: meta.command, displayGoal: meta.displayGoal, historyLabel: meta.historyLabel,
+      }),
     onFillComposer: (text, act) => send('quickActionFillComposer', { text, action: act }),
     onHistory: (entry) => send('quickActionHistory', entry),
     onEvent: (name, payload) => send(name, payload),

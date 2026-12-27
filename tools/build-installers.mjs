@@ -20,6 +20,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { modelName } from '../desktop/speech.mjs'
 import { root, manifest, sha256, stageApp, verifyElectron } from './stage-app.mjs'
@@ -39,6 +40,21 @@ export function macosInfoPlistStrings(version = manifest.version, id = 'org.vale
     NSRemindersUsageDescription: 'Create reminders that you review and approve in Open Skydive.',
     NSRemindersFullAccessUsageDescription:
       'List your reminder lists, check for duplicates, and create reminders that you review and approve in Open Skydive.',
+  }
+}
+
+// hdiutil create sometimes fails with "Resource busy" on the CI runner.
+export async function createDmg(exec, payload, dmg, wait = 5000) {
+  const args = ['create', '-ov', '-volname', 'Open Skydive', '-srcfolder', payload, '-fs', 'HFS+', '-format', 'UDZO', dmg]
+  for (let left = 2; ; left--) {
+    try {
+      // stderr is captured to read the reason. Node also puts it in the error message.
+      return exec('hdiutil', args, { stdio: ['inherit', 'inherit', 'pipe'] })
+    } catch (e) {
+      if (!left || !/Resource busy/i.test(e.message)) throw e
+      console.warn('hdiutil is busy, trying again')
+      await delay(wait)
+    }
   }
 }
 
@@ -280,18 +296,7 @@ async function runCli() {
     const dmg = base + '-mac-arm64.dmg'
     symlinkSync('/Applications', join(payload, 'Applications'))
     try {
-      exec('hdiutil', [
-        'create',
-        '-volname',
-        'Open Skydive',
-        '-srcfolder',
-        payload,
-        '-fs',
-        'HFS+',
-        '-format',
-        'UDZO',
-        join(dir, dmg),
-      ])
+      await createDmg(exec, payload, join(dir, dmg))
       exec('hdiutil', ['verify', join(dir, dmg)])
     } catch (e) {
       if (signedMac) throw e

@@ -10,6 +10,12 @@ import { projectWindowBounds } from '../src/viewport.mjs'
 
 const DEFAULT_BUDGET_MS = 150
 const DEFAULT_MAX_DEPTH = 12
+// UWP hosts (Windows.UI.Core.CoreWindow — Start, SearchHost, Settings) nest flyout
+// panels far deeper than classic Win32 windows; measured Start search results sit at
+// depth 12+ from the window root, so the default cap prunes them before any
+// offscreen container is even reached.
+const UWP_HOST_MAX_DEPTH = 24
+const UWP_HOST_CLASS = 'Windows.UI.Core.CoreWindow'
 const DEFAULT_MAX_VISITED = 600
 const DEFAULT_MAX_NODES = 120
 const DEFAULT_MAX_PROMPT_CHARS = 4000
@@ -668,7 +674,7 @@ export function createWindowsAxReader(api = winAxApi(), now = () => performance.
     if (!validRect(area)) return finish({ ok: false, reason: 'invalid_area' })
 
     const budgetMs = Math.max(1, request.budgetMs ?? DEFAULT_BUDGET_MS)
-    const maxDepth = request.maxDepth ?? DEFAULT_MAX_DEPTH
+    let maxDepth = request.maxDepth ?? DEFAULT_MAX_DEPTH
     const maxVisited = request.maxVisited ?? DEFAULT_MAX_VISITED
     const maxNodes = request.maxNodes ?? DEFAULT_MAX_NODES
     const maxPromptChars = request.maxPromptChars ?? DEFAULT_MAX_PROMPT_CHARS
@@ -704,6 +710,12 @@ export function createWindowsAxReader(api = winAxApi(), now = () => performance.
       if (rootInfo?.accessDenied) return finish({ ok: false, reason: 'access_denied' })
       if (!rootInfo || (rootInfo.processId && rootInfo.processId !== pid)) {
         return finish({ ok: false, reason: 'window_unconfirmed' })
+      }
+      // A UWP host (Start/SearchHost/Settings) nests flyout panels far deeper than a
+      // classic window; the default cap prunes its real controls before we even reach
+      // an offscreen container. Only widen when the caller did not pin maxDepth.
+      if (request.maxDepth == null && rootInfo.className === UWP_HOST_CLASS) {
+        maxDepth = UWP_HOST_MAX_DEPTH
       }
       stats.occluderCount = winInfo.occluders.length
       const maskRects = baseMasks.concat(winInfo.occluders)
@@ -759,15 +771,20 @@ export function createWindowsAxReader(api = winAxApi(), now = () => performance.
             continue
           }
 
-          if (depth > 0 && info.isOffscreen) continue
+          // An offscreen node must not be reported, but it must NOT prune its subtree:
+          // UWP flyout panels (Start / SearchHost results) report IsOffscreen=true on the
+          // container while their item children are genuinely onscreen. The role block below
+          // already skips offscreen nodes from `discovered`; here we only stop the area
+          // prune from dropping the container before its children are read.
           const rect = physicalRectToDip(info.rect, mapping)
-          if (rect && depth > 0 && !rectsIntersect(rect, area)) {
+          if (!info.isOffscreen && rect && depth > 0 && !rectsIntersect(rect, area)) {
             stats.prunedOutOfArea++
             continue
           }
 
           let nextContext = context
-          if (depth > 0 && rect && CONTEXT_ROLES.has(info.controlType) && isVisibleRect(rect, area, maskRects)) {
+          // Match validateParents: a hidden ancestor cannot supply the visible context.
+          if (depth > 0 && !info.isOffscreen && rect && CONTEXT_ROLES.has(info.controlType) && isVisibleRect(rect, area, maskRects)) {
             const rawContext = sanitizeText(api.getName(ref), MAX_CONTEXT_CHARS)
             if (rawContext) nextContext = rawContext
           }
