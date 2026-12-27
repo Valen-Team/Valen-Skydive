@@ -175,3 +175,15 @@ test('the renderer import endpoint refuses legacy unreviewed payloads while a re
   selection.rows[0].choice = 'replace'
   assert.equal(dispatch(importSelection(selection)).workflows[0].name, 'Updated')
 })
+
+test('reviewed replacements ignore generated timestamps on legacy entries', t => {
+  const store = disk(t)
+  const original = { id: 'daily', name: 'Daily', steps: [{ name: 'type', text: 'old' }] }
+  writeFileSync(store.filePath, JSON.stringify({ version: 1, workflows: [original] }))
+  const review = reviewImport(json(item('daily', 'Daily', 'new')), store.list())
+  review.rows[0].choice = 'replace'
+  const selection = importSelection(review)
+  selection.expected[0].createdAt = selection.expected[0].updatedAt = '2020-01-01T00:00:00Z'
+  store.importJson(selection.json, selection)
+  assert.equal(store.list()[0].steps[0].text, 'new')
+})

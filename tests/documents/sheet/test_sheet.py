@@ -125,6 +125,37 @@ def _create_500_row_workbook(dest: Path) -> dict[str, dict]:
 
 
 class SheetToolTests(unittest.TestCase):
+  def test_csv_sort_and_filter_to_xlsx_keep_preamble_and_staged_table_bounds(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'ledger.csv'
+      original = 'Ledger;"Q1; branch"\nRegion;São Paulo\nItem;Valor\nB;1.234\nA;99,90\n'
+      src.write_text(original, encoding='utf-8')
+      prefix = [('Ledger', 'Q1; branch'), ('Region', 'São Paulo'), ('Item', 'Valor')]
+      for operation, options, expected in [
+        ('sort', {'column': 'Item'}, [('A', '99,90'), ('B', '1.234')]),
+        ('filter', {'filters': [{'column': 'Item', 'op': 'eq', 'value': 'B'}]}, [('B', '1.234')]),
+        ('filter', {'filters': [{'column': 'Item', 'op': 'eq', 'value': 'C'}]}, []),
+      ]:
+        with self.subTest(operation=operation, expected=expected):
+          dest = base / f'{operation}-{len(expected)}.xlsx'
+          result = sheet.run(operation, [src], dest, {'headerRow': 3, **options})
+          self.assertEqual(src.read_text(encoding='utf-8'), original)
+          wb = openpyxl.load_workbook(dest)
+          try:
+            self.assertEqual(list(wb.active.values), prefix + expected)
+            self.assertTrue(wb.active['A3'].font.bold)
+            self.assertFalse(wb.active['A1'].font.bold)
+          finally:
+            wb.close()
+          if operation == 'filter':
+            preview = result['preview']
+            self.assertEqual(preview['headerRow'], 3)
+            self.assertEqual(preview['range'], f'A1:B{3 + len(expected)}')
+            if expected:
+              summary = sheet.run('summarize', [dest], None, {'numberStyles': preview['numberStyles']})
+              self.assertEqual(summary['preview']['stats']['Valor']['sum'], 1234)
+
   def test_csv_highlight_to_xlsx_keeps_preamble_and_header_position(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'ledger.csv'

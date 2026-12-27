@@ -1724,7 +1724,8 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
     sorted_body = [pair[1] for pair in indexed]
     out_rows = prefix + sorted_body
     if output.suffix.lower() == '.xlsx':
-      _write_rows_to_new_xlsx(output, 'Sheet1', headers if has_header else None, sorted_body, warnings=warnings)
+      _write_rows_to_new_xlsx(output, 'Sheet1', headers if has_header else None, sorted_body,
+                             warnings=warnings, preamble=prefix[:-1])
     else:
       _write_csv_file(output, out_rows, delimiter=delimiter, warnings=warnings)
 
@@ -1875,9 +1876,11 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
     number_styles = _staged_number_styles(headers, body, matched, options, warnings, csv_output=csv_output)
     if not csv_output:
       output_sheet = str(options.get('targetSheet') or 'Sheet1')[:31]
-      output_header = 1 if has_header and headers else 0
-      output_rows = output_header + len(matched)
-      _write_rows_to_new_xlsx(output, output_sheet, headers if has_header else None, matched, warnings=warnings)
+      preamble = prefix[:-1]
+      output_header = len(preamble) + 1 if has_header and headers else 0
+      output_rows = max(len(preamble), output_header) + len(matched)
+      _write_rows_to_new_xlsx(output, output_sheet, headers if has_header else None, matched,
+                             warnings=warnings, preamble=preamble)
     else:
       output_sheet = 'Sheet1'
       output_header = header_row if has_header else 0

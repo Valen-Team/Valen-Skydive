@@ -483,6 +483,13 @@ export function validateWorkflow(raw, { generateId = true } = {}) {
   return cleaned
 }
 
+// Legacy entries without timestamps receive new dates on every read.
+export function workflowRevision(workflow) {
+  if (!workflow) return undefined
+  const { createdAt, updatedAt, ...definition } = workflow
+  return JSON.stringify(definition)
+}
+
 export function validateWorkflowStore(raw) {
   assertSafeObjectTree(raw)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {

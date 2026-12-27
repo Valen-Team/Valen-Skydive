@@ -6,6 +6,7 @@ import {
   normText,
   validateWorkflow,
   validateWorkflowStore,
+  workflowRevision,
 } from './workflows.mjs'
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -41,7 +42,7 @@ export function assertImportCurrent(saved, incoming, expected) {
     if (!ids.has(id)) throw Error('WORKFLOW_IMPORT_STALE')
   }
   for (const { id } of incoming) {
-    if (!same(current.get(id), prior.get(id))) throw Error('WORKFLOW_IMPORT_STALE')
+    if (workflowRevision(current.get(id)) !== workflowRevision(prior.get(id))) throw Error('WORKFLOW_IMPORT_STALE')
   }
 }
 

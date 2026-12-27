@@ -242,6 +242,15 @@ test(
       await page.keyboard.press('Escape')
       assert.equal(await page.locator('#settings').isHidden(), true)
 
+      // Opening a settings drawer from the keyboard should put focus on its summary.
+      const manage = page.locator('#qaCapsuleMount [data-qa-manage]')
+      await manage.focus()
+      await page.keyboard.press('Enter')
+      assert.equal(await page.locator('#quickActionsDrawer[open]').isVisible(), true)
+      assert.equal(await page.locator('#quickActionsDrawer > summary:focus').count(), 1)
+      await page.keyboard.press('Escape')
+      assert.equal(await manage.evaluate(el => el === document.activeElement), true)
+
       // Office Document Tools preview dialog
       await page.locator('#studioDocsBtn').click()
       await page.waitForSelector('#documentToolsDialog[open]', { timeout: 3000 })

@@ -25,6 +25,7 @@ import {
 } from '../src/workflows.mjs'
 import { isSafeVerifiedSourceUrl } from '../src/background-browser.mjs'
 import { showReport } from './activity.mjs'
+import { installExportParts } from './export-parts.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
@@ -1011,6 +1012,7 @@ function incrementalOptions(model, desktop) {
   $('prelocate').checked = false
   refreshPreset()
   $('speedLabel').textContent = t(supported ? '速度' : '鼠标速度')
+  $('pointerSpeedBox').hidden = !native || !desktop || !supported
   if ($('incrementalBox').hidden) {
     $('incremental').checked = false
     return
@@ -1437,6 +1439,7 @@ function showSettings(desktop = cfg.desktop) {
   const vision = !!profile && !profile.textOnly
   $('brain').value = vision ? cfg.brain || 'single' : preferredBrain()
   $('speed').value = cfg.speed
+  $('pointerSpeed').value = cfg.pointerSpeed ?? ''
   $('instructions').value = cfg.instructions ?? ''
   $('guide').checked = cfg.guide
   $('localOcr').checked = !!cfg.localOcr
@@ -1527,7 +1530,10 @@ function showWorkflowNotice(msg) {
 
 function setWorkflowView(view) {
   resetImportReview()
-  if (view !== 'json') $('wfJsonArea').value = ''
+  if (view !== 'json') {
+    workflowExport.reset()
+    $('wfJsonArea').value = ''
+  }
   $('wfListView').hidden = view !== 'list'
   $('wfEditorView').hidden = view !== 'editor'
   $('wfParamView').hidden = view !== 'params'
@@ -1769,8 +1775,10 @@ function openWorkflowJsonView(mode, initialJson = '') {
   workflowsOpen = true
   $('workflowsPanel').hidden = false
   clearWorkflowMessages()
-  $('wfJsonArea').value = initialJson
+  workflowExport.reset()
   $('wfJsonArea').readOnly = mode === 'export'
+  if (mode === 'export') workflowExport.open(initialJson)
+  else $('wfJsonArea').value = initialJson
   $('wfJsonCopy').hidden = mode !== 'export'
   $('wfJsonImportSubmit').hidden = mode !== 'import'
   setWorkflowView('json')
@@ -1804,6 +1812,7 @@ function closeWorkflowsPanel(restoreFocus = false) {
   }
   clearWorkflowMessages()
   $('wfParamFields').replaceChildren()
+  workflowExport.reset()
   $('wfJsonArea').value = ''
   $('workflowsPanel').hidden = true
   if (restoreFocus) field.focus({ preventScroll: true })
@@ -2524,6 +2533,14 @@ function fitLaunchPanel() {
 
 localize()
 icons()
+// Boot with saved desktop settings can close the workflow panel immediately.
+const workflowExport = installExportParts({
+  area: $('wfJsonArea'),
+  button: $('wfJsonCopy'),
+  controls: $('wfExportParts'),
+  notice: showWorkflowNotice,
+  clear: clearWorkflowMessages,
+})
 const studio = installStudio({
   onChange() {
     if (native && ttsState.speaking) call('stopTts').catch(() => {})
@@ -2577,7 +2594,7 @@ if (native) {
   const bootSpeechLang = caps.speechLanguage || (en ? 'en' : 'zh')
   const bootSpeechHotwords = speechHotwords
   if (['zh-en', 'multilingual', 'qwen3'].includes(savedSpeechPack)) speechPack = savedSpeechPack
-  if (['zh', 'en', 'bn', 'hi', 'pl', 'auto'].includes(savedSpeechLang)) speechLanguage = savedSpeechLang
+  if (['zh', 'en', 'bn', 'hi', 'pl', 'pt', 'auto'].includes(savedSpeechLang)) speechLanguage = savedSpeechLang
   if (typeof savedSpeechHotwords === 'string') speechHotwords = savedSpeechHotwords
   if (!supportsSpeechLanguage(speechPack)) speechPack = 'multilingual'
   if (
@@ -4970,6 +4987,7 @@ $('apply').onclick = async () => {
         : 'primary',
       brain,
       speed: $('speed').value,
+      pointerSpeed: $('pointerSpeedBox').hidden ? null : $('pointerSpeed').value || null,
       instructions: $('instructions').value,
       guide: $('guide').checked,
       askPolicy,
@@ -5191,14 +5209,6 @@ $('wfJsonClose').onclick = () => {
   clearWorkflowMessages()
   setWorkflowView('list')
 }
-$('wfJsonCopy').onclick = async () => {
-  try {
-    await navigator.clipboard?.writeText?.($('wfJsonArea').value)
-    showWorkflowNotice('已复制无敏工作流 JSON')
-  } catch {
-    $('wfJsonArea').select()
-  }
-}
 $('wfParamCancel').onclick = () => closeWorkflowsPanel(true)
 $('wfParamSubmit').onclick = async () => {
   if (!pendingWorkflowParamReq) return
@@ -5417,7 +5427,10 @@ function openSettingsAt(tab, focusEl = null) {
   if (!settingsOpen) showSettings()
   setSettingsTab(tab)
   if (focusEl) {
-    if (focusEl.tagName === 'DETAILS') focusEl.open = true
+    if (focusEl.tagName === 'DETAILS') {
+      focusEl.open = true
+      focusEl = focusEl.querySelector(':scope > summary') ?? focusEl
+    }
     focusEl.scrollIntoView({ block: 'nearest' })
     if (typeof focusEl.focus === 'function') focusEl.focus({ preventScroll: true })
   }
