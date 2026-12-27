@@ -18,6 +18,23 @@ import { isDeepSeekTextModel } from './text-model.mjs'
 import { inspectApiKey } from '../src/key-detect.mjs'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 
+// Privacy preferences are not provider settings: an environment variable or a
+// renderer payload must never enable recovery at startup. The only persisted
+// opt-in is the private local preference written by the desktop settings UI.
+// Re-read it at the storage boundary instead of trusting a cached opt-in.
+export function checkpointRecoveryPreference(store) {
+  return {
+    read() {
+      try { return store.isEnabled() === true }
+      catch { return false } // absent, inaccessible, or invalid is always off
+    },
+    write(enabled) {
+      if (typeof enabled !== 'boolean') throw Error('SESSION_MEMORY_INVALID_PREFERENCE')
+      store.setEnabled(enabled)
+    },
+  }
+}
+
 function endpoint(base, suffix) {
   const url = new URL(String(base).trim())
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {

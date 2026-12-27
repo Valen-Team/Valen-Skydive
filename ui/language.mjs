@@ -32,6 +32,17 @@ function portuguese(english) {
 }
 
 const translations = {
+  "重启后恢复暂停任务": "Recover a paused task after restart",
+  "默认关闭。仅在本机保存一个符合条件的暂停任务，检查点 24 小时后失效。已完成任务的摘要仅保留在内存中。恢复后保持暂停；继续前须重新检查并批准操作。关闭此选项会删除检查点。机密任务请勿启用。": "Off by default. Saves one eligible paused task on this device. Its checkpoint expires after 24 hours. Completed-task summaries stay in RAM. A restored task stays paused; resuming requires fresh observation and approval. Turning this off deletes the checkpoint. Do not enable for confidential tasks.",
+  "清除会话并删除检查点": "Forget session and delete checkpoint",
+  "恢复暂停任务": "Restore paused task",
+  "已保存的任务等待兼容模式和重新授权，继续之前请检查当前目标。": "A saved task is waiting for a compatible mode and renewed authorization. Check the current target before resuming.",
+  "停止当前任务后再启用检查点恢复。": "Stop the current task before enabling checkpoint recovery.",
+  "本次运行已关闭恢复，但无法保存关闭状态。重启前请检查本地存储权限。": "Recovery is off for this session, but the preference could not be saved. Check local storage permissions before restarting.",
+  "无法安全删除检查点。恢复已关闭，请检查本地存储权限。": "Could not safely delete the checkpoint. Recovery is off; check local storage permissions.",
+  "检查点存储不可用，请检查本地存储与应用隐私设置。": "Checkpoint storage is unavailable. Check local storage and app privacy settings.",
+  "检查点恢复已启用。": "Checkpoint recovery is on.",
+  "检查点恢复已关闭。": "Checkpoint recovery is off.",
   "无法复核所选控件，请重新运行工作流。": "Could not verify the selected control. Run the workflow again.",
   "Qwen Live 实时地址无效或与业务空间冲突": "The Qwen Live endpoint is invalid or conflicts with the workspace.",
   "百炼业务空间 ID 无效": "Invalid Model Studio workspace ID.",
@@ -1683,6 +1694,17 @@ const translations = {
   "可用本地命令：向下滚动、向上滚动、圈出 500,500、按键或输入文字。": "Local commands still work: \"scroll down\", \"scroll up\", \"circle 500,500\", pressing keys or typing text.",
 }
 const spanishTranslations = {
+  "Recover a paused task after restart": "Recuperar una tarea en pausa tras reiniciar",
+  "Off by default. Saves one eligible paused task on this device. Its checkpoint expires after 24 hours. Completed-task summaries stay in RAM. A restored task stays paused; resuming requires fresh observation and approval. Turning this off deletes the checkpoint. Do not enable for confidential tasks.": "Desactivado por defecto. Guarda una tarea en pausa apta en este dispositivo. Su punto de control caduca a las 24 horas. Los resúmenes de tareas terminadas permanecen en la RAM. La tarea recuperada sigue en pausa; para reanudarla se requiere una nueva observación y aprobación. Desactivar esta opción borra el punto de control. No la actives para tareas confidenciales.",
+  "Forget session and delete checkpoint": "Borrar la sesión y el punto de control",
+  "Restore paused task": "Restaurar tarea en pausa",
+  "A saved task is waiting for a compatible mode and renewed authorization. Check the current target before resuming.": "Una tarea guardada espera un modo compatible y una autorización renovada. Comprueba el objetivo actual antes de reanudar.",
+  "Stop the current task before enabling checkpoint recovery.": "Detén la tarea actual antes de habilitar la recuperación.",
+  "Recovery is off for this session, but the preference could not be saved. Check local storage permissions before restarting.": "La recuperación está desactivada en esta sesión, pero no se pudo guardar la preferencia. Comprueba los permisos de almacenamiento antes de reiniciar.",
+  "Could not safely delete the checkpoint. Recovery is off; check local storage permissions.": "No se pudo borrar el punto de control de forma segura. La recuperación está desactivada; comprueba los permisos de almacenamiento.",
+  "Checkpoint storage is unavailable. Check local storage and app privacy settings.": "El almacenamiento de puntos de control no está disponible. Comprueba el almacenamiento local y la privacidad de las aplicaciones.",
+  "Checkpoint recovery is on.": "La recuperación está habilitada.",
+  "Checkpoint recovery is off.": "La recuperación está desactivada.",
   "Could not verify the selected control. Run the workflow again.": "No se pudo verificar el control seleccionado. Vuelve a ejecutar el flujo de trabajo.",
   "The Qwen Live endpoint is invalid or conflicts with the workspace.": "El servidor de Qwen Live no es válido o entra en conflicto con el espacio de trabajo.",
   "Invalid Model Studio workspace ID.": "El ID del espacio de trabajo de Model Studio no es válido.",
@@ -3432,7 +3454,20 @@ function runtimeMessage(text) {
   }
 }
 
+// Checkpoint status text is emitted by the session in English.
+const checkpointStatus = {
+  "Current target or privacy authorization is unavailable.": ["当前目标或隐私授权不可用。", "El objetivo actual o la autorización de privacidad no están disponibles."],
+  "Saved task requires a fresh observation before continuing.": ["继续已保存的任务前必须重新观察当前画面。", "La tarea guardada requiere una observación nueva antes de continuar."],
+  "Saved task restored. Review the current target and choose Resume or Stop.": ["已恢复暂停任务。请检查当前目标，然后选择继续或停止。", "Tarea recuperada. Revisa el objetivo actual y elige Reanudar o Detener."],
+  "The saved task expired, changed, or is unavailable. Stop and start a new task.": ["已保存的任务已过期、已更改或不可用。请停止并开始新任务。", "La tarea guardada ha caducado, ha cambiado o no está disponible. Detén la tarea e inicia otra."],
+  "Saved task could not be cleared safely. Stop or resolve local storage before resuming.": ["无法安全清除已保存的任务。请停止任务或解决本地存储问题后再继续。", "No se pudo borrar la tarea guardada de forma segura. Detén la tarea o corrige el almacenamiento local antes de reanudar."],
+  "Could not clear the saved task safely.": ["无法安全清除已保存的任务。", "No se pudo borrar la tarea guardada de forma segura."],
+  "Saved task revised. Choose Resume to re-observe the current target.": ["已更新保存的任务。选择继续以重新观察当前目标。", "Tarea guardada actualizada. Elige Reanudar para volver a observar el objetivo actual."],
+  "Current target or privacy authorization is unavailable. Review the target before resuming.": ["当前目标或隐私授权不可用。请检查当前目标后再继续。", "El objetivo actual o la autorización de privacidad no están disponibles. Revisa el objetivo antes de reanudar."],
+}
+
 export function t(text) {
+  if (typeof text === 'string' && Object.hasOwn(checkpointStatus, text)) return pick(text, ...checkpointStatus[text])
   if (lang === 'zh' || !text) return text
   // Accessibility hints are a reason followed by the same list of local commands.
   for (const hint of [LOCAL_FALLBACK, CONTROL_NUMBERS_HINT]) {

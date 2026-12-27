@@ -1481,6 +1481,7 @@ function showSettings(desktop = cfg.desktop) {
   refreshMicDevices()
   if (native) {
     void appPolicyUi?.refresh?.()
+    if (caps.sessionMemory) void call('sessionMemory', { action: 'status' }).then(refreshSessionMemoryUi).catch(() => {})
     void refreshUpdateSources()
     void call('preferences', { action: 'snapshot' })
       .then((snap) => syncPreferencesUi(snap))
@@ -2501,6 +2502,9 @@ function event(op, data) {
     case 'privacyState':
       refreshPrivacyStatus(data)
       break
+    case 'sessionMemoryChanged':
+      refreshSessionMemoryUi(data)
+      break
     case 'quickActionsChanged':
       syncQuickActionsList(Array.isArray(data) ? data : [])
       break
@@ -2590,6 +2594,46 @@ function fitLaunchPanel() {
     call('layout', document.querySelector('.launchPane').offsetHeight + document.querySelector('header').offsetHeight + 2)
 }
 
+let sessionMemoryBusy = false
+function refreshSessionMemoryUi(value) {
+  if (!native) return
+  const box = $('sessionMemoryBox')
+  if (!box) return
+  if (value !== undefined) caps.sessionMemory = value
+  const state = caps.sessionMemory
+  box.hidden = false
+  $('sessionMemoryEnabled').checked = state?.enabled === true
+  $('sessionMemoryEnabled').disabled = !state || sessionMemoryBusy
+  $('sessionMemoryClear').disabled = !state || sessionMemoryBusy
+  $('sessionMemoryRestore').hidden = !state?.checkpointWaiting
+  $('sessionMemoryRestore').disabled = sessionMemoryBusy
+  const messages = {
+    busy: '停止当前任务后再启用检查点恢复。',
+    'disable-failed': '本次运行已关闭恢复，但无法保存关闭状态。重启前请检查本地存储权限。',
+    'clear-failed': '无法安全删除检查点。恢复已关闭，请检查本地存储权限。',
+    unavailable: '检查点存储不可用，请检查本地存储与应用隐私设置。',
+  }
+  $('sessionMemoryStatus').textContent = t(!state ? messages.unavailable :
+    messages[state.warning] || (state.checkpointWaiting
+      ? '已保存的任务等待兼容模式和重新授权，继续之前请检查当前目标。'
+      : state.enabled ? '检查点恢复已启用。' : '检查点恢复已关闭。'))
+}
+async function changeSessionMemory(data) {
+  if (!native || sessionMemoryBusy || !caps.sessionMemory) return
+  sessionMemoryBusy = true
+  refreshSessionMemoryUi()
+  try {
+    const state = await call('sessionMemory', data)
+    refreshSessionMemoryUi(state)
+    if (data.action === 'restore' && phase === 'paused' && !state.checkpointWaiting) closeSettings()
+  } catch {
+    const state = await call('sessionMemory', { action: 'status' }).catch(() => null)
+    refreshSessionMemoryUi(state ? { ...state, warning: 'unavailable' } : null)
+  } finally {
+    sessionMemoryBusy = false
+    refreshSessionMemoryUi()
+  }
+}
 localize()
 icons()
 // Boot with saved desktop settings can close the workflow panel immediately.
@@ -2600,6 +2644,12 @@ const workflowExport = installExportParts({
   notice: showWorkflowNotice,
   clear: clearWorkflowMessages,
 })
+if (native) {
+  $('sessionMemoryEnabled').onchange = () =>
+    changeSessionMemory({ action: 'setEnabled', enabled: $('sessionMemoryEnabled').checked })
+  $('sessionMemoryClear').onclick = () => changeSessionMemory({ action: 'clear' })
+  $('sessionMemoryRestore').onclick = () => changeSessionMemory({ action: 'restore' })
+}
 const studio = installStudio({
   onChange() {
     if (native && ttsState.speaking) call('stopTts').catch(() => {})
@@ -2686,6 +2736,7 @@ if (native) {
   mcpBridgeState = caps.mcpBridge || null
   if ($('hideToTrayBtn')) $('hideToTrayBtn').hidden = false
   if (caps.privacy) refreshPrivacyStatus(caps.privacy)
+  refreshSessionMemoryUi(caps.sessionMemory)
   if (caps.macBackground) refreshMacBackground(caps.macBackground)
   if (caps.isolatedWorkflow) refreshIsolatedWorkflow(caps.isolatedWorkflow)
   if (Array.isArray(caps.quickActions)) syncQuickActionsList(caps.quickActions)

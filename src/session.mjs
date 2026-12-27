@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
- * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主，限制首次体验在练习画布内。
+ * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主；可选的安全会话记忆仅恢复已暂停任务。
  * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -46,6 +46,9 @@ import { browserAddress, quickPlan, withdrawnAddress } from './fast.mjs'
 import { formatFollowUpRevision, validateFollowUpDecision } from './follow-up.mjs'
 import { normalizeBackgroundSearchRequest, parseBackgroundSearchRequest } from './background-browser.mjs'
 import { planLocal, withdrawnCommand as withdrawn } from './local.mjs'
+import {
+  emptySessionMemory, normalizeSessionMemory, projectCheckpoint, setSessionCheckpoint,
+} from './session-memory.mjs'
 
 export const COUNTDOWN_MS = 2500
 export const REVISION_WAIT_MS = 10_000
@@ -630,6 +633,9 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
     task.axContext = null
   }
   discardObservation()
+  // Completed kinds are only context for re-observing this task. Never
+  // treat stored data as actions, current targets, or prior-task summaries.
+  const restoredHistory = task.restoredHistory?.map(({ name }) => ({ name }))
   const planTask = {
     watchFrame(frame, compact) {
       signal.throwIfAborted()
@@ -675,6 +681,7 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
       discardObservation()
       const ctx = createAxContext(observation)
       task.axContext = ctx
+      if (ctx.sensitiveFocused || ctx.protectedRects?.length) task.memoryExcluded = true
       if (!task.axLabels) task.axLabels = new Set()
       for (const label of ctx.exposedLabels()) task.axLabels.add(label)
       if (turn) turn.axContext = ctx
@@ -694,6 +701,7 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
     config,
     applicationPreferences: task.applicationPreferences?.forRequest,
     memory: memory.slice(),
+    ...(restoredHistory ? { restoredHistory } : {}),
     unchanged: (hash) => before != null && hash === before,
     onGoalVerified: () => {
       signal.throwIfAborted()
@@ -779,6 +787,8 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
     throw error
   }
   signal.throwIfAborted()
+  if (task.restoredScope && frame == null && task.evidence == null && !task.axContext?.active)
+    throw Error('Saved task requires a fresh observation before continuing.')
   turn.select(plan)
   const rawValidated = plan.map(action)
   let next
@@ -924,6 +934,7 @@ export class Session {
       maxRounds = MAX_ROUNDS,
       stepsPerCheckpoint = STEPS_PER_CHECKPOINT,
       maxSteps = MAX_STEPS,
+      memoryStore = null,
     } = {},
   ) {
     this.host = host
@@ -943,6 +954,200 @@ export class Session {
     this.workflowPatterns = new Map()
     this.seq = 0
     this.escAt = -Infinity
+    this.memoryStore = null
+    this.persistedMemory = emptySessionMemory()
+    if (memoryStore) this.setMemoryStore(memoryStore, { publish: false })
+  }
+
+  get hasStoredCheckpoint() {
+    return Boolean(this.memoryStore && this.persistedMemory.checkpoint)
+  }
+
+  #loadPersistedMemory() {
+    try {
+      const value = this.memoryStore.load()
+      if (typeof this.memoryStore.loadStatus === 'function' && this.memoryStore.loadStatus() !== 'ok')
+        throw Error('memory')
+      this.persistedMemory = normalizeSessionMemory(value)
+      this.memoryLoadUncertain = false
+    } catch {
+      this.memoryLoadUncertain = true
+      this.persistedMemory = emptySessionMemory()
+    }
+  }
+
+  setMemoryStore(store, { publish = true, restoreCheckpoint = true } = {}) {
+    if (store == null) {
+      if (!this.memoryStore) return true
+      const old = this.memoryStore
+      this.memoryStore = null
+      this.persistedMemory = emptySessionMemory()
+      if (this.task?.restoredScope) this.stop()
+      else if (this.task) this.task.memoryExcluded = true
+      // Disable memory even if the filesystem cannot remove the old file;
+      // surface the failure to the settings caller, never its contents.
+      try {
+        if (old.clear() === false) throw Error('memory')
+        this.memoryCheckpointRevoked = false
+        return true
+      } catch {
+        this.memoryCheckpointRevoked = true
+        return false
+      }
+    }
+    if (this.task || this.controller) return false
+    if (!['load', 'save', 'clear'].every(op => typeof store[op] === 'function')) return false
+    this.memoryStore = store
+    if (restoreCheckpoint) this.restoreMemoryCheckpoint({ publish })
+    else this.#loadPersistedMemory()
+    return true
+  }
+
+  #savePersistedMemory(state) {
+    if (!this.memoryStore) return false
+    try {
+      const canonical = normalizeSessionMemory(state)
+      if (this.memoryStore.save(canonical) === false) return false
+      this.memoryLoadUncertain = false
+      this.persistedMemory = canonical
+      return true
+    } catch { return false }
+  }
+
+  #saveCheckpoint(checkpoint) {
+    try { return this.#savePersistedMemory(setSessionCheckpoint(this.persistedMemory, checkpoint)) }
+    catch { return false }
+  }
+
+  #invalidateStoredCheckpoint() {
+    if (!this.memoryStore) return true
+    if (!this.hasStoredCheckpoint && !this.memoryLoadUncertain) {
+      this.memoryCheckpointRevoked = false
+      return true
+    }
+    try {
+      if (this.memoryStore.clear() === false) throw Error('memory')
+      this.persistedMemory = emptySessionMemory()
+      this.memoryLoadUncertain = this.memoryCheckpointRevoked = false
+      return true
+    } catch {
+      this.memoryCheckpointRevoked = true
+      return false
+    }
+  }
+
+  #memoryPolicyAllowed(task, config = this.config, { restoring = false } = {}) {
+    if (!this.memoryStore || !task || task.memoryExcluded || config.guide || config.dryRun) return false
+    if (config.desktop && typeof this.host.canPersistMemory !== 'function') return false
+    try {
+      return typeof this.host.canPersistMemory !== 'function' ||
+        this.host.canPersistMemory(task, config, { restoring }) === true
+    } catch { return false }
+  }
+
+  #markMemoryPolicy(task = this.task, config = this.config) {
+    if (this.memoryStore && task && !this.#memoryPolicyAllowed(task, config, { restoring: true }))
+      task.memoryExcluded = true
+  }
+
+  #assertRestoredAuthorization(task) {
+    if (task.restoredScope && (!this.#memoryScopeMatches(task.restoredScope) ||
+        !this.#memoryPolicyAllowed(task, this.config, { restoring: true })))
+      throw Error('Current target or privacy authorization is unavailable.')
+  }
+
+  #memoryTask(task) {
+    return {
+      ...task,
+      history: [...(task.restoredHistory ?? []), ...(task.history ?? [])].slice(-MAX_STEPS),
+    }
+  }
+
+  #memoryScopeMatches(scope, config = this.config) {
+    return config.mode === 'vision' && !config.guide && !config.dryRun &&
+      !config.region && scope === (config.desktop ? 'desktop' : 'canvas')
+  }
+
+  restoreMemoryCheckpoint({ publish = true } = {}) {
+    if (!this.memoryStore || this.task || this.controller) return false
+    // Re-read and validate the local file: retention and revocation may have
+    // changed while the app was out of scope. No automatic actuator access.
+    this.#loadPersistedMemory()
+    if (this.memoryCheckpointRevoked) {
+      this.#invalidateStoredCheckpoint()
+      return false
+    }
+    const cp = this.persistedMemory.checkpoint
+    if (!cp || !this.#memoryScopeMatches(cp.scope)) return false
+    if (cp.roundLimit > this.maxRounds || cp.stepLimit > this.maxSteps ||
+        cp.spentRounds >= this.maxRounds || cp.spentSteps >= this.maxSteps) {
+      this.#invalidateStoredCheckpoint()
+      return false
+    }
+    const task = {
+      activity: new Activity(), progress: createTaskProgress(),
+      goal: cp.goal, revisions: cp.revisions.length ? cp.revisions.slice() : undefined,
+      ...(cp.historyLabel ? { historyLabel: cp.historyLabel } : {}),
+      history: [], recordedSteps: [], pending: [],
+      restoredHistory: cp.history.map(({ name }) => ({ name })),
+      rounds: cp.rounds, spentRounds: cp.spentRounds, spentSteps: cp.spentSteps,
+      roundLimit: cp.roundLimit, stepLimit: cp.stepLimit, checkpoint: cp.checkpoint,
+      voice: false, voiceSendEligible: false, local: false,
+      restoredScope: cp.scope, restoredPending: true, sourceCheckpoint: cp,
+    }
+    if (!this.#memoryPolicyAllowed(task, this.config, { restoring: true })) return false
+    this.task = task
+    this.scroll = null
+    this.approval = null
+    this.lastFocus = undefined
+    this.state = {
+      phase: 'paused', text: 'Saved task restored. Review the current target and choose Resume or Stop.',
+      step: task.spentSteps, restoredCheckpoint: true, runningTaskTitle: task.goal,
+      ...(task.checkpoint ? { checkpoint: true } : {}),
+      ...(this.config.reviseGoal ? { canRevise: true } : {}),
+    }
+    if (publish) this.publish(this.state)
+    return true
+  }
+
+  #canUseRestoredCheckpoint(task) {
+    // Paused UI can outlive retention, opt-out, or an explicit local clear.
+    // Re-read before revising as well as before consuming; never recreate a
+    // removed checkpoint or silently adopt a different one in this task.
+    this.#loadPersistedMemory()
+    const current = this.persistedMemory.checkpoint
+    if (current && !this.memoryLoadUncertain && !this.memoryCheckpointRevoked &&
+        JSON.stringify(current) === JSON.stringify(task.sourceCheckpoint)) return true
+    this.state = { ...this.state, checkpointPersisted: false,
+      text: 'The saved task expired, changed, or is unavailable. Stop and start a new task.' }
+    this.publish(this.state)
+    return false
+  }
+
+  #persistPausedTask(task) {
+    if (!this.memoryStore || task?.restoredPending) return
+    if (!task) return this.#invalidateStoredCheckpoint()
+    const scope = this.config.desktop ? 'desktop' : 'canvas'
+    const checkpoint = this.#memoryScopeMatches(scope) && !task.memoryUncertain && !task.activity?.budget
+      ? projectCheckpoint(this.#memoryTask({
+        ...task,
+        roundLimit: Math.min(task.roundLimit, this.maxRounds),
+        stepLimit: Math.min(task.stepLimit, this.maxSteps),
+      }), {
+        scope, policyAllowed: this.#memoryPolicyAllowed(task),
+      })
+      : null
+    if (checkpoint) return this.#saveCheckpoint(checkpoint)
+    this.#invalidateStoredCheckpoint()
+    return false
+  }
+
+  #showCheckpointStorageBlocked() {
+    this.state = {
+      phase: 'paused', text: 'Saved task could not be cleared safely. Stop or resolve local storage before resuming.',
+      step: this.task?.spentSteps ?? 0, restoredCheckpoint: Boolean(this.task?.restoredPending),
+    }
+    this.publish(this.state)
   }
 
   observeFocus(focus, noForeground = false) {
@@ -952,6 +1157,7 @@ export class Session {
     this.lastFocus = focus
     if (!this.task) return
     const prev = this.task.lastObservedFocus !== undefined ? this.task.lastObservedFocus : this.task.focus
+    if (this.task.lastObservedFocus === undefined || focus !== prev) this.#markMemoryPolicy()
     if (prev !== undefined && focus !== prev) {
       this.task.focusEpoch = (this.task.focusEpoch ?? 0) + 1
       if (this.task.voiceSendEligible && justTypedDraft(this.task.history)) this.task.voiceSendEligible = false
@@ -1020,6 +1226,15 @@ export class Session {
     if (this.task?.approvedFocus != null && this.state.approvedApp) extra.approvedApp = this.state.approvedApp
     if (extra.report?.budget && phase === 'done') text += ' · ' + extra.report.budget
     this.state = { phase, text, step: this.task?.history.length ?? 0, ...extra }
+    if (this.task?.restoredScope) this.state.step = this.task.spentSteps ?? this.state.step
+    if (this.memoryStore && ['paused', 'done', 'error', 'idle'].includes(phase)) {
+      this.#markMemoryPolicy()
+      if (phase === 'paused') {
+        const saved = this.#persistPausedTask(this.task)
+        this.state.checkpointPersisted = saved === true || Boolean(this.task?.restoredPending && this.hasStoredCheckpoint)
+      }
+      else if (this.task && ['done', 'error', 'idle'].includes(phase)) this.#invalidateStoredCheckpoint()
+    }
     this.publish(this.state)
   }
 
@@ -1050,6 +1265,11 @@ export class Session {
     this.numberRequest?.abort()
     this.numberRequest = null
     if (this.task) {
+      this.#markMemoryPolicy()
+      if (this.task.progress?.uncertain || this.task.inputInFlight || this.task.interruptedInput ||
+          (this.task.dispatchedAction && !this.task.dispatchedSettled)) this.task.memoryUncertain = true
+      if (this.task.axContext?.sensitiveFocused || this.task.axContext?.protectedRects?.length)
+        this.task.memoryExcluded = true
       this.task.voiceSendEligible = false
       const keepRecovery =
         (reason === 'takeover' || reason === 'revise' || reason === 'revise-wait') &&
@@ -1114,6 +1334,7 @@ export class Session {
     if (this.task?.walkthrough) this.host.walkthrough?.cancel?.(reason)
     if (reason !== 'takeover') this.host.onYieldInvalidate?.(reason)
     this.host.cancel?.(reason)
+    this.#invalidateStoredCheckpoint()
   }
 
   stop(message = '已停止', reason = 'cancelled') {
@@ -1123,15 +1344,40 @@ export class Session {
     this.interrupt(reason)
     this.update('idle', message)
     this.task = null
+    if (this.memoryStore && (this.hasStoredCheckpoint || this.memoryLoadUncertain)) {
+      this.state = { ...this.state, text: 'Stopped, but local memory could not be cleared safely.' }
+      this.publish(this.state)
+      return false
+    }
   }
 
-  forget() {
-    this.stop('已重置记忆', 'cancelled')
-    this.memory.length = 0
-    this.workflowPatterns.clear()
-    this.lastCompletedTask = null
-    this.host.invalidateControlNumbers?.('reset')
-    this.host.forget?.()
+  forget({ preserveStored = false } = {}) {
+    const store = this.memoryStore
+    if (preserveStored) this.memoryStore = null
+    try {
+      this.stop('已重置记忆', 'cancelled')
+      this.memory.length = 0
+      this.workflowPatterns.clear()
+      this.lastCompletedTask = null
+      this.host.invalidateControlNumbers?.('reset')
+      this.host.forget?.()
+      if (store && !preserveStored) {
+        try {
+          if (store.clear() === false) throw Error('memory')
+          this.memoryLoadUncertain = this.memoryCheckpointRevoked = false
+          this.persistedMemory = emptySessionMemory()
+        } catch {
+          // Never rehydrate data the user asked to forget in this session.
+          this.persistedMemory = emptySessionMemory()
+          this.memoryStore = null
+          this.memoryCheckpointRevoked = true
+          return false
+        }
+      }
+      return store ? !this.hasStoredCheckpoint || preserveStored : undefined
+    } finally {
+      if (preserveStored) this.memoryStore = store
+    }
   }
 
   escape(now = performance.now()) {
@@ -1148,6 +1394,7 @@ export class Session {
 
   async observeRegion(observe) {
     if (this.task || this.approval) throw Error('请先停止当前任务')
+    if (!this.#invalidateStoredCheckpoint()) throw Error('Could not clear the saved task safely.')
     const controller = this.controller = new AbortController()
     const task = this.task = {
       activity: new Activity(), local: true, external: true, observing: true,
@@ -1230,8 +1477,27 @@ export class Session {
     signal.throwIfAborted()
   }
 
-  resume() {
+  resume({ automatic = false } = {}) {
     if (this.state.phase !== 'paused' || !this.task) return
+    if (automatic && this.task.restoredScope) return
+    if (this.task.restoredPending) {
+      const task = this.task
+      if (!this.#memoryScopeMatches(task.restoredScope) ||
+          !this.#memoryPolicyAllowed(task, this.config, { restoring: true })) {
+        this.state = { ...this.state, text: 'Current target or privacy authorization is unavailable. Review the target before resuming.' }
+        this.publish(this.state)
+        return
+      }
+      const focus = this.config.desktop ? this.host.focusToken?.() : undefined
+      if (this.config.desktop && focus == null) return
+      if (!this.#canUseRestoredCheckpoint(task)) return
+      if (!this.#invalidateStoredCheckpoint()) return this.#showCheckpointStorageBlocked()
+      task.restoredPending = false
+      delete task.sourceCheckpoint
+      task.revisionTarget = focus
+      task.revisionTargetVerified = false
+      task.voiceSendEligible = false
+    }
     if (this.task.activity?.budget?.blocked) {
       this.update('paused', this.task.activity.budget.summary + ' · 请先调整 /budget')
       return
@@ -1549,6 +1815,7 @@ export class Session {
 
   async runIsolatedWorkflow(request) {
     if (!this.host.isolatedWorkflow) throw Error('当前环境不支持临时隔离工作流')
+    if (!this.#invalidateStoredCheckpoint()) throw Error('Could not clear the saved task safely.')
     const prev = this.task
     this.interrupt('superseded')
     if (prev) this.remember(prev, '已被新指令打断')
@@ -1847,6 +2114,23 @@ export class Session {
       revisions = [...(prev.revisions ?? []), correction]
       if (JSON.stringify(modelGoal(goal, revisions)).length > 2500)
         return this.stop('改口后的任务太长，请重新输入完整要求')
+      if (prev.restoredPending) {
+        // Revising a restored checkpoint is not consent to send input.
+        if (!this.#canUseRestoredCheckpoint(prev)) return
+        const checkpoint = projectCheckpoint(this.#memoryTask({ ...prev, revisions }), {
+          scope: prev.restoredScope, now: prev.sourceCheckpoint.savedAt,
+          policyAllowed: this.#memoryPolicyAllowed(prev, this.config, { restoring: true }),
+        })
+        if (!checkpoint || !this.#saveCheckpoint(checkpoint)) {
+          this.state = { ...this.state, text: 'This revision cannot be safely saved. Start a new task or stop.' }
+        } else {
+          prev.sourceCheckpoint = this.persistedMemory.checkpoint
+          prev.revisions = revisions
+          this.state = { ...this.state, text: 'Saved task revised. Choose Resume to re-observe the current target.' }
+        }
+        this.publish(this.state)
+        return
+      }
     }
     this.interrupt(revisions ? 'revise' : 'superseded')
     if (prev && !revisions) this.remember(prev, '已被新指令打断')
@@ -1893,6 +2177,12 @@ export class Session {
       ...(displayGoal ? { displayGoal: String(displayGoal).slice(0, 120) } : {}),
       ...(historyLabel ? { historyLabel: String(historyLabel).slice(0, 120) } : {}),
       revisions,
+      ...((revisions && (prev.memoryExcluded || prev.memoryHadType)) ||
+          (options.command && options.command.trim() !== text) || displayGoal || historyLabel ? { memoryExcluded: true } : {}),
+      ...(revisions && prev.memoryHadType ? { memoryHadType: true } : {}),
+      ...(revisions && prev.skipMemory ? { skipMemory: true } : {}),
+      ...(revisions && prev.memoryUncertain ? { memoryUncertain: true } : {}),
+      ...(revisions && prev.restoredScope ? { restoredScope: prev.restoredScope, restoredHistory: prev.restoredHistory } : {}),
       progress: createTaskProgress(),
       revisionTarget: revisions ? prev.revisionTarget : undefined,
       ...(revisions && { revisionTargetVerified: false }),
@@ -2097,6 +2387,9 @@ export class Session {
   async advance(previous) {
     const cfg = { ...this.config }
     const task = this.task
+    if (task?.restoredPending) return
+    if (!this.#invalidateStoredCheckpoint()) return this.#showCheckpointStorageBlocked()
+    this.#markMemoryPolicy(task, cfg)
     // A resumed task can return to paused with the same identity and a
     // null controller. Speech captured in the previous run is then stale.
     task.runId = (task.runId ?? 0) + 1
@@ -2497,7 +2790,7 @@ export class Session {
         const focus = task.approvedFocus != null ? this.host.focusToken?.() : undefined
         if (task.approvedFocus !== focus) task.approvedFocus = undefined
         task.activity.route = 'local'
-        const quick = !task.live && task.rounds === 1 && !task.flow && !task.revisions
+        const quick = !task.restoredScope && !task.live && task.rounds === 1 && !task.flow && !task.revisions
           ? quickPlan(task.goal, cfg, previous, performance.now(), this.host.knownApps?.())
           : null
         task.local = !task.live && (cfg.mode === 'local' || !!quick)
@@ -2527,6 +2820,7 @@ export class Session {
         signal.throwIfAborted()
         if (!task.local) task.activity.route = task.live ? (task.live.provider || 'gemini-live') : cfg.mode
         if (!task.local) task.turn = new PlanningTurn(parent, this.host.timing)
+        this.#assertRestoredAuthorization(task)
         const next =
           quick ??
           (task.local
@@ -2539,6 +2833,7 @@ export class Session {
         signal.throwIfAborted()
         task.settledRounds = (task.settledRounds ?? 0) + 1
         task.pending = next
+        if (next.some(step => step.name === 'type')) task.memoryHadType = true
         if (!task.pending.length) throw Error('没有可执行的动作')
         if (!task.local && !task.live && !task.workflow && task.progress && cfg.desktop && task.frame != null) {
           const visibleChanged =
@@ -2578,6 +2873,7 @@ export class Session {
       const signal = task.turn?.signal ?? parent
       signal.throwIfAborted()
       let a = scrubAxAction(task.pending[0], task)
+      if (a.name === 'type') task.memoryHadType = true
       if (a.name === 'controlNumbers') {
         task.skipMemory = true
         if (!cfg.desktop || typeof this.host.controlNumbers !== 'function') {
@@ -3035,6 +3331,14 @@ export class Session {
         lowRiskClick: Boolean(a[lowRiskClick]),
         crossCheck,
       }
+      if (sensitiveFocused || protectedHit || task.localNearProtected ||
+          isSensitiveRole(approvalContext.axFocusedControl?.role, approvalContext.axFocusedControl?.subrole) ||
+          isSensitiveLabel(approvalContext.observedLabel) || isSensitiveLabel(approvalContext.ocrTarget) ||
+          (a.name === 'type' && (containsSecretOrSensitive(a.text) || isSensitiveDraftText(a.text))) ||
+          a.messageReview) task.memoryExcluded = true
+      this.#markMemoryPolicy(task, cfg)
+      const restoredReview = Boolean(task.restoredScope && isInput(a))
+      if (restoredReview) this.#assertRestoredAuthorization(task)
       let policyTicket = null
       if (cfg.desktop && !visibleOnly.has(a.name) && typeof this.host.checkPolicyBeforeApproval === 'function') {
         const policyCheck = await untilAbort(
@@ -3043,6 +3347,7 @@ export class Session {
         )
         signal.throwIfAborted()
         if (policyCheck && policyCheck.allowed === false) {
+          task.memoryExcluded = true
           throw Error(policyCheck.message || '当前应用受隐私策略限制，已阻止操作')
         }
         if (policyCheck?.ticket) policyTicket = policyCheck.ticket
@@ -3051,12 +3356,12 @@ export class Session {
       // A matching goal cannot prove that the new coordinates point at
       // the corrected control. Review the actual input even in Turbo.
       const continuing = task.live?.continuation && isInput(a)
-      const review = continuing || !!task.checkClick || !!task.resolveTarget || decision.requiresReview
+      const review = restoredReview || continuing || !!task.checkClick || !!task.resolveTarget || decision.requiresReview
       const strictWatch = Boolean(decision.safetyFloor || resolvedRisk === 'unknown')
       if (task.turn) task.turn.strictWatch = strictWatch
-      const startApproval = decision.allowGrouped
-      reuseApproval = decision.reuseApproval
-      if (decision.safetyFloor || (!decision.reuseApproval && !decision.autoAllowed) || !sameApprovedFocus) {
+      const startApproval = !restoredReview && decision.allowGrouped
+      reuseApproval = !restoredReview && decision.reuseApproval
+      if (restoredReview || decision.safetyFloor || (!decision.reuseApproval && !decision.autoAllowed) || !sameApprovedFocus) {
         this.#setApprovedFocus()
       }
       const recheckTarget =
@@ -3084,6 +3389,7 @@ export class Session {
         const approval = this.ask(a, signal, {
           grouped: startApproval,
           required:
+            restoredReview ||
             continuing ||
             !!task.checkClick ||
             !!task.resolveTarget ||
@@ -3096,7 +3402,7 @@ export class Session {
             axClick ||
             protectedHit ||
             !!a.messageReview,
-          countdownAllowed: decision.allowCountdown,
+          countdownAllowed: !restoredReview && decision.allowCountdown,
           reviewReason: decision.reviewReason,
           messageReview: a.messageReview,
         }).then((answer) => {
@@ -3213,6 +3519,7 @@ export class Session {
           return this.takeOver('指令已变化，请检查后继续')
         assertFocus()
       }
+      if (restoredReview) this.#assertRestoredAuthorization(task)
       if (axClick && !resolveAxBinding(a, task.axContext)) throw new StalePlan('ax')
       if (startApproval && review) {
         this.#setApprovedFocus(focus)

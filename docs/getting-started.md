@@ -122,6 +122,12 @@ When goal checks are enabled, the app verifies favorite, unfavorite and reset ac
 
 ## 4. Speech, offline TTS, Live Voice, shortcuts and v0.6.4 workflows
 
+### Optional paused-task recovery
+
+In desktop Settings → Permissions, **Recover a paused task after restart** is off by default. When enabled, the app can save one eligible paused task on this device. Its checkpoint expires after 24 hours; expired data is discarded on the next storage access. Summaries of completed tasks stay in RAM and are not written to the checkpoint. The private file is capped at 256 KiB and excludes raw screenshots, pointer coordinates and typed action payloads. Tasks involving sensitive content, excluded apps, external operations or uncertain input are not eligible. Sensitive-content checks are heuristic: leave this off for confidential tasks.
+
+After a restart, authorize a compatible scope. The task returns paused with its progress and remaining budget; no model request, action, or replay is triggered by restoration. Review the current target, then choose Resume to request a fresh observation and approval. Starting a new task, completing or cancelling it, turning recovery off, or explicitly forgetting the session invalidates the checkpoint. To clear both the session and its saved checkpoint, use **Forget session and delete checkpoint** in Permissions or the existing Forget history control. The app still opens if storage is unavailable and reports cleanup failures rather than claiming deletion.
+
 ### Local offline speech packs (English, Mandarin & optional multilingual)
 
 In **v0.6.2**, choose **Set up speech → Download · 134 MB** from Welcome (SHA-256 verified before extraction). In **v0.6.3**, default installers bundle this `134 MB` Apache-2.0 Mandarin & English streaming Zipformer pack so offline voice works immediately without internet, and also support **Import archive** for a local `.tar.bz2`. **Test mic** checks the volume for six seconds. With the pack installed, click **Start test** and read the suggested phrase to see the local transcript. The test stops after 12 seconds, keeps audio on the device and runs no commands. Skip this step if you prefer typing.

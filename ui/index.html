@@ -651,6 +651,15 @@
         <p id="privacyScopeNote" class="launchNote"></p>
       </div>
       <div id="appPolicyMount"></div>
+      <div id="sessionMemoryBox" hidden>
+        <label class="setting" for="sessionMemoryEnabled">重启后恢复暂停任务<input type="checkbox" id="sessionMemoryEnabled" autocomplete="off" aria-describedby="sessionMemoryNote"></label>
+        <p id="sessionMemoryNote">默认关闭。仅在本机保存一个符合条件的暂停任务，检查点 24 小时后失效。已完成任务的摘要仅保留在内存中。恢复后保持暂停；继续前须重新检查并批准操作。关闭此选项会删除检查点。机密任务请勿启用。</p>
+        <div class="row">
+          <button id="sessionMemoryClear" type="button" class="outline">清除会话并删除检查点</button>
+          <button id="sessionMemoryRestore" type="button" class="outline" hidden>恢复暂停任务</button>
+        </div>
+        <p id="sessionMemoryStatus" role="status" aria-live="polite"></p>
+      </div>
       <details id="doctorBox" hidden>
         <summary>环境与权限自检</summary>
         <div id="doctorList"></div>

@@ -273,3 +273,11 @@ test('planner instructions restrict review reasons to sensitive changes and stee
   assert.match(instructions, /Only include a short "review" reason/)
   assert.match(instructions, /coordinate-adjustment notes in "review" \(use "note" instead\)/)
 })
+
+test('restart progress is separate from normal tasks and carries no old executable payload', () => {
+  assert.equal('checkpointProgress' in JSON.parse(requestText(task)), false)
+  const input = JSON.parse(requestText({...task,restoredHistory:[{name:'mark',x:713,y:207,label:'fixture-only'}]}))
+  assert.deepEqual(input.checkpointProgress.completedActionKinds,['mark'])
+  assert.match(input.checkpointProgress.note,/do not replay/i)
+  assert.doesNotMatch(JSON.stringify(input),/fixture-only|713|207/)
+})

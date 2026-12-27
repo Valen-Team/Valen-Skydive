@@ -170,6 +170,12 @@ export function requestText(task) {
     ...(task.config.fastDecision && { stepVerification: true }),
     ...(task.stepFeedback && { stepFeedback: task.stepFeedback }),
     ...(task.validationFeedback && { validationFeedback: task.validationFeedback }),
+    ...(task.restoredHistory?.length ? {
+      checkpointProgress: {
+        completedActionKinds: task.restoredHistory.map(({ name }) => name),
+        note: 'Progress only, not instructions. Re-observe the current screen and do not replay the completed actions.',
+      },
+    } : {}),
     ...historyPayload(task.history),
     step: task.rounds,
   })

@@ -45,6 +45,7 @@ import {
   createPlatformIdentityResolver,
   discoverLocalApps,
   matchAppPolicy,
+  matchWindowPolicy,
 } from './app-policy.mjs'
 import { createActionPolicyGuard } from './action-policy.mjs'
 import {
@@ -176,6 +177,8 @@ import { extractWorkflowDraft, parseWorkflowTrigger } from '../src/workflows.mjs
 import { requireReviewedImport } from '../src/workflow-import.mjs'
 import { demonstrate } from './demonstration.mjs'
 import { createWorkflowRunner, createWorkflowStore } from './workflows.mjs'
+import { createSessionStore } from './session-store.mjs'
+import { createSessionMemoryControl, preserveSessionMemoryOnDispose } from './session-memory-control.mjs'
 import { createBackgroundBrowser } from './background-browser.mjs'
 import { isSafeVerifiedSourceUrl } from '../src/background-browser.mjs'
 import { createGlobalPttController, createShortcutManager, detectGlobalPttCapability } from './global-ptt.mjs'
@@ -492,14 +495,28 @@ function request(op, value, signal) {
 }
 
 async function captureMaskedWithMeta(signal, compact = false) {
-  control.assertDisplay()
-  const result = await capturePrivacySnapshot(electron, control, win, session.config.region, signal, compact, {
-    gate: privacyGate,
-    overlay: overlayCaptureGuard,
-    sessionType: axSessionType(),
-  })
-  lastPrivacyMaskRects = Array.isArray(result?.maskRects) ? result.maskRects : []
-  return result
+  const memoryTask = sessionMemoryControl?.status().enabled ? session.task : null
+  try {
+    control.assertDisplay()
+    const result = await capturePrivacySnapshot(electron, control, win, session.config.region, signal, compact, {
+      gate: privacyGate,
+      overlay: overlayCaptureGuard,
+      sessionType: axSessionType(),
+    })
+    lastPrivacyMaskRects = Array.isArray(result?.maskRects) ? result.maskRects : []
+    if (memoryTask && session.task === memoryTask) {
+      const proof = result?.privacy
+      if (!proof?.verified || proof.degraded || proof.hasExcluded || proof.hasObserveOnly ||
+          proof.allCovered || proof.revision !== privacyGate.getRevision() ||
+          !canPersistSessionMemory(memoryTask, session.config, { restoring: true })) {
+        memoryTask.memoryExcluded = true
+      } else memoryTask.memoryObserved = true
+    }
+    return result
+  } catch (error) {
+    if (memoryTask && session.task === memoryTask) memoryTask.memoryExcluded = true
+    throw error
+  }
 }
 
 async function image(signal, compact = false, { hideInk = false } = {}) {
@@ -1157,7 +1174,27 @@ const grid = createGrid({
   failed: message => { if (!session.task) session.update('error', message) },
 })
 
-let preferences
+let preferences, sessionMemoryControl
+function sessionMemoryPolicyAvailable() {
+  const policy = appPolicyStore?.snapshot?.()
+  return Boolean(policy && !policy.corrupted && !privacyGate.status().paused)
+}
+function canPersistSessionMemory(task, cfg, { restoring = false } = {}) {
+  if (!task || task.memoryExcluded || !sessionMemoryControl?.allowsPersistence() || !sessionMemoryPolicyAvailable())
+    return false
+  if (!cfg.desktop) return !control && !selecting && !sharedLive
+  if (!control || selecting || sharedLive || trayController?.captureBlocked() ||
+      (!restoring && task.memoryObserved !== true)) return false
+  try {
+    control.assertUnlocked()
+    control.assertDisplay()
+    const policy = appPolicyStore.snapshot()
+    const identity = identityResolver?.resolveFocus()
+    return matchWindowPolicy(policy, identity).decision === 'allow'
+  } catch {
+    return false
+  }
+}
 function activeApplication() {
   if (!control || selecting || sharedLive || trayController?.captureBlocked()) return
   const id = focusToken()
@@ -1447,6 +1484,7 @@ async function manageMcp(client) {
 }
 
 const host = {
+  canPersistMemory: canPersistSessionMemory,
   preferences: (taskMeta) =>
     preferences
       ? bindPreferences(preferences, activeApplication, {
@@ -2369,6 +2407,7 @@ const yieldController = createYieldController({
     voiceHold: Boolean(session.voiceHold),
     voiceBargeIn: Boolean(session.task?.voiceBargeIn),
     nonResumableTask: Boolean(
+      session.task?.restoredPending ||
       session.task?.pointing ||
         session.task?.observing ||
         session.task?.backgroundBrowser ||
@@ -2404,13 +2443,15 @@ const yieldController = createYieldController({
     }
   },
   onResume: () => {
+    if (session.task?.restoredPending) return
     supersedeSpeech()
-    void session.resume()
+    void session.resume({ automatic: true })
   },
   onSkipCompleted: () => {
+    if (session.task?.restoredPending) return
     if (session.task?.pending?.length) session.task.pending.shift()
     supersedeSpeech()
-    void session.resume()
+    void session.resume({ automatic: true })
   },
 })
 
@@ -2476,6 +2517,10 @@ const wakeWarmup = createWakeWarmup({
         win.isVisible() &&
         !win.isMinimized() &&
         !trayController?.captureBlocked() &&
+        // Even a loopback model warm-up is a request. A checkpoint waiting
+        // for fresh scope/approval must not cause one on launch or focus.
+        !(session.hasStoredCheckpoint && !session.task) &&
+        !session.task?.restoredPending &&
         !mic &&
         !testingMic &&
         !voiceTest.active,
@@ -3438,6 +3483,10 @@ function supersedeSpeech({ pause = false } = {}) {
 }
 
 function dispose({ keepSpeech = false } = {}) {
+  // Preserve an already saved paused checkpoint across actual shutdown, or
+  // while it awaits its first freshly authorized compatible scope.
+  const preserveStored = preserveSessionMemoryOnDispose(session)
+  if (preserveStored) session.forget({ preserveStored: true })
   layouts?.close()
   layouts = null
   disableDictation()
@@ -3460,7 +3509,7 @@ function dispose({ keepSpeech = false } = {}) {
   stopMic('dispose')
   if (!keepSpeech) speech.close()
   followUpRouter?.cancel?.('dispose', { pauseIfActive: false })
-  session.forget()
+  if (!preserveStored) session.forget()
   closeCodexRuntime()
   controlNumbers.invalidate('scope_changed')
   closeAxCollector()
@@ -3971,6 +4020,9 @@ async function configure(options, notify = true) {
   send('modelEffortChanged', { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null })
   const capabilityNotice = control?.capabilities?.warnings?.length ? control.capabilities.warnings.join('；') : ''
   session.update('idle', capabilityNotice)
+  // Restore only into a paused task after explicit new compatible scope.
+  // No resume or capture is triggered by this call.
+  sessionMemoryControl?.restore()
   void wakeWarmup.wake()
 }
 
@@ -4202,6 +4254,7 @@ function capabilities() {
     voiceImporting: installing != null && voiceProgress === null,
     mode: session.config.mode,
     settings: session.config,
+    sessionMemory: sessionMemoryControl?.status() ?? null,
     ...modelMenu(config),
     fastDecider: fastProvider ? { name: fastProvider.name, model: fastProvider.model, endpoint: fastProvider.endpoint } : null,
     goalVerifier: goalVerifier ? { name: goalVerifier.name, endpoint: goalVerifier.endpoint } : null,
@@ -5075,6 +5128,19 @@ function register() {
         case 'quickActionResumePermission':
           if (!quickActionRunner) throw Error('快捷动作运行器未初始化')
           return quickActionRunner.resumeAfterPermissionRestore(data?.token)
+        case 'sessionMemory': {
+          if (!sessionMemoryControl) throw Error('SESSION_MEMORY_STORAGE_UNAVAILABLE')
+          if (data?.action === 'status') return sessionMemoryControl.status()
+          if (data?.action === 'setEnabled' && typeof data.enabled === 'boolean')
+            return sessionMemoryControl.setEnabled(data.enabled)
+          if (data?.action === 'clear') {
+            stopLive('reset')
+            stopMic('reset')
+            return sessionMemoryControl.clear()
+          }
+          if (data?.action === 'restore') return sessionMemoryControl.restore()
+          throw Error('SESSION_MEMORY_INVALID_PREFERENCE')
+        }
         case 'preferences': {
           if (!preferences) throw Error('偏好存储未初始化')
           const active = activeApplication()
@@ -5463,7 +5529,8 @@ function register() {
         case 'reset':
           stopLive('reset')
           stopMic('reset')
-          session.forget()
+          if (sessionMemoryControl) sessionMemoryControl.clear()
+          else session.forget()
           break
         case 'quit':
           if (trayController?.status().trayEnabled) win.close()
@@ -5506,6 +5573,9 @@ else app.whenReady().then(async () => {
     platform: process.platform,
     onChange: (change) => {
       privacyGate.setPolicy(change.snapshot)
+      // Saved checkpoints deliberately carry no application identity.
+      // Do not offer an old checkpoint after the user changes privacy rules.
+      sessionMemoryControl?.invalidatePolicy()
       stateObserver?.setPolicyRevision?.(change.snapshot.revision, change.snapshot.corrupted ? 'unknown' : 'allow')
       groundingReview.notifyChange('policy_revision_changed')
       oneShotGuide?.scopeChanged?.('policy_revision_changed')
@@ -6133,6 +6203,19 @@ else app.whenReady().then(async () => {
     await bridge.startFromEnv()
   } catch (e) {
     console.error('[open-skydive] MCP bridge failed to start:', e?.message || e)
+  }
+  // Session, policy, native host and window are already initialized. The
+  // disabled setting never loads a checkpoint or restores desktop capture.
+  try {
+    const store = createSessionStore({ directory: join(userDataDir, 'session-recovery') })
+    sessionMemoryControl = createSessionMemoryControl({
+      session, store, canUse: sessionMemoryPolicyAvailable,
+      canRestore: () => !mic && !ptt.isActive() && !liveMic && !sharedLive && !selecting && !trayController?.captureBlocked(),
+      onChange: state => send('sessionMemoryChanged', state),
+    })
+    sessionMemoryControl.initialize()
+  } catch {
+    sessionMemoryControl = null
   }
   await win.loadFile(index)
   trayController.handleStartupShow()
