@@ -1416,10 +1416,10 @@ async function managePreferences(text) {
     send('preferencesState', preferences.snapshot(active.app))
   }
   const snap = preferences.snapshot(active.app)
-  const appLines = snap.appNotes.map((note, i) => `${i + 1}. ${note}`)
-  const globalLines = snap.globalNotes.map((note, i) => `G${i + 1}. ${note}`)
+  const appLines = snap.app.notes.map((note, i) => `${i + 1}. ${note}`)
+  const globalLines = snap.global.map((note, i) => `G${i + 1}. ${note}`)
   await dialog.showMessageBox(win, {
-    message: `${active.app} · ${snap.appNotes.length}/5 (Global ${snap.globalNotes.length}/12)`,
+    message: `${active.app} · ${appLines.length}/${snap.app.limit} (Global ${globalLines.length}/${snap.globalLimit.count})`,
     detail: [...appLines, ...globalLines].join('\n') || '/prefs add …',
   })
 }
