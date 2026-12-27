@@ -1,15 +1,47 @@
+import { ptBR } from './pt-br.mjs'
+
 const requested =
   (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : '') ||
   (typeof localStorage !== 'undefined' ? localStorage.getItem('language') : '') ||
   globalThis.navigator?.language ||
   'en'
 const normalized = String(requested || '').toLowerCase()
-export const lang = normalized.startsWith('zh') ? 'zh' : normalized.startsWith('es') ? 'es' : 'en'
+export const lang = ['zh', 'es', 'pt'].find((code) => normalized.startsWith(code)) ?? 'en'
 export const en = lang !== 'zh'
 export const es = lang === 'es'
-export const pick = (english, chinese, spanish = english) => (lang === 'zh' ? chinese : lang === 'es' ? spanish : english)
+export const pick = (english, chinese, spanish = english) =>
+  lang === 'zh' ? chinese : lang === 'es' ? spanish : lang === 'pt' ? portuguese(english) : english
+
+// Some copy reaches pick() already formatted, such as "Step 3" or "Display 2".
+const portuguesePatterns = Object.keys(ptBR)
+  .filter((key) => /(?<!\{)\{\w+\}(?!\})/.test(key))
+  .map((key) => {
+    const source = key
+      .replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+      .replace(/\{(\w+)\}/g, (_, name) => (name === 'n' ? '(?<n>\\d+)' : `(?<${name}>.*?)`))
+    return [new RegExp('^' + source + '$', 's'), ptBR[key]]
+  })
+
+function portuguese(english) {
+  if (Object.hasOwn(ptBR, english)) return ptBR[english]
+  for (const [pattern, translation] of portuguesePatterns) {
+    const values = pattern.exec(english)?.groups
+    if (values) return translation.replace(/\{(\w+)\}/g, (_, name) => values[name])
+  }
+  return english
+}
 
 const translations = {
+  "当前可使用本地命令：滚动、按键、输入文字、等待或标注。": "Local commands still work: scroll, press keys, type text, wait or annotate.",
+  "未开启“允许在本地读取控件”。": "“Allow reading controls locally” is off.",
+  "未授予辅助功能权限，已停止本地控件读取。": "Accessibility permission is missing, so local control reading stopped.",
+  "目标窗口受权限保护（UIPI）或无权读取 UIA，已停止本地控件读取。": "The target window is protected (UIPI) or UIA cannot be read, so local control reading stopped.",
+  "当前无权读取系统无障碍接口，已停止本地控件读取。": "No permission to read the system accessibility interface, so local control reading stopped.",
+  "系统无障碍总线暂不可用，已停止本地控件读取。": "The accessibility bus is unavailable, so local control reading stopped.",
+  "Wayland 会话无法可靠确认跨顶层窗口遮挡，仅保留只读观察与敏感区域保护，不作为自动点击目标。": "Wayland cannot reliably tell whether another window covers a control. Controls are read-only, sensitive areas stay protected and nothing is clicked automatically.",
+  "检测到密码或敏感控件且边界需保护，已阻止定位输入。": "A password or sensitive control must stay protected, so input was blocked.",
+  "未能复核目标控件，当前 Wayland 会话仅支持只读观察。": "Could not verify the target control. This Wayland session is read-only.",
+  "未能复核目标控件，已停止本次操作。": "Could not verify the target control, so the action stopped.",
   '后台检索超时，已停止。': 'Background search timed out.',
   '未找到匹配的搜索结果。': 'No matching results found.',
   '页面正文与查询无关。': 'The page content does not match the query.',
@@ -702,6 +734,7 @@ const translations = {
   无法打开默认浏览器: 'Could not open the default browser.',
   离线语音: 'Offline speech',
   下载语音包: 'Download speech pack',
+  '请先结束当前任务或录音，再重试更新': 'Finish the task or recording before updating.',
   请先退出桌面控制: 'Exit desktop control first.',
   请检查语音包路径: 'Check the speech pack path.',
   '下载失败，请检查网络或镜像后重试': 'Check your connection or mirror, then retry.',
@@ -1216,8 +1249,88 @@ const translations = {
   "文字定位结果无效": "Invalid text match result.",
   "指令未确认，已暂停操作": "Instruction unconfirmed. Action paused.",
   "指令已更改，已暂停操作": "Instruction changed. Action paused.",
+  "分步引导与诊断": "Setup journey & diagnostics",
+  "设置分组": "Settings sections",
+  "常用": "General",
+  "权限": "Permissions",
+  "模型": "Models",
+  "扩展": "Extensions",
+  "让权后自动倒计时恢复": "Auto-resume countdown after yield",
+  "界面与胶囊外观": "Appearance & capsule",
+  "界面主题": "Theme",
+  "跟随系统": "System",
+  "浅色": "Light",
+  "深色": "Dark",
+  "胶囊尺寸": "Capsule size",
+  "紧凑": "Compact",
+  "标准": "Standard",
+  "大号": "Large",
+  "减少动态效果": "Reduce motion",
+  "窗口形态": "Window mode",
+  "切换胶囊模式": "Toggle capsule mode",
+  "更新源": "Update source",
+  "离线导入": "Import offline",
+  "知道了": "Got it",
+  "脱敏诊断信息": "Redacted diagnostics",
+  "查看摘要": "View summary",
+  "导出诊断": "Export diagnostics",
+  "首次使用引导": "First-run setup journey",
+  "隐私遮挡状态": "Privacy redaction status",
+  "正常": "Normal",
+  "共享已暂停": "Sharing paused",
+  "长任务屏幕事件摘要观察": "Long-task screen event observer",
+  "本机摘要服务": "Local observer service",
+  "仅规则摘要": "Rules only",
+  "本机摘要模型": "Local observer model",
+  "可选模型 ID": "Optional model ID",
+  "实验性落点对齐": "Experimental click alignment",
+  "保守否决（默认）": "Conservative veto (default)",
+  "吸附中心点（需复核）": "Snap center point (re-review)",
+  "吸附边界框（需复核）": "Snap bounding box (re-review)",
+  "偏好与语音记忆": "Preferences & voice memory",
+  "快捷动作与收藏": "Quick actions & favorites",
+  "桌面伙伴": "Desktop companion",
+  "本地文档工具（Office / PDF）": "Local document tools (Office / PDF)",
+  "独立窗口打开文档工具": "Open document tools dialog",
+  "日历与提醒草稿": "Calendar & reminder drafts",
+  "从选中文字或页面内容提取日程，核对时区与冲突后写入系统日历或导出 .ics。": "Extract events from selected text or page content, verify timezone and duplicates, then save to Calendar or export .ics.",
+  "打开日历草稿预览": "Open calendar draft preview",
+  "macOS 后台辅助操作": "macOS background accessibility",
+  "诊断后台能力": "Diagnose capabilities",
+  "隔离练习": "Isolated practice",
+  "动作上限": "Action limit",
+  "隔离后台工作流": "Isolated background workflows",
+  "议程示例": "Agenda demo",
+  "报价示例": "Quotes demo",
+  "这次不用": "Skip once",
+  "管理偏好": "Manage preferences",
+  "只教下一步与读屏建议": "One-shot guide & window suggestions",
+  "只教我": "Teach me",
+  "文档": "Docs",
+  "日历": "Calendar",
+  "日历草稿预览": "Calendar draft preview",
+  "收窄为胶囊": "Narrow to capsule",
+  "胶囊": "Capsule",
+  "隐藏到托盘": "Hide to tray",
+  "隐藏": "Hide",
+  "胶囊模式": "Capsule mode",
+  "文档预览": "Docs preview",
+  "日历预览": "Calendar preview",
+  "恢复执行": "Resume action",
+  "已对齐目标，原落点审批已撤销，请重新确认。": "Target aligned; prior approval was revoked. Please review again.",
+  "当前离线浏览器模式仅展示只读演示，桌面端支持完整操作。": "Offline browser mode shows a read-only demo. Full actions are available in the desktop app.",
 }
 const spanishTranslations = {
+  "Local commands still work: scroll, press keys, type text, wait or annotate.": "Los comandos locales siguen disponibles: desplazar, pulsar teclas, escribir, esperar o anotar.",
+  "“Allow reading controls locally” is off.": "“Permitir leer controles localmente” está desactivado.",
+  "Accessibility permission is missing, so local control reading stopped.": "Falta el permiso de accesibilidad; se detuvo la lectura local de controles.",
+  "The target window is protected (UIPI) or UIA cannot be read, so local control reading stopped.": "La ventana está protegida (UIPI) o no se puede leer UIA; se detuvo la lectura local de controles.",
+  "No permission to read the system accessibility interface, so local control reading stopped.": "Sin permiso para leer la interfaz de accesibilidad del sistema; se detuvo la lectura local de controles.",
+  "The accessibility bus is unavailable, so local control reading stopped.": "El bus de accesibilidad no está disponible; se detuvo la lectura local de controles.",
+  "Wayland cannot reliably tell whether another window covers a control. Controls are read-only, sensitive areas stay protected and nothing is clicked automatically.": "Wayland no permite confirmar si otra ventana cubre un control. Los controles son de solo lectura, las zonas sensibles siguen protegidas y no se hace clic automáticamente.",
+  "A password or sensitive control must stay protected, so input was blocked.": "Hay un control de contraseña o sensible que debe protegerse; se bloqueó la entrada.",
+  "Could not verify the target control. This Wayland session is read-only.": "No se pudo verificar el control. Esta sesión de Wayland es de solo lectura.",
+  "Could not verify the target control, so the action stopped.": "No se pudo verificar el control; se detuvo la acción.",
   'The focused field does not match the recorded control. Workflow stopped.': 'El campo activo no coincide con el control grabado. Se detuvo el flujo.',
   'Could not verify the focused field. Workflow stopped.': 'No se pudo verificar el campo activo. Se detuvo el flujo.',
   'Sensitive field detected. Workflow stopped.': 'Se detectó un campo sensible. Se detuvo el flujo.',
@@ -1720,6 +1833,7 @@ const spanishTranslations = {
   "Could not open the default browser.": "No se pudo abrir el navegador predeterminado.",
   "Offline speech": "Voz sin conexión",
   "Download speech pack": "Descargar paquete de voz",
+  "Finish the task or recording before updating.": "Termina la tarea o grabación antes de actualizar.",
   "Exit desktop control first.": "Sal primero del control del escritorio.",
   "Check the speech pack path.": "Revisa la ruta del paquete de voz.",
   "Check your connection or mirror, then retry.": "Revisa tu conexión e inténtalo de nuevo.",
@@ -2253,6 +2367,75 @@ const spanishTranslations = {
   "Allow local control reading (Accessibility)": "Permitir lectura local de controles (Accesibilidad)",
   "This session cannot verify top-level window occlusion; accessibility controls are read-only.": "Esta sesión no puede verificar la oclusión de la ventana superior; los controles de accesibilidad son de solo lectura.",
   "Sensitive control bounds could not be confirmed; accessibility targeting blocked.": "No se pudieron confirmar los límites del control sensible; selección por accesibilidad bloqueada.",
+  "Setup journey & diagnostics": "Guía inicial y diagnóstico",
+  "Settings sections": "Secciones de configuración",
+  "General": "General",
+  "Permissions": "Permisos",
+  "Models": "Modelos",
+  "Extensions": "Extensiones",
+  "Auto-resume countdown after yield": "Cuenta regresiva para reanudar tras ceder el control",
+  "Appearance & capsule": "Apariencia y cápsula",
+  "Theme": "Tema",
+  "System": "Sistema",
+  "Light": "Claro",
+  "Dark": "Oscuro",
+  "Capsule size": "Tamaño de cápsula",
+  "Compact": "Compacta",
+  "Standard": "Estándar",
+  "Large": "Grande",
+  "Reduce motion": "Reducir movimiento",
+  "Window mode": "Modo de ventana",
+  "Toggle capsule mode": "Alternar modo cápsula",
+  "Update source": "Fuente de actualización",
+  "Import offline": "Importar sin conexión",
+  "Got it": "Entendido",
+  "Redacted diagnostics": "Diagnóstico censurado",
+  "View summary": "Ver resumen",
+  "Export diagnostics": "Exportar diagnóstico",
+  "First-run setup journey": "Guía de configuración inicial",
+  "Privacy redaction status": "Estado de ocultación de privacidad",
+  "Sharing paused": "Compartición en pausa",
+  "Long-task screen event observer": "Observador de eventos de pantalla en tareas largas",
+  "Local observer service": "Servicio local de resumen",
+  "Rules only": "Solo reglas",
+  "Local observer model": "Modelo local de resumen",
+  "Optional model ID": "ID de modelo opcional",
+  "Experimental click alignment": "Alineación experimental de clics",
+  "Conservative veto (default)": "Veto conservador (predeterminado)",
+  "Snap center point (re-review)": "Ajustar al centro (requiere revisión)",
+  "Snap bounding box (re-review)": "Ajustar al contorno (requiere revisión)",
+  "Preferences & voice memory": "Preferencias y memoria de voz",
+  "Quick actions & favorites": "Acciones rápidas y favoritos",
+  "Desktop companion": "Compañero de escritorio",
+  "Local document tools (Office / PDF)": "Herramientas locales de documentos (Office / PDF)",
+  "Open document tools dialog": "Abrir ventana de documentos",
+  "Calendar & reminder drafts": "Borradores de calendario y recordatorios",
+  "Extract events from selected text or page content, verify timezone and duplicates, then save to Calendar or export .ics.": "Extrae eventos del texto seleccionado o de la página, revisa zona horaria y duplicados, y guarda en Calendario o exporta .ics.",
+  "Open calendar draft preview": "Abrir vista previa de calendario",
+  "macOS background accessibility": "Accesibilidad en segundo plano (macOS)",
+  "Diagnose capabilities": "Diagnosticar capacidades",
+  "Isolated practice": "Práctica aislada",
+  "Action limit": "Límite de acciones",
+  "Isolated background workflows": "Flujos aislados en segundo plano",
+  "Agenda demo": "Demo de agenda",
+  "Quotes demo": "Demo de cotizaciones",
+  "Skip once": "Omitir esta vez",
+  "Manage preferences": "Administrar preferencias",
+  "One-shot guide & window suggestions": "Guía paso a paso y sugerencias de ventana",
+  "Teach me": "Enséñame",
+  "Docs": "Docs",
+  "Calendar": "Calendario",
+  "Calendar draft preview": "Vista previa de calendario",
+  "Narrow to capsule": "Contraer a cápsula",
+  "Capsule": "Cápsula",
+  "Hide to tray": "Ocultar en la bandeja",
+  "Hide": "Ocultar",
+  "Capsule mode": "Modo cápsula",
+  "Docs preview": "Vista de docs",
+  "Calendar preview": "Vista de calendario",
+  "Resume action": "Reanudar acción",
+  "Target aligned; prior approval was revoked. Please review again.": "Destino alineado; la aprobación anterior fue revocada. Revisa de nuevo.",
+  "Offline browser mode shows a read-only demo. Full actions are available in the desktop app.": "El modo de navegador sin conexión muestra una demo de solo lectura. Las acciones completas están disponibles en la app de escritorio.",
 }
 
 const spanishSetupErrors = {
@@ -2388,14 +2571,38 @@ function translateSpanish(text, english) {
   )
 }
 
+const LOCAL_FALLBACK = '当前可使用本地命令：滚动、按键、输入文字、等待或标注。'
+
 export function t(text) {
   if (lang === 'zh' || !text) return text
+  // Accessibility hints are a reason followed by the same list of local commands.
+  if (text !== LOCAL_FALLBACK && text.endsWith?.(LOCAL_FALLBACK)) {
+    const reason = text.slice(0, -LOCAL_FALLBACK.length)
+    if (Object.hasOwn(translations, reason)) return t(reason) + ' ' + t(LOCAL_FALLBACK)
+  }
+  const recheck = /^目标实时复检未通过 (\([a-z0-9_]+\))$/.exec(text)
+  if (recheck) return pick('Could not verify the target. Check it before trying again.', text,
+    'No se pudo verificar el control. Revísalo antes de volver a intentarlo.') + ' ' + recheck[1]
+  const numbers = /^已标出 (\d+) 个控件编号(（已按阅读顺序显示前 \1 个）)?，请说“点击编号 1”或“圈出编号 1”$/.exec(text)
+  if (numbers) {
+    const label = numbers[2]
+      ? pick(`First ${numbers[1]} controls in reading order`, text, `Primeros ${numbers[1]} controles en orden de lectura`)
+      : t('控件编号') + ' (' + numbers[1] + ')'
+    return label + '. ' + pick('Say "click 1" or "mark 1".', text, 'Di «click 1» o «mark 1».')
+  }
   const background = /^(后台只读检索|正在后台检索|正在后台加载|正在核验页面内容|正在打开范围内结果页) · (.+)$/.exec(text)
   if (background) return t(background[1]) + ' · ' + background[2]
   if (lang === 'es') {
     const english = Object.hasOwn(translations, text) ? translations[text] : text
     return translateSpanish(text, english)
   }
+  const english = translateEnglish(text)
+  if (lang !== 'pt') return english
+  // Unknown text can come from a model, so only copy we translated is matched against patterns.
+  return english === text ? (Object.hasOwn(ptBR, text) ? ptBR[text] : text) : portuguese(english)
+}
+
+function translateEnglish(text) {
   if (Object.hasOwn(translations, text)) return translations[text]
   const deepseek = /^DeepSeek 请求失败 \(HTTP (\d+)\)/.exec(text)
   if (deepseek)
@@ -2451,12 +2658,12 @@ export function t(text) {
   }
   return text.replace(
     /^(点击|双击|右击|移动|标注|绘制|拖动|按下|输入|画箭头|等待|滚动|向上向左滚动|向上向右滚动|向下向左滚动|向下向右滚动|向上滚动|向下滚动|向左滚动|向右滚动)(?= |$)/,
-    (v) => verbs[v],
+    (v) => (lang === 'pt' ? portuguese(verbs[v]) : verbs[v]),
   )
 }
 
 export function localize() {
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang === 'es' ? 'es-419' : 'en'
+  document.documentElement.lang = { zh: 'zh-CN', es: 'es-419', pt: 'pt-BR' }[lang] ?? 'en'
   if (lang !== 'zh') {
     const it = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     while (it.nextNode()) {
@@ -2470,9 +2677,11 @@ export function localize() {
     }
   }
   const language = document.getElementById('language')
-  const next = lang === 'en' ? 'es' : lang === 'es' ? 'zh' : 'en'
-  language.textContent = next === 'es' ? 'ES' : next === 'zh' ? '中文' : 'EN'
-  language.onclick = () => {
+  language.ariaLabel = { zh: '语言', en: 'Language', es: 'Idioma', pt: 'Idioma' }[lang]
+  language.value = lang
+  language.onchange = () => {
+    const next = language.value
+    if (next === lang || !['en', 'es', 'pt', 'zh'].includes(next)) return
     localStorage.setItem('language', next)
     if (window.sky) {
       window.sky.call('reloadLanguage')

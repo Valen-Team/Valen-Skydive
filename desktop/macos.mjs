@@ -559,8 +559,15 @@ export function openMac(platform, _display, api = macApi(platform)) {
         api.key(code, false, flags)
       }
     },
-    async type(text, signal, assertFocus, reportInputProgress) {
+    async type(text, signal, assertFocus, reportInputProgress, insertVerified) {
       const target = foreground()
+      if (insertVerified) {
+        signal.throwIfAborted()
+        guardFocus(target)
+        assertFocus?.()
+        insertVerified(text)
+        return
+      }
       const bundleId = target && api.bundleId?.(target)
       if (CLIPBOARD_TYPE_BUNDLES.has(bundleId) && clipboard) {
         const check = () => {

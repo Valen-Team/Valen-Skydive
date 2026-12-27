@@ -26,6 +26,7 @@ export function sanitizeLivePaused(raw) {
     wasSpeaking: raw.wasSpeaking === true,
     goal: redactLivePausedText(raw.goal, 96),
     pendingAction: redactLivePausedText(raw.pendingAction, 72),
+    ...(raw.lastVerifiedClick && { lastVerifiedClick: redactLivePausedText(raw.lastVerifiedClick, 60) }),
     uncertain: raw.uncertain === true,
     unclearIntent: raw.unclearIntent === true,
   }
