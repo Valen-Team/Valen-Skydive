@@ -38,6 +38,7 @@ import {
   resolveWorkflowParams,
   validateWorkflow,
   validateWorkflowStore,
+  workflowRevision,
 } from '../src/workflows.mjs'
 import { defaultWindowsAcl, verifyWindowsSddl } from './bridge.mjs'
 
@@ -702,6 +703,10 @@ export function createWorkflowRunner({
     if (!workflow) {
       throw Error(`未找到名为“${idOrName}”的工作流`)
     }
+    return startWorkflow(workflow, { providedParams, voice, source })
+  }
+
+  function startWorkflow(workflow, { providedParams, voice, source }) {
     assertWorkflowScope(workflow, getConfig().desktop)
     const { values, missing } = resolveWorkflowParams(workflow, providedParams)
     if (missing.length > 0) {
@@ -709,7 +714,7 @@ export function createWorkflowRunner({
       pendingParams = {
         workflowId: workflow.id,
         workflowName: workflow.name,
-        version: JSON.stringify(workflow),
+        version: workflowRevision(workflow),
         voice: Boolean(voice),
         source,
         providedParams: { ...providedParams },
@@ -755,14 +760,17 @@ export function createWorkflowRunner({
     const pending = pendingParams
     if (!pending || (id && id !== pending.workflowId)) throw Error('没有等待补齐参数的工作流')
     const targetId = pending.workflowId
-    if (JSON.stringify(store.get(targetId)) !== pending.version) {
+    const workflow = store.get(targetId)
+    // Compare the definition, not synthesized metadata dates on legacy reads.
+    if (!workflow || workflowRevision(workflow) !== pending.version) {
       pendingParams = null
       throw Error('工作流已更改，请重新运行')
     }
     // Preserve voice provenance from the original spoken trigger even after UI fill-in.
     const effectiveVoice = Boolean(pending?.voice || voice)
     const merged = { ...(pending?.providedParams || {}), ...(params || {}) }
-    return trigger(targetId, {
+    // Use the checked snapshot; a second read could load an edited definition.
+    return startWorkflow(workflow, {
       providedParams: merged,
       voice: effectiveVoice,
       source: pending?.source || 'ui',

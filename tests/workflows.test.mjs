@@ -1593,3 +1593,75 @@ test('desktop positioned scroll retains its exact saved point within a verified 
   const { x, y, dy } = wheels[0]
   assert.deepEqual({ x, y, dy }, { x: 790, y: 495, dy: 600 })
 })
+
+test('legacy workflows can submit pending parameters after metadata timestamps change', async (t) => {
+  const directory = makeTempDir()
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const store = createWorkflowStore({ directory })
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00Z') })
+  const definition = { id: 'legacy', name: 'Report', scope: 'canvas', steps: [{ name: 'type', text: 'Report {{title}}' }] }
+  // Create the private file through the normal store (including Windows ACL);
+  // then simulate a supported older entry lacking both metadata timestamps.
+  store.save(definition)
+  writeFileSync(store.filePath, JSON.stringify({ version: 1, workflows: [definition] }))
+  const starts = []
+  const session = {
+    config: { desktop: false },
+    submitWorkflow(plan, options) { starts.push({ plan, options }); return Promise.resolve() },
+  }
+  const runner = createWorkflowRunner({ store, session })
+  const waiting = runner.trigger('legacy', { voice: true })
+  assert.equal(waiting.status, 'needs_params')
+  assert.equal(starts.length, 0)
+  t.mock.timers.tick(1000)
+  assert.notEqual(store.get('legacy').updatedAt, waiting.workflow.updatedAt)
+  const result = runner.submitPendingParams({ id: 'legacy', params: { title: 'Sample' } })
+  assert.equal(result.status, 'started')
+  await result.promise
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0].plan.steps[0].text, 'Report Sample')
+  assert.equal(starts[0].options.voice, true)
+  assert.equal(runner.getPendingParams(), null)
+
+  // A metadata-only save must also preserve the same definition.
+  store.save(definition)
+  assert.equal(runner.trigger('legacy').status, 'needs_params')
+  t.mock.timers.tick(1000)
+  store.save(definition)
+  await runner.submitPendingParams({ id: 'legacy', params: { title: 'Checked' } }).promise
+  assert.equal(starts.length, 2)
+  assert.equal(starts[1].plan.steps[0].text, 'Report Checked')
+
+  // Real definition edits and deletion still invalidate the outstanding form.
+  for (const edit of [
+    (wf) => store.save({ ...wf, steps: [{ name: 'type', text: 'Changed {{title}}' }] }),
+    (wf) => store.remove(wf.id),
+  ]) {
+    store.save(definition)
+    assert.equal(runner.trigger('legacy').status, 'needs_params')
+    t.mock.timers.tick(1000)
+    edit(store.get('legacy'))
+    assert.throws(() => runner.submitPendingParams({ id: 'legacy', params: { title: 'Sample' } }), /已更改/)
+    assert.equal(starts.length, 2)
+    assert.equal(runner.getPendingParams(), null)
+  }
+})
+
+test('pending parameter replay uses the exact definition whose revision was checked', async () => {
+  const original = validateWorkflow({
+    id: 'snapshot', name: 'Report', scope: 'canvas', steps: [{ name: 'type', text: 'Original {{title}}' }],
+  })
+  const changed = validateWorkflow({ ...original, steps: [{ name: 'type', text: 'Different {{title}}' }] })
+  let reads = 0
+  const store = { get() { return ++reads <= 2 ? original : changed } }
+  const starts = []
+  const runner = createWorkflowRunner({
+    store,
+    session: { config: { desktop: false }, submitWorkflow(plan) { starts.push(plan); return Promise.resolve() } },
+  })
+  assert.equal(runner.trigger('snapshot').status, 'needs_params')
+  const result = runner.submitPendingParams({ id: 'snapshot', params: { title: 'Sample' } })
+  await result.promise
+  assert.equal(starts[0].steps[0].text, 'Original Sample')
+  assert.equal(reads, 2)
+})
