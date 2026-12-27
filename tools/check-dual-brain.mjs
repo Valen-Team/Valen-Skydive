@@ -55,7 +55,10 @@ function imageReply(req, body) {
     const { x, y } = scenario === 'disagree' ? controls.forest : controls.dusk
     action = { name: 'mark', x, y }
   } else {
-    if (revised) assert.deepEqual(currentRequest, { originalRequest: imageGoal, revisions: [imageRevision] })
+    if (revised) assert.deepEqual(currentRequest, {
+      originalRequest: imageGoal,
+      revisions: [`${imageGoal}; updated request: ${imageRevision}`],
+    })
     else assert.equal(currentRequest, imageGoal)
     if (stage === 'plan' || stage === 'revised') {
       firstFrame = frame
@@ -104,7 +107,15 @@ const server = createServer(async (req, res) => {
   try {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const raw = Buffer.concat(chunks)
+    // A loopback connection warmup is a bodyless GET, not a planner call.
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      assert.equal(raw.length, 0)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ object: 'list', data: [] }))
+      return
+    }
+    assert.equal(req.method, 'POST', `Unexpected fixture request: ${req.method} ${req.url}`)
+    const body = JSON.parse(raw.toString('utf8'))
     if (req.url === '/image/v1/chat/completions') {
       const reply = imageReply(req, body)
       const call = calls.at(-1)
@@ -218,7 +229,10 @@ const server = createServer(async (req, res) => {
     ]
     let stage, choice, ms
     if (scenario === 'revision' && typeof requested === 'object') {
-      assert.deepEqual(requested, revisedGoal)
+      assert.deepEqual(requested, {
+        originalRequest: revisedGoal.originalRequest,
+        revisions: [`${revisedGoal.originalRequest}; updated request: ${revisedGoal.revisions[0]}`],
+      })
       assert.equal(state.favorite, false)
       const forestSelected = /^(松林|Forest)$/.test(state.theme)
       stage = !forestSelected ? 'revised' : state.title === 'Twin Peaks' ? 'revised-finished' : 'revised-partial'
@@ -310,6 +324,12 @@ try {
   })
   const page = await app.firstWindow()
   const $ = (id) => page.locator('#' + id)
+  const settingsTab = async (name) => {
+    const tab = $('tab' + name)
+    await tab.click()
+    assert.equal(await tab.getAttribute('aria-selected'), 'true')
+    await $('settingsPanel' + name).waitFor({ state: 'visible' })
+  }
   const boot = () => page.evaluate(() => window.sky.call('boot'))
   const reset = () => $('reset').evaluate((button) => button.click())
   const allowCanvasInput = (allow) =>
@@ -369,6 +389,7 @@ try {
     scenario = name
     await $('reset').press('Enter')
     await $('config').press('Enter')
+    await settingsTab('Models')
     await $('mode').selectOption('chat')
     await $('brain').selectOption(brain)
     await $('apply').press('Enter')
@@ -444,25 +465,35 @@ try {
   scenario = 'verified'
   await $('reset').press('Enter')
   await $('config').press('Enter')
+  await settingsTab('Models')
   await $('mode').selectOption('vision')
   assert.equal(await $('verifyGoal').isChecked(), false)
   assert(await $('verifyGoal').isVisible())
+  await settingsTab('General')
   assert.equal(await $('incremental').isChecked(), false)
   await $('incremental').check()
   await $('guide').check()
+  await settingsTab('Models')
   assert(await $('verifyGoal').isHidden())
+  await settingsTab('General')
   await $('guide').uncheck()
+  await settingsTab('Models')
   await $('mode').selectOption('alternate')
   assert(await $('verifyGoal').isHidden())
   assert(await $('brain').isVisible())
+  await settingsTab('General')
   assert(await $('incremental').isChecked())
+  await settingsTab('Models')
   await $('brain').selectOption('dual')
   await $('mode').selectOption('vision')
   assert(await $('brain').isHidden())
+  await settingsTab('General')
   assert.equal(await $('incremental').isChecked(), false)
   await $('incremental').check()
   await $('speed').selectOption('fast')
+  await settingsTab('Models')
   await $('verifyGoal').check()
+  await settingsTab('General')
   assert(await $('incremental').isHidden())
   assert.equal(await $('incremental').isChecked(), false)
   assert(
@@ -601,6 +632,7 @@ try {
 
   scenario = 'disabled'
   await $('config').press('Enter')
+  await settingsTab('Models')
   await $('verifyGoal').uncheck()
   await $('apply').press('Enter')
   await page.waitForFunction(() => document.querySelector('#settings').hidden)
