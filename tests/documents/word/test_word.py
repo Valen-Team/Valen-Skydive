@@ -78,6 +78,82 @@ class WordDocumentToolTests(unittest.TestCase):
         self.assertTrue(any("超链接" in w for w in res["warnings"]))
         self.assertTrue(any("修订" in w for w in res["warnings"]))
 
+    def test_inspect_preserves_inline_separators_without_enabling_edits(self) -> None:
+        base = self.tmp_dir / "base.docx"
+        word.run("report", [], base, {
+            "title": "Fixture",
+            "paragraphs": ["Numbers"],
+            "table": {"headers": ["Values"], "rows": [["Cell"]]},
+            "headerText": "Header",
+            "footerText": "Footer",
+        })
+        parts = _zip_parts(base)
+        w = lambda name: f"{{{word.W_NS}}}{name}"
+        expected = "120\t50\n90\n70"
+
+        def with_separators(p):
+            for child in list(p):
+                p.remove(child)
+            # A paragraph's tab stop property is not itself visible content.
+            tabs = ET.SubElement(ET.SubElement(p, w("pPr")), w("tabs"))
+            ET.SubElement(tabs, w("tab"), {w("val"): "left", w("pos"): "1440"})
+            r = ET.SubElement(p, w("r"))
+            ET.SubElement(r, w("t")).text = "120"
+            ET.SubElement(r, w("tab"))
+            ET.SubElement(r, w("t")).text = "50"
+            ET.SubElement(r, w("br"))
+            ET.SubElement(r, w("t")).text = "90"
+            ET.SubElement(r, w("cr"))
+            ET.SubElement(r, w("t")).text = "70"
+
+        root = ET.fromstring(parts["word/document.xml"])
+        body = root.find(w("body"))
+        with_separators(body.findall(w("p"))[1])
+        with_separators(body.find(w("tbl")).findall(w("tr"))[1].find(w("tc")).find(w("p")))
+        parts["word/document.xml"] = ET.tostring(root)
+        for part in ("word/header1.xml", "word/footer1.xml"):
+            root = ET.fromstring(parts[part])
+            with_separators(root.find(w("p")))
+            parts[part] = ET.tostring(root)
+        source = self.tmp_dir / "separators.docx"
+        with zipfile.ZipFile(source, "w") as archive:
+            for name, contents in parts.items():
+                archive.writestr(name, contents)
+        original = _sha256(source)
+
+        preview = word.run("inspect", [source], None, {})["preview"]
+        self.assertEqual(preview["paragraphs"][1]["text"], expected)
+        self.assertFalse(preview["paragraphs"][1]["plainEditable"])
+        self.assertEqual(preview["tables"][0]["previewRows"][1][0], expected)
+        self.assertEqual(preview["headers"][0]["text"], expected)
+        self.assertEqual(preview["footers"][0]["text"], expected)
+        out = self.tmp_dir / "not-edited.docx"
+        with self.assertRaises(word.NoMatchError):
+            word.run("replace", [source], out, {"find": "120509070", "replacement": "999"})
+        self.assertFalse(out.exists())
+        self.assertEqual(_sha256(source), original)
+
+    def test_report_onto_template_includes_subtitle_before_metadata_and_summary(self) -> None:
+        source = self.tmp_dir / "template.docx"
+        word.run("report", [], source, {"title": "Template", "headerText": "Keep header"})
+        original = _sha256(source)
+        opts = {
+            "title": "New title", "subtitle": "New subtitle",
+            "period": "2026-W52", "summary": "New summary",
+        }
+        for options, expected in (
+            (opts, ["Template", "New title", "New subtitle", "2026-W52", "New summary"]),
+            ({"subtitle": "Only subtitle"}, ["Template", "Only subtitle"]),
+        ):
+            with self.subTest(options=options):
+                out = self.tmp_dir / f"report-{len(options)}.docx"
+                result = word.run("report", [source], out, options)
+                self.assertTrue(result["preview"]["verified"])
+                preview = word.run("inspect", [out], None, {})["preview"]
+                self.assertEqual([p["text"] for p in preview["paragraphs"]], expected)
+                self.assertEqual(_zip_parts(source)["word/header1.xml"], _zip_parts(out)["word/header1.xml"])
+        self.assertEqual(_sha256(source), original)
+
     def test_inspect_rejects_output_path(self) -> None:
         with self.assertRaises(word.WordDocumentError):
             word.run("inspect", [FIXTURE_PATH], self.tmp_dir / "should-not-write.docx", {})
