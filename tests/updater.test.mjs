@@ -583,6 +583,56 @@ test('createUpdater extracts Linux archive inside installRoot parentDir and clea
   }
 })
 
+test('Linux portable helper only replaces the installation after the old process exits', { skip: process.platform !== 'linux' }, async (t) => {
+  for (const live of [true, false]) {
+    await t.test(live ? 'timeout preserves the running installation' : 'exited process allows the update', async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), 'skydive-linux-helper-'))
+      t.after(() => rmSync(dir, { recursive: true, force: true }))
+      const dest = join(dir, 'app')
+      const bin = join(dest, 'open-skydive')
+      mkdirSync(dest)
+      writeFileSync(bin, 'old executable')
+      // Exercise the real helper without spending 30 seconds on the timeout.
+      writeFileSync(join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      const exited = spawnSync('/bin/sh', ['-c', 'exit 0'])
+      assert.equal(exited.status, 0)
+      const payload = Buffer.from('fixture')
+      const name = 'open-skydive-linux-x64.tar.gz'
+      const base = 'https://releases.example.test/releases'
+      const asset = { name, url: `${base}/download/v0.7.0/${name}`, sha256: hexSha(payload) }
+      const next = '#!/bin/sh\nprintf launched > "$HOME/launch.log"\n'
+      let helper
+      const updater = createUpdater({
+        currentVersion: '0.6.6', directory: join(dir, 'prefs'), platform: 'linux', arch: 'x64', isPackaged: true,
+        env: { SKYDIVE_UPDATE_URL: base }, pid: live ? process.pid : exited.pid,
+        installTarget: { canInstallInPlace: true, assetKey: 'linux-x64-tar', installRoot: dest, targetPath: bin },
+        fetchImpl: async (url) => new Response(url.endsWith('latest.json')
+          ? JSON.stringify({ version: '0.7.0', assets: { 'linux-x64-tar': asset } }) : payload),
+        execFileSyncImpl(_cmd, args) {
+          const unpacked = join(args.at(-1), 'open-skydive-linux-x64')
+          mkdirSync(unpacked)
+          writeFileSync(join(unpacked, 'open-skydive'), next)
+        },
+        spawnImpl(cmd, args) { helper = { cmd, args }; return { unref() {} } },
+        quit() {},
+      })
+      assert.equal((await updater.check()).phase, 'ready')
+      assert.deepEqual(await updater.apply(), { action: 'restarting' })
+      const run = spawnSync(helper.cmd, helper.args, { env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir }, timeout: 10000 })
+      assert.equal(run.status, live ? 1 : 0, String(run.stderr))
+      assert.equal(readFileSync(bin, 'utf8'), live ? 'old executable' : next)
+      assert.equal(existsSync(helper.args[3]), false) // staging directory
+      assert.equal(existsSync(helper.args[4]), live) // downloaded archive
+      assert.equal(existsSync(helper.args[0]), false) // detached helper
+      const marker = join(dir, 'launch.log')
+      if (!live) {
+        for (let i = 0; !existsSync(marker) && i < 100; i++) await delay(10)
+      }
+      assert.equal(existsSync(marker), !live)
+    })
+  }
+})
+
 test('createUpdater rejects unsafe Windows installRoot and blocks concurrent/post-apply check() and duplicate apply()', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'skydive-updater-win-race-'))
   const payload = Buffer.from('fake-windows-installer-binary-v0.8.0')

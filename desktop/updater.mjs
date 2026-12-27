@@ -1349,6 +1349,7 @@ export function createUpdater({
           'old_pid="$1"; dest_dir="$2"; staged_dir="$3"; archive_file="$4"; self_script="$5"',
           'i=0',
           'while [ "$i" -lt 120 ] && kill -0 "$old_pid" 2>/dev/null; do sleep 0.25; i=$((i + 1)); done',
+          'if kill -0 "$old_pid" 2>/dev/null; then rm -rf "$staged_dir" "$self_script"; exit 1; fi',
           'bak="${dest_dir}.bak.$$"',
           'rm -rf "$bak"',
           'if [ -e "$dest_dir" ]; then mv "$dest_dir" "$bak" || exit 1; fi',
