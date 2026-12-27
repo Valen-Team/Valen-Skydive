@@ -205,12 +205,39 @@ function assertNoSymlinksInTree(dir) {
   }
 }
 
-function sanitizeFileSegment(name, fallback = 'document') {
-  const cleaned = basename(String(name || ''))
-    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
-    .replace(/^\.+/, '')
-    .trim()
-  return (cleaned || fallback).slice(0, 120)
+// Limit components by UTF-8 bytes as well as UTF-16 units without splitting Unicode.
+function truncateFileSegment(value, maxUnits, maxBytes) {
+  let result = ''
+  let bytes = 0
+  for (const char of value) {
+    const charBytes = Buffer.byteLength(char)
+    if (result.length + char.length > maxUnits || bytes + charBytes > maxBytes) break
+    result += char
+    bytes += charBytes
+  }
+  return result
+}
+
+function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = false } = {}) {
+  const rawName = basename(String(name || ''))
+  const replaceUnsafe = (value) => value.replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
+  const cleanPart = (value) => replaceUnsafe(value).replace(/^\.+/, '').trim() || fallback
+  const cleaned = cleanPart(rawName)
+  // Leave room in temporary names for the service's numeric prefix or preview suffix.
+  const maxUnits = 120
+  const maxBytes = 230
+  const originalExt = preserveExtension ? extname(rawName) : ''
+  if (originalExt) {
+    // An unrecognized extension must not become a recognized one when trimmed
+    // or truncated. Keep it when possible, otherwise use a neutral suffix.
+    const ext = replaceUnsafe(originalExt).trim() === originalExt &&
+      originalExt.length < maxUnits && Buffer.byteLength(originalExt) < maxBytes
+      ? originalExt : '.file'
+    const stem = cleaned.endsWith(originalExt)
+      ? basename(cleaned, originalExt) : cleanPart(basename(rawName, originalExt))
+    return truncateFileSegment(stem || fallback, maxUnits - ext.length, maxBytes - Buffer.byteLength(ext)) + ext
+  }
+  return truncateFileSegment(cleaned, maxUnits, maxBytes)
 }
 
 function readJsonIfExists(filePath) {
@@ -719,12 +746,17 @@ export function suggestCopyPath(sourcePath, { suffix = 'copy', ext, exists = exi
   const targetExt = typeof ext === 'string' && ext.startsWith('.') ? ext : currentExt
   const stem = basename(resolved, currentExt) || 'document'
   const cleanSuffix = sanitizeFileSegment(suffix, 'copy')
+  const candidateForTag = (tag) => {
+    const tail = `-${tag}${targetExt}`
+    const copyStem = truncateFileSegment(stem, Infinity, Math.max(0, 255 - Buffer.byteLength(tail)))
+    return join(dir, `${copyStem}${tail}`)
+  }
   for (let index = 1; index <= 999; index++) {
     const tag = index === 1 ? cleanSuffix : `${cleanSuffix}-${index}`
-    const candidate = join(dir, `${stem}-${tag}${targetExt}`)
+    const candidate = candidateForTag(tag)
     if (!exists(candidate)) return candidate
   }
-  return join(dir, `${stem}-${cleanSuffix}-${randomUUID().slice(0, 8)}${targetExt}`)
+  return candidateForTag(`${cleanSuffix}-${randomUUID().slice(0, 8)}`)
 }
 
 async function fingerprintFile(filePath, signal) {
@@ -1141,7 +1173,7 @@ export function createDocumentToolsService({
       const stagedInputs = []
       for (let i = 0; i < selectedEntries.length; i++) {
         const entry = selectedEntries[i]
-        const stagedPath = join(inDir, `${i}_${sanitizeFileSegment(entry.name, `input_${i}`)}`)
+        const stagedPath = join(inDir, `${i}_${sanitizeFileSegment(entry.name, `input_${i}`, { preserveExtension: true })}`)
         copyFileSync(entry.realPath, stagedPath)
         if (platform !== 'win32') {
           try {
@@ -1376,7 +1408,8 @@ export function createDocumentToolsService({
       if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
         throw new DocumentServiceError('INVALID_DESTINATION', '多文件拆分保存请选择已存在的目标目录或分别提供保存路径')
       }
-      rawTargets = stagedOutputs.map((item) => join(resolve(destination), sanitizeFileSegment(item.name)))
+      rawTargets = stagedOutputs.map((item) =>
+        join(resolve(destination), sanitizeFileSegment(item.name, 'document', { preserveExtension: true })))
     } else {
       throw new DocumentServiceError('INVALID_DESTINATION', '请指定副本保存路径')
     }

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import {
@@ -509,15 +509,17 @@ test('multi-output split dispatches multiple runner invocations and saves all pa
   t.after(() => service.dispose())
   const { added } = await service.registerFiles([srcPdf])
 
-  const preview = await service.runCommand({
+  const request = {
     module: 'pdf',
     operation: 'split',
     handles: [added[0].handle],
-    options: { splits: [{ name: 'part-a', pages: '1-2' }, { name: 'part-b', pages: '3-4' }] },
-  })
+    options: { splits: [{ name: '界'.repeat(79), pages: '1-2' }, { name: 'part-b', pages: '3-4' }] },
+  }
+  const preview = await service.runCommand(request)
   assert.equal(preview.outputs.length, 2)
   assert.equal(preview.outputs[0].formatCheck, 'pdf-header-ok')
   assert.equal(preview.outputs[1].reopened.checked, true)
+  assert.deepEqual(preview.outputs.map((output) => extname(output.name)), ['.pdf', '.pdf'])
 
   const outDir = join(temp, 'split-out')
   mkdirSync(outDir)
@@ -527,8 +529,15 @@ test('multi-output split dispatches multiple runner invocations and saves all pa
     destination: outDir,
   })
   assert.equal(saved.paths.length, 2)
+  assert.deepEqual(saved.paths.map((path) => extname(path)), ['.pdf', '.pdf'])
   assert.match(readFileSync(saved.paths[0], 'utf8'), /split pages 1-2/)
   assert.match(readFileSync(saved.paths[1], 'utf8'), /split pages 3-4/)
+  const copies = saved.paths.map((path) => readFileSync(path))
+  const retry = await service.runCommand(request)
+  await assert.rejects(service.commitPreview({
+    runId: retry.runId, revision: retry.revision, destination: outDir,
+  }), { code: 'OUTPUT_EXISTS' })
+  assert.deepEqual(saved.paths.map((path) => readFileSync(path)), copies)
   assert.deepEqual(readFileSync(srcPdf), original)
 })
 
