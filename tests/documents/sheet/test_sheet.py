@@ -611,6 +611,54 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('quotes', [src], None, {'quantity': 3, 'useRowQuantity': True})
       self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
 
+  def test_currency_symbol_does_not_override_decimal_evidence(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for values, expected, numeric_count in (
+        ('R$ 12.50\nR$ 13.50\n', 26, 2),
+        ('R$ 20\n12.50\n', 32.5, 2),
+        ('100.00\n"R$ 1,2,3"\n', 100, 1),
+        ('R$ 1.500\nR$ 500\n', 2000, 2),
+      ):
+        with self.subTest(values=values):
+          src.write_text('Valor\n' + values, encoding='utf-8')
+          result = sheet.run('summarize', [src], None, {})
+          stats = result['preview']['stats']['Valor']
+          self.assertEqual(stats['numericCount'], numeric_count)
+          self.assertEqual(stats['sum'], expected)
+          if numeric_count == 1:
+            self.assertTrue(any('R$ 1,2,3' in warning for warning in result['warnings']))
+
+  def test_quotes_fixed_quantity_is_independent_of_ignored_column_format(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      for row_value in ('1,2', '1.2'):
+        with self.subTest(row_value=row_value):
+          src.write_text(f'Vendor;Unit price;Quantity\nA;10;{row_value}\n', encoding='utf-8')
+          for value in ('1.250', '1,250'):
+            with self.assertRaises(DocumentToolError) as ctx:
+              sheet.run('quotes', [src], None, {'quantity': value, 'useRowQuantity': False})
+            self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+          for value in (1.25, '1,25', '1.25'):
+            result = sheet.run('quotes', [src], None, {'quantity': value, 'useRowQuantity': False})
+            winner = result['preview']['winner']
+            self.assertEqual((winner['quantity'], winner['total']), (1.25, 12.5))
+
+  def test_quotes_decimal_comma_lead_time_and_limit(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Lead time\nA;10,00;3 days\nB;20,00;1,5 days\n',
+                     encoding='utf-8')
+      for limit in ('1,5 days', 2):
+        with self.subTest(limit=limit):
+          result = sheet.run('quotes', [src], None, {'maxLeadTime': limit})
+          preview = result['preview']
+          self.assertEqual(preview['qualifiedCount'], 1)
+          self.assertEqual((preview['winner']['vendor'], preview['winner']['leadTimeDays']), ('B', 1.5))
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'maxLeadTime': '1,2,3 days'})
+      self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+
   def test_caller_numbers_keep_their_own_format(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'data.csv'

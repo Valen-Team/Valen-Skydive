@@ -143,7 +143,7 @@ _AMOUNT_LIKE_RE = re.compile(r"^\s*[(+-]?\s*(?:R\$|US\$|[¥$€£￥])?\s*[+-]?\
 _DOT_DECIMAL_RE = re.compile(r'[+-]?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?')
 _COMMA_DECIMAL_RE = re.compile(r'[+-]?(?:[1-9]\d{0,2}(?:\.\d{3})+|\d+)(?:,\d+)?')
 _LEAD_TIME_RE = re.compile(
-  r'^\s*(\d+(?:\.\d+)?)\s*(?:business\s+days?|work(?:ing)?\s+days?|days?|d|hours?|hrs?|h|weeks?|wks?|w|工作日|天|日|小时|周)?\s*$',
+  r'^\s*(\d+(?:[.,]\d+)?)\s*(?:business\s+days?|work(?:ing)?\s+days?|days?|d|hours?|hrs?|h|weeks?|wks?|w|工作日|天|日|小时|周)?\s*$',
   re.IGNORECASE,
 )
 
@@ -243,10 +243,13 @@ def _decimal_evidence(value: Any) -> set[str]:
   digits = _THOUSANDS_SPACE_RE.sub('', match.group(1))
   dot = bool(_DOT_DECIMAL_RE.fullmatch(digits))
   comma = bool(_COMMA_DECIMAL_RE.fullmatch(digits))
-  seen = {'comma' if comma else 'dot'} if dot != comma else set()
-  if value.strip().upper().startswith('R$'):
-    seen.add('comma')  # Brazilian format
-  return seen
+  if dot != comma:
+    return {'comma' if comma else 'dot'}
+  # The currency is only a hint when the separators admit both readings.
+  # Neither an integer nor an invalid amount establishes a decimal style.
+  if dot and comma and any(sep in digits for sep in '.,') and value.strip().upper().startswith('R$'):
+    return {'comma'}
+  return set()
 
 
 def _number_style(values: list[Any], column: str = '', warnings: list[str] | None = None) -> str | None:
@@ -317,7 +320,9 @@ def _parse_lead_time_days(value: Any) -> float | None:
   m = _LEAD_TIME_RE.match(text)
   if not m:
     return None
-  num = float(m.group(1))
+  num = float(m.group(1).replace(',', '.'))
+  if not math.isfinite(num):
+    return None
   lower = text.lower()
   if any(unit in lower for unit in ('hour', 'hr', '小时')) or re.search(r'\d\s*h$', lower):
     return num / 24.0
@@ -1156,10 +1161,19 @@ def _evaluate_quotes_records(
       raise DocumentToolError('INVALID_OPTIONS', f'选项 {name} 无法解析为数值: {sanitize_text(raw, 80)}')
     return num
 
-  default_qty = option_number(options.get('quantity'), 'quantity', styles['quantity'])
-  max_lead_time = _parse_lead_time_days(options.get('maxLeadTime', options.get('maxDays')))
+  raw_qty = options.get('quantity')
+  use_row_qty = bool(options.get('useRowQuantity', raw_qty is None or not str(raw_qty).strip()))
+  if not use_row_qty and isinstance(raw_qty, str) and not _decimal_evidence(raw_qty):
+    dot_qty = _parse_number(raw_qty)
+    comma_qty = _parse_number(raw_qty, 'comma')
+    if dot_qty is not None and comma_qty is not None and dot_qty != comma_qty:
+      raise DocumentToolError('INVALID_OPTIONS', '选项 quantity 的小数格式不明确，请使用 JSON 数字或无歧义格式')
+  default_qty = option_number(raw_qty, 'quantity', styles['quantity'] if use_row_qty else None)
+  raw_lead_time = options.get('maxLeadTime', options.get('maxDays'))
+  max_lead_time = _parse_lead_time_days(raw_lead_time)
+  if max_lead_time is None and raw_lead_time is not None and str(raw_lead_time).strip():
+    raise DocumentToolError('INVALID_OPTIONS', f'交货时限无法解析: {sanitize_text(raw_lead_time, 80)}')
   budget = option_number(options.get('budget', options.get('maxBudget', options.get('maxTotal'))), 'budget', styles['unit_price'])
-  use_row_qty = bool(options.get('useRowQuantity', default_qty is None))
 
   evaluated: list[dict[str, Any]] = []
   for row_idx, row in enumerate(rows):
