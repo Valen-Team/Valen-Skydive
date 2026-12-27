@@ -156,6 +156,49 @@ class SheetToolTests(unittest.TestCase):
               summary = sheet.run('summarize', [dest], None, {'numberStyles': preview['numberStyles']})
               self.assertEqual(summary['preview']['stats']['Valor']['sum'], 1234)
 
+  def test_summary_preserves_duplicate_headers_and_group_stats(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'values.csv'
+      src.write_text('Item,Value,Value,Value [B]\nX,2,100,800\nY,3,200,900\n', encoding='utf-8')
+      preview = sheet.run('summarize', [src], None, {'groupBy': 'Item'})['preview']
+      stats = preview['stats']
+      self.assertEqual(preview['headers'], ['Item', 'Value', 'Value', 'Value [B]'])
+      self.assertEqual(len(stats), 4)
+      self.assertEqual(stats['Value [B]']['sum'], 1700)
+      keys = {entry['sum']: key for key, entry in stats.items() if 'sum' in entry}
+      for selector, total, group_sum in [('B', 5, 2), (2, 5, 2), ('C', 300, 100), ('3', 300, 100)]:
+        with self.subTest(selector=selector):
+          key = keys[total]
+          selected = sheet.run('summarize', [src], None, {'columns': selector})['preview']['stats']
+          self.assertEqual(list(selected), [key])
+          self.assertEqual(selected[key]['sum'], total)
+          self.assertEqual(preview['groups']['X']['stats'][key]['sum'], group_sum)
+
+  def test_ambiguous_header_selector_does_not_choose_the_first_match(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src, out = Path(tmp) / 'values.csv', Path(tmp) / 'sorted.csv'
+      src.write_text('Item,Value,Value\nX,2,100\nY,3,200\n', encoding='utf-8')
+      for name in ('Value', 'value'):
+        for op, options in [('sort', {'column': name}), ('summarize', {'columns': name}),
+                            ('summarize', {'groupBy': name})]:
+          with self.subTest(name=name, op=op):
+            out.unlink(missing_ok=True)
+            with self.assertRaises(DocumentToolError) as err:
+              sheet.run(op, [src], out if op == 'sort' else None, options)
+            self.assertEqual(err.exception.code, 'INVALID_OPTIONS')
+      self.assertFalse(out.exists())
+      src.write_text('Item,Value,VALUE\nX,2,100\n', encoding='utf-8')
+      self.assertEqual(sheet.run('summarize', [src], None, {'columns': 'VALUE'})['preview']['stats']['VALUE']['sum'], 100)
+      with self.assertRaises(DocumentToolError):
+        sheet.run('summarize', [src], None, {'columns': 'value'})
+
+      # A literal header that looks like a coordinate is still a name.
+      src.write_text('Item,B,B\nX,2,100\n', encoding='utf-8')
+      with self.assertRaises(DocumentToolError):
+        sheet.run('summarize', [src], None, {'columns': 'B'})
+      stats = sheet.run('summarize', [src], None, {'columns': [2, 3]})['preview']['stats']
+      self.assertEqual({key: value['sum'] for key, value in stats.items()}, {'B [B]': 2, 'B [C]': 100})
+
   def test_csv_highlight_to_xlsx_keeps_preamble_and_header_position(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'ledger.csv'
