@@ -1,10 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { setImmediate as tick } from 'node:timers/promises'
 import { LiveSession } from '../desktop/live/session.mjs'
 import { QwenRealtime } from '../desktop/live/providers/qwen.mjs'
+import { LIVE_TOOL_NAME } from '../desktop/live/tools.mjs'
 import { LiveAudioPlayer } from '../ui/live-audio.mjs'
+import { AudioCoordinator } from '../desktop/duplex.mjs'
 
 // Never open a network connection or an audio device. Only the provider wire
 // messages and the renderer completion receipts cross this fake transport.
@@ -37,17 +40,57 @@ class FakeAudioContext {
 const pcm = Buffer.alloc(4800, 1).toString('base64') // 100ms at 24kHz
 const voiced = () => new Float32Array(1600).fill(0.25)
 
-async function fixture(t, provider, { render = true } = {}) {
+// Exercise the actual main/renderer IPC cases without importing Electron or
+// opening a device. The native coordinator and PCM queue stay real.
+const mainSource = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+const sharedStart = mainSource.indexOf('const live = (sharedLive = new LiveSession(')
+const handlersStart = mainSource.indexOf('onAudioChunk(chunk) {', sharedStart)
+const handlersEnd = mainSource.indexOf('onTranscript(entry) {', handlersStart)
+const sharedPlaybackHandlers = new Function('audio', 'send', 'live',
+  'const sharedLive = live; return {' + mainSource.slice(handlersStart, handlersEnd) + '}')
+const appSource = readFileSync(new URL('../ui/app.mjs', import.meta.url), 'utf8')
+const uiStart = appSource.indexOf("case 'liveState':")
+const uiEnd = appSource.indexOf("case 'liveTranscript':", uiStart)
+const dispatchPlayback = new Function('event', 'data', 'liveState', 'liveAudio', 'blockedAudioTurn', 'call',
+  'const sanitizeLivePaused = (x) => x, refreshLive = () => {}, report = (err) => { throw err };' +
+  'switch (event) {' + appSource.slice(uiStart, uiEnd) + '} return { liveState, blockedAudioTurn };')
+
+
+async function fixture(t, provider, { render = true, coordinated = false, propose } = {}) {
   const receipts = [], chunks = [], stops = [], proposals = []
+  const audio = new AudioCoordinator()
+  let playbackHandlers, liveState = {}, blockedAudioTurn = ''
   const player = new LiveAudioPlayer(FakeAudioContext, { onIdle: (receipt) => receipts.push(receipt) })
   const protocol = provider === 'qwen'
     ? new QwenRealtime({ inputMode: 'microphone', audioOutput: true, voice: 'fixture' }, () => assert.fail('Unexpected capture'))
     : undefined
-  const live = new LiveSession({ apiKey: 'test-only', Socket: FakeSocket, protocol }, {
-    ...(render && { onAudioChunk(chunk) { chunks.push(chunk); assert.equal(player.enqueue(chunk), true) } }),
-    onStopAudio(reason) { stops.push(reason); player.stop() },
-    onProposeActions(entry) { proposals.push(entry); assert.fail('Unexpected proposal') },
+  const send = (event, data) => {
+    if (event === 'liveAudioStop') stops.push(data.reason)
+    const result = dispatchPlayback(event, data, liveState, player, blockedAudioTurn, async (method, receipt) => {
+      assert.equal(method, 'livePlaybackEnded')
+      receipts.push(receipt)
+      live.notifyPlaybackEnded(receipt)
+    })
+    ;({ liveState, blockedAudioTurn } = result)
+  }
+  const live = new LiveSession({ apiKey: 'test-only', Socket: FakeSocket, protocol, tagFrame: (image) => ({ image, scaleY: 1 }) }, {
+    ...(render && { onAudioChunk(chunk) {
+      chunks.push(chunk)
+      if (coordinated) playbackHandlers.onAudioChunk(chunk)
+      else assert.equal(player.enqueue(chunk), true)
+    } }),
+    onState(status) { if (coordinated) send('liveState', status) },
+    onStopAudio(reason) {
+      if (coordinated) playbackHandlers.onStopAudio(reason)
+      else { stops.push(reason); player.stop() }
+    },
+    onProposeActions(entry) {
+      proposals.push(entry)
+      if (propose) return propose(entry)
+      assert.fail('Unexpected proposal')
+    },
   })
+  if (coordinated) playbackHandlers = sharedPlaybackHandlers(audio, send, live)
   t.after(() => { live.close(); player.close() })
   const ready = live.connect()
   const socket = live.socket
@@ -76,10 +119,93 @@ async function fixture(t, provider, { render = true } = {}) {
     player.context.sources.at(-1).onended()
     return receipts.at(-1)
   }
-  return { live, socket, player, chunks, stops, proposals, start, chunk, done, drain }
+  return { live, socket, player, chunks, stops, proposals, start, chunk, done, drain, audio, receipts }
 }
 
 for (const provider of ['gemini', 'qwen']) {
+  test(`${provider} an explicit output stop after turnComplete retires only that playback`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+    const f = await fixture(t, provider, { coordinated: true })
+    await f.start()
+    await f.chunk()
+    await f.done()
+    const old = f.chunks[0]
+    assert.equal(f.audio.stopOutput('window-hide'), true)
+    assert.equal(f.player.playing, false)
+    assert.equal(f.audio.outputOwner, null)
+    t.mock.timers.tick(200)
+    assert.equal(f.live.speaking, false, 'Explicit stop retires the finished playback')
+    assert.equal(f.receipts.length, 0, 'No natural drain was forged')
+    assert.equal(f.live.notifyPlaybackEnded(old), false)
+    assert.deepEqual(f.stops, ['window-hide'])
+    assert.deepEqual(f.proposals, [])
+  })
+
+  test(`${provider} output stop after turnComplete does not block the next turn`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+    const f = await fixture(t, provider, { coordinated: true })
+    await f.start()
+    await f.chunk()
+    await f.done()
+    f.audio.stopOutput('window-minimize')
+    await f.start()
+    await f.chunk()
+    assert.equal(f.player.playing, true, 'The next turn must not be mistaken for the stopped one')
+    await f.done()
+    assert.equal(f.live.notifyPlaybackEnded(f.drain()), true)
+    assert.deepEqual(f.proposals, [])
+  })
+
+  test(`${provider} output stop during generation discards only the rest of that audio turn`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+    const f = await fixture(t, provider, { coordinated: true })
+    await f.start()
+    await f.chunk()
+    assert.equal(f.audio.stopOutput('review'), true)
+    assert.equal(f.live.speaking, true, 'Generation can still be interrupted')
+    assert.equal(f.player.playing, false)
+    await f.chunk()
+    assert.equal(f.audio.outputOwner, null, 'Do not claim an audio queue the renderer will discard')
+    assert.equal(f.player.playing, false)
+    await f.done()
+    assert.equal(f.live.speaking, false)
+    assert.equal(f.receipts.length, 0)
+    assert.deepEqual(f.proposals, [])
+  })
+
+  test(`${provider} stopping output during generation still permits user barge-in`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+    const f = await fixture(t, provider, { coordinated: true })
+    await f.start()
+    await f.chunk()
+    f.audio.stopOutput('ui-stop')
+    const turn = f.live.turnId
+    f.live.pushAudio(voiced())
+    assert.notEqual(f.live.turnId, turn)
+    assert.equal(f.live.speaking, false)
+    assert.equal(f.audio.outputOwner, null)
+    assert.deepEqual(f.stops, ['ui-stop', 'barge_in'])
+    assert.deepEqual(f.proposals, [])
+  })
+
+  test(`${provider} a stale coordinator stop cannot cancel newer playback`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+    const f = await fixture(t, provider, { coordinated: true })
+    await f.start()
+    await f.chunk()
+    const old = f.audio.outputOwner
+    await f.chunk()
+    assert.equal(old.stop('obsolete'), false)
+    assert.equal(f.player.playing, true)
+    assert.equal(f.live.speaking, true)
+    f.live.interrupt('cancelled')
+    assert.equal(f.player.playing, false)
+    assert.equal(f.live.speaking, false)
+    assert.equal(f.audio.outputOwner, null)
+    assert.deepEqual(f.stops, ['cancelled'])
+    assert.deepEqual(f.proposals, [])
+  })
+
   test(`${provider} keeps barge-in available while the renderer is delayed`, async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
     const f = await fixture(t, provider)
@@ -167,6 +293,37 @@ for (const provider of ['gemini', 'qwen']) {
     assert.equal(f.live.speaking, false, 'Both generation and playback have completed')
   })
 }
+
+test('stopping shared playback for review cannot approve or cancel the pending proposal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const held = Promise.withResolvers()
+  const f = await fixture(t, 'gemini', { coordinated: true, propose: () => held.promise })
+  f.live.setScreenSharing(true)
+  f.live.sendFrame('data:image/jpeg;base64,' + Buffer.from('synthetic-frame').toString('base64'), { force: true })
+  await f.socket.deliver({ serverContent: { inputTranscription: { text: 'Click Apply.', finished: true } } })
+  await f.chunk()
+  await f.socket.deliver({ toolCall: { functionCalls: [{
+    id: 'pending-review', name: LIVE_TOOL_NAME,
+    args: { frameId: f.live.frameContext?.frameId, goal: 'Click Apply', actions: [{ name: 'click', x: 500, y: 500 }] },
+  }] } })
+  assert.equal(f.proposals.length, 1)
+  const pending = f.proposals[0]
+  assert.equal(f.live.isCallCurrent(pending), true)
+  f.audio.stopOutput('review')
+  assert.equal(f.live.isCallCurrent(pending), true, 'Audio stop is not a review decision')
+  assert.equal(pending.abortController.signal.aborted, false)
+  assert.deepEqual(pending.executedActions, [])
+  assert.ok(!f.socket.sent.some((msg) => msg.toolResponse?.functionResponses?.some((r) => r.id === pending.callId)))
+  f.live.interrupt('escape')
+  assert.equal(f.live.isCallCurrent(pending), false)
+  assert.equal(pending.abortController.signal.aborted, true)
+  held.resolve({ status: 'rejected', reason: 'fixture', executed: false })
+  await tick()
+  const results = f.socket.sent.flatMap((msg) => msg.toolResponse?.functionResponses ?? []).filter((r) => r.id === pending.callId)
+  assert.equal(results.length, 1)
+  assert.equal(results[0].response.status, 'cancelled')
+  assert.equal(results[0].response.executed, false)
+})
 
 test('LiveSession without a renderer retains its bounded playback fallback', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })

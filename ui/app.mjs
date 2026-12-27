@@ -2356,6 +2356,16 @@ function event(op, data) {
       }
       break
     case 'liveAudioStop':
+      if (data?.sessionId && data?.turnId) {
+        // A buffered tail may belong to the previous turn, even though the
+        // current Live state is already waiting for the next one.
+        if (data.sessionId !== liveState.sessionId) break
+        const ownsQueue = liveAudio.sessionId === data.sessionId && liveAudio.turnId === data.turnId
+        if (ownsQueue && liveAudio.playbackSeq > data.playbackSeq) break
+        if (data.turnId === liveState.turnId) blockedAudioTurn = `${data.sessionId}:${data.turnId}`
+        if (ownsQueue) liveAudio.stop()
+        break
+      }
       if (liveState.sessionId && liveState.turnId) {
         blockedAudioTurn = `${liveState.sessionId}:${liveState.turnId}`
       }

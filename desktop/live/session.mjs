@@ -139,6 +139,7 @@ export class LiveSession {
     this.playbackTimer = null
     this.playbackSeq = 0
     this.playbackTurnId = ''
+    this.stoppedPlaybackTurnId = ''
     this.playbackDrained = false
     this.turnGenerationComplete = false
     this.frameContext = null
@@ -287,6 +288,7 @@ export class LiveSession {
     this.playbackTimer = null
     this.playbackEndAt = 0
     this.playbackTurnId = ''
+    this.stoppedPlaybackTurnId = ''
     this.playbackDrained = false
     this.turnGenerationComplete = false
     this.bargeInSamples = 0
@@ -583,7 +585,26 @@ export class LiveSession {
     return true
   }
 
+  notifyPlaybackStopped({ sessionId, turnId, playbackSeq } = {}) {
+    if (this.closed || !this.speaking) return false
+    if (sessionId !== this.sessionId || turnId !== this.playbackTurnId || playbackSeq !== this.playbackSeq) return false
+    // The main process retired this queue explicitly; no renderer drain
+    // receipt will arrive. Generation may still be running and interruptible.
+    this.stoppedPlaybackTurnId = turnId
+    this.playbackTurnId = ''
+    this.playbackDrained = false
+    clearTimeout(this.playbackTimer)
+    this.playbackTimer = null
+    this.playbackEndAt = 0
+    if (this.turnGenerationComplete) {
+      this.speaking = false
+      this.#emitState()
+    }
+    return true
+  }
+
   stopAudio(reason = 'manual') {
+    if (this.playbackTurnId) this.stoppedPlaybackTurnId = this.playbackTurnId
     clearTimeout(this.playbackTimer)
     this.playbackTimer = null
     this.playbackEndAt = 0
@@ -867,6 +888,8 @@ export class LiveSession {
       for (const part of parts) {
         if (this.closed || this.sessionId !== sessionId || this.turnId !== activeTurn) break
         if (part?.inlineData?.data && /^audio\/pcm/i.test(String(part.inlineData.mimeType || ''))) {
+          // A locally stopped audio turn can still deliver provider chunks.
+          if (this.stoppedPlaybackTurnId === activeTurn) continue
           const sampleRate = parseSampleRate(part.inlineData.mimeType)
           const byteLen = Buffer.from(part.inlineData.data, 'base64').length
           const durationMs = Math.max(1, Math.ceil((Math.floor(byteLen / 2) / sampleRate) * 1000))
@@ -904,7 +927,8 @@ export class LiveSession {
       this.#followUp?.finishModelTurn()
       this.turnGenerationComplete = true
       const receipt = { sessionId, turnId: this.playbackTurnId, playbackSeq: this.playbackSeq }
-      if (this.playbackDrained) this.notifyPlaybackEnded(receipt)
+      if (this.speaking && !this.playbackTurnId) this.speaking = false
+      else if (this.playbackDrained) this.notifyPlaybackEnded(receipt)
       else if (this.speaking && !this.handlers.onAudioChunk) {
         // Only a session without a renderer can use estimated playback time.
         // With WebAudio, a stalled renderer can still have unplayed samples.

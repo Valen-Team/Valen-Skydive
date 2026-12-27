@@ -3284,15 +3284,22 @@ async function startLive(options = {}) {
       },
       onAudioChunk(chunk) {
         if (sharedLive !== live) return
+        const { sessionId, turnId, playbackSeq } = chunk
         audio.claimOutput({
           id: 'shared-live-audio',
-          stop: (reason) => send('liveAudioStop', { reason }),
+          stop: (reason) => {
+            const playback = { sessionId, turnId, playbackSeq }
+            if (sharedLive !== live || !live.notifyPlaybackStopped(playback)) return false
+            send('liveAudioStop', { reason, ...playback })
+            return true
+          },
         })
         send('liveAudioChunk', chunk)
       },
       onStopAudio(reason) {
-        if (audio.outputOwner?.id === 'shared-live-audio') audio.stopOutput(reason)
-        else send('liveAudioStop', { reason })
+        if (sharedLive !== live) return
+        audio.releaseOutput('shared-live-audio')
+        send('liveAudioStop', { reason })
       },
       onTranscript(entry) {
         if (sharedLive !== live) return
