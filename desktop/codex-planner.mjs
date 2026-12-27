@@ -754,21 +754,33 @@ export function closeAllCodexServers() {
   for (const server of [...activeServers]) server.close()
 }
 
-// Custom providers, profiles or MCP names in the user's Codex config can fail the
-// checks. Retry with an app-owned CODEX_HOME, which keeps its own sign-in.
-async function openIsolatedServer({ userDataDir, ...options }) {
-  try {
-    return await openCodexServer(options)
-  } catch (err) {
-    // A handoff thread must stay in the user's own Codex history.
-    if (!userDataDir || options.project || !(err.code === 'codexIsolation' || err.detail === 'app-server')) throw err
-    const home = join(userDataDir, 'codex-home')
-    mkdirSync(home, { recursive: true, mode: 0o700 })
-    return openCodexServer({ ...options, env: { ...options.env, CODEX_HOME: home } })
-  }
+// The effective read-only network policy is available only at thread/start.
+// Keep sign-in, status and subsequent turns on the same home after a rejection.
+const networkBlockedProfiles = new Set()
+
+function retryWithoutNetwork(session, err) {
+  if (!session?.fallbackDir || err.detail !== 'sandbox_network') return false
+  networkBlockedProfiles.add(session.fallbackDir)
+  return true
 }
 
-async function openCodexServer({ binary, project, spawn = spawnChild, env = process.env, platform, signal, timeoutMs = 12000 } = {}) {
+async function openIsolatedServer({ userDataDir, login, ...options }) {
+  // A handoff thread must stay in the user's own Codex history.
+  const fallbackDir = !options.project && userDataDir
+  if (!networkBlockedProfiles.has(fallbackDir)) {
+    try {
+      const result = await openCodexServer({ ...options, checkAccount: !login || Boolean(fallbackDir) })
+      return { ...result, fallbackDir }
+    } catch (err) {
+      if (!fallbackDir || !(err.code === 'codexIsolation' || err.code === 'codexAccountUnavailable' || err.detail === 'app-server')) throw err
+    }
+  }
+  const home = join(fallbackDir, 'codex-home')
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  return openCodexServer({ ...options, env: { ...options.env, CODEX_HOME: home } })
+}
+
+async function openCodexServer({ binary, project, checkAccount = true, spawn = spawnChild, env = process.env, platform, signal, timeoutMs = 12000 } = {}) {
   const initParams = {
     clientInfo: { name: 'open-skydive', title: 'Open Skydive', version: manifest.version },
     capabilities: { experimentalApi: false },
@@ -821,7 +833,8 @@ async function openCodexServer({ binary, project, spawn = spawnChild, env = proc
       if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw codedError('codexIsolation', 'invalid-mcp-cursor')
       seen.add(cursor)
     } while (cursor)
-    return server
+    const account = checkAccount ? await readChatGptAccount(server, { signal, timeoutMs }) : null
+    return { server, account }
   } catch (err) {
     server.close()
     throw err
@@ -852,9 +865,8 @@ async function bootstrapCodexSession({
 } = {}) {
   const cli = binary ? { binary, version: 'custom', source: 'custom' } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
   if (!cli) throw codedError('codexMissing')
-  const server = await openIsolatedServer({ binary: cli.binary, userDataDir, project, spawn, env, platform, signal, timeoutMs })
+  const { server, account, fallbackDir } = await openIsolatedServer({ binary: cli.binary, userDataDir, project, spawn, env, platform, signal, timeoutMs })
   try {
-    const account = await readChatGptAccount(server, { signal, timeoutMs })
     const loggedIn = Boolean(account)
     if (requireAuth && !loggedIn) throw codedError('codexUnauthenticated')
     let models = []
@@ -865,6 +877,7 @@ async function bootstrapCodexSession({
     return {
       cli,
       server,
+      fallbackDir,
       loggedIn,
       accountType: account?.type || null,
       planType: account?.planType || null,
@@ -926,9 +939,13 @@ async function runIsolatedTurn(
     threadId = threadRes?.thread?.id
     if (!threadId) throw codedError('invalid', 'missing-thread-id')
     if (threadRes.modelProvider !== 'openai' || threadRes.approvalPolicy !== 'on-request' ||
-        threadRes.sandbox?.type !== 'readOnly' || threadRes.sandbox.networkAccess !== false) {
+        threadRes.sandbox?.type !== 'readOnly') {
       server.close()
       throw codedError('codexIsolation')
+    }
+    if (threadRes.sandbox.networkAccess !== false) {
+      server.close()
+      throw codedError('codexIsolation', threadRes.sandbox.networkAccess === true ? 'sandbox_network' : undefined)
     }
     combined.throwIfAborted()
 
@@ -1185,6 +1202,7 @@ export function createCodexRuntime({
     } catch (err) {
       signal?.throwIfAborted()
       if (myGen !== generation) throw codedError('cancelled')
+      if (retryWithoutNetwork(ready, err)) return plan(provider, task, image, signal)
       throw codedError(classifyCodexError(err))
     } finally {
       if (ready) {
@@ -1306,6 +1324,10 @@ export async function probeCodex({ model = '', effort = 'low', image, timeout = 
     }
   } catch (err) {
     if (controller.signal.aborted && !signal?.aborted) return 'timeout'
+    if (!combined.aborted && retryWithoutNetwork(session, err)) {
+      const result = await probeCodex({ ...options, model, effort, image, timeout, signal: combined })
+      return controller.signal.aborted && !signal?.aborted ? 'timeout' : result
+    }
     return classifyCodexError(err)
   } finally {
     clearTimeout(timer)
@@ -1359,7 +1381,8 @@ export async function startCodexLogin({
     const cli = binary ? { binary } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
     combined.throwIfAborted()
     if (!cli) return { ok: false, code: 'codexMissing' }
-    server = await openIsolatedServer({ binary: cli.binary, userDataDir, spawn, env, platform, signal: combined, timeoutMs: 12000 })
+    const opened = await openIsolatedServer({ binary: cli.binary, userDataDir, login: true, spawn, env, platform, signal: combined, timeoutMs: 12000 })
+    server = opened.server
     const outcome = await new Promise((resolve, reject) => {
       const finish = (fn, value) => {
         if (settled) return

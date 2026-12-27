@@ -971,3 +971,20 @@ test('a successful Save As reply is recorded even if cancellation already cleare
   f.assertCleared()
   assert.ok(f.root.findAll((node) => node.textContent === path).length)
 })
+
+test('document setup finds Homebrew Python from Finder and explains the offline prerequisite', async () => {
+  for (const prefix of ['/opt/homebrew', '/usr/local']) {
+    const command = prefix + '/bin/python3'
+    const selected = await resolveSystemPython({
+      platform: 'darwin', env: { PATH: '/usr/bin:/bin' },
+      exec: async (file) => {
+        if (file !== command) throw Error('missing')
+        return { stdout: '3.11.18|' + file }
+      },
+    })
+    assert.equal(selected.command, command)
+  }
+  await assert.rejects(installDocumentRuntime({
+    offlineOnly: true, archive: 'offline.zip', exec: async () => { throw Error('missing') },
+  }), (err) => err.code === 'PYTHON_MISSING' && /离线导入.*需 Python 3\.10\+/.test(err.message))
+})

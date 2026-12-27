@@ -302,7 +302,7 @@ function triggerLocalWorkflow(idOrName, { params = {}, voice = false, source = '
 async function call(op, data) {
   if (native) {
     const result = await native.call(op, data)
-    if (result?.error) throw Error(result.error)
+    if (result?.error) throw Error(op === 'documentTools' ? t(result.error) : result.error)
     return result
   }
   switch (op) {

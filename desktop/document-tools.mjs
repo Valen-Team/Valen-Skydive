@@ -9,6 +9,7 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
+  globSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -247,6 +248,15 @@ export async function resolveSystemPython({
     candidates.push({ command: 'python3', args: [] })
   } else {
     candidates.push({ command: 'python3', args: [] })
+    if (platform === 'darwin') {
+      // Finder omits Homebrew from PATH, including versioned Python formulae.
+      for (const prefix of ['/opt/homebrew', '/usr/local']) {
+        candidates.push({ command: prefix + '/bin/python3', args: [] })
+        for (const formula of globSync(prefix + '/opt/python@3.*')) {
+          candidates.push({ command: formula + '/libexec/bin/python3', args: [] })
+        }
+      }
+    }
     candidates.push({ command: 'python', args: [] })
   }
 
@@ -552,7 +562,7 @@ export async function installDocumentRuntime({
   if (!systemPython) {
     throw new DocumentServiceError(
       'PYTHON_MISSING',
-      `未找到可用的 Python ${manifest.python?.minVersion || '3.10'}+，请先安装 Python 或通过离线运行包导入`,
+      `安装和离线导入文档工具均需 Python ${manifest.python?.minVersion || '3.10'}+，请先安装后重试`,
     )
   }
 
