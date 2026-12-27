@@ -8,7 +8,7 @@ import { join, normalize } from 'node:path'
 import { build } from 'esbuild'
 import { manifest, root, stageApp } from '../tools/stage-app.mjs'
 import { DEMO_ALLOWLIST, start as startDemo } from '../tools/demo.mjs'
-import { macosInfoPlistStrings } from '../tools/build-installers.mjs'
+import { createDmg, macosInfoPlistStrings } from '../tools/build-installers.mjs'
 
 function walkFiles(dir) {
   const out = []
@@ -233,4 +233,33 @@ test('all new UI and src browser modules bundle cleanly for browser targets with
   })
   assert.equal(result.errors.length, 0)
   assert.equal(result.outputFiles.length, entryPoints.length)
+})
+
+test('DMG creation is retried only while hdiutil is busy', async () => {
+  const run = async (failures, reason = 'hdiutil: create failed - Resource busy') => {
+    const calls = []
+    const exec = (binary, args) => {
+      calls.push([binary, ...args])
+      if (calls.length <= failures) throw Error('Command failed: hdiutil create\n' + reason)
+    }
+    const error = await createDmg(exec, '/payload', '/out/app.dmg', 0).then(() => null, (e) => e)
+    return { calls, error }
+  }
+
+  const clean = await run(0)
+  assert.equal(clean.error, null)
+  assert.equal(clean.calls.length, 1)
+
+  const busy = await run(2)
+  assert.equal(busy.error, null)
+  assert.equal(busy.calls.length, 3)
+  assert.ok(busy.calls.every((call) => call[0] === 'hdiutil' && call.includes('-ov') && call.at(-1) === '/out/app.dmg'))
+
+  const full = await run(Infinity, 'hdiutil: create failed - No space left on device')
+  assert.match(full.error.message, /No space left/)
+  assert.equal(full.calls.length, 1)
+
+  const stuck = await run(Infinity)
+  assert.match(stuck.error.message, /Resource busy/)
+  assert.equal(stuck.calls.length, 3)
 })

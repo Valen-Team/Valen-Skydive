@@ -1720,6 +1720,8 @@ export class Session {
   #submit(text, options, decision) {
     const { voice = false, voiceActivity, flow, route, live, budget, displayGoal, historyLabel } = options
     text = text.trim()
+    // A quick action also carries pasted text. "Do not click" in there is not said to the app.
+    const command = options.command?.trim() || text
     const paused = !live && this.task && this.state.phase === 'paused'
     if (!text || text.length > 2500)
       return paused ? this.#answerPaused('clarify', text) : this.stop('请输入 1 到 2500 个字符')
@@ -1741,8 +1743,8 @@ export class Session {
     }
     if (
       !live && !paused &&
-      ((this.config.desktop && withdrawnAddress(text)) ||
-        ((this.config.mode === 'local' || (voice && this.config.incremental)) && withdrawn(text)))
+      ((this.config.desktop && withdrawnAddress(command)) ||
+        ((this.config.mode === 'local' || (voice && this.config.incremental)) && withdrawn(command)))
     )
       return this.stop()
     const prev = this.task

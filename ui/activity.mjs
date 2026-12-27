@@ -1,15 +1,12 @@
 import { lang, pick, t } from './language.mjs'
 import { actionKindLabel, sanitizeActionKind, stepOutcomeBucket } from '../src/activity.mjs'
 
-const byLocale = (locale, enText, zhText, esText = enText) => {
+export const byLocale = (locale, enText, zhText, esText = enText) => {
   if (locale === 'zh') return zhText
   if (locale === 'es') return esText
   if (locale === 'en') return enText
   return pick(enText, zhText, esText)
 }
-
-const stepLabel = (kind, locale) =>
-  locale === 'pt' ? t(actionKindLabel(kind, 'en')) : actionKindLabel(kind, locale)
 
 export function formatDuration(ms) {
   const safe = Math.max(0, Math.round(Number(ms) || 0))
@@ -155,7 +152,7 @@ export function renderWorkflowContent(container, report, options = {}) {
       entry.dataset.kind = step.kind
       const kindSpan = doc.createElement('span')
       kindSpan.className = 'stepKind'
-      kindSpan.textContent = stepLabel(step.kind, locale)
+      kindSpan.textContent = actionKindLabel(step.kind, locale)
       const result = doc.createElement('strong')
       const formatted = formatStepOutcome(step.outcome, locale)
       result.dataset.outcome = step.outcome
@@ -183,7 +180,7 @@ export function renderWorkflowContent(container, report, options = {}) {
   for (const step of steps) {
     const label =
       phases[step.phase] ??
-      (step.kind ? stepLabel(step.kind, locale) : byLocale(locale, 'Act', '执行', 'Ejecutar'))
+      (step.kind ? actionKindLabel(step.kind, locale) : byLocale(locale, 'Act', '执行', 'Ejecutar'))
     row(label, formatDuration(step.ms), step.ms)
   }
 }

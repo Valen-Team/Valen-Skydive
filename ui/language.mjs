@@ -32,6 +32,16 @@ function portuguese(english) {
 }
 
 const translations = {
+  "当前可使用本地命令：滚动、按键、输入文字、等待或标注。": "Local commands still work: scroll, press keys, type text, wait or annotate.",
+  "未开启“允许在本地读取控件”。": "“Allow reading controls locally” is off.",
+  "未授予辅助功能权限，已停止本地控件读取。": "Accessibility permission is missing, so local control reading stopped.",
+  "目标窗口受权限保护（UIPI）或无权读取 UIA，已停止本地控件读取。": "The target window is protected (UIPI) or UIA cannot be read, so local control reading stopped.",
+  "当前无权读取系统无障碍接口，已停止本地控件读取。": "No permission to read the system accessibility interface, so local control reading stopped.",
+  "系统无障碍总线暂不可用，已停止本地控件读取。": "The accessibility bus is unavailable, so local control reading stopped.",
+  "Wayland 会话无法可靠确认跨顶层窗口遮挡，仅保留只读观察与敏感区域保护，不作为自动点击目标。": "Wayland cannot reliably tell whether another window covers a control. Controls are read-only, sensitive areas stay protected and nothing is clicked automatically.",
+  "检测到密码或敏感控件且边界需保护，已阻止定位输入。": "A password or sensitive control must stay protected, so input was blocked.",
+  "未能复核目标控件，当前 Wayland 会话仅支持只读观察。": "Could not verify the target control. This Wayland session is read-only.",
+  "未能复核目标控件，已停止本次操作。": "Could not verify the target control, so the action stopped.",
   '后台检索超时，已停止。': 'Background search timed out.',
   '未找到匹配的搜索结果。': 'No matching results found.',
   '页面正文与查询无关。': 'The page content does not match the query.',
@@ -1313,6 +1323,16 @@ const translations = {
   "当前离线浏览器模式仅展示只读演示，桌面端支持完整操作。": "Offline browser mode shows a read-only demo. Full actions are available in the desktop app.",
 }
 const spanishTranslations = {
+  "Local commands still work: scroll, press keys, type text, wait or annotate.": "Los comandos locales siguen disponibles: desplazar, pulsar teclas, escribir, esperar o anotar.",
+  "“Allow reading controls locally” is off.": "“Permitir leer controles localmente” está desactivado.",
+  "Accessibility permission is missing, so local control reading stopped.": "Falta el permiso de accesibilidad; se detuvo la lectura local de controles.",
+  "The target window is protected (UIPI) or UIA cannot be read, so local control reading stopped.": "La ventana está protegida (UIPI) o no se puede leer UIA; se detuvo la lectura local de controles.",
+  "No permission to read the system accessibility interface, so local control reading stopped.": "Sin permiso para leer la interfaz de accesibilidad del sistema; se detuvo la lectura local de controles.",
+  "The accessibility bus is unavailable, so local control reading stopped.": "El bus de accesibilidad no está disponible; se detuvo la lectura local de controles.",
+  "Wayland cannot reliably tell whether another window covers a control. Controls are read-only, sensitive areas stay protected and nothing is clicked automatically.": "Wayland no permite confirmar si otra ventana cubre un control. Los controles son de solo lectura, las zonas sensibles siguen protegidas y no se hace clic automáticamente.",
+  "A password or sensitive control must stay protected, so input was blocked.": "Hay un control de contraseña o sensible que debe protegerse; se bloqueó la entrada.",
+  "Could not verify the target control. This Wayland session is read-only.": "No se pudo verificar el control. Esta sesión de Wayland es de solo lectura.",
+  "Could not verify the target control, so the action stopped.": "No se pudo verificar el control; se detuvo la acción.",
   'The focused field does not match the recorded control. Workflow stopped.': 'El campo activo no coincide con el control grabado. Se detuvo el flujo.',
   'Could not verify the focused field. Workflow stopped.': 'No se pudo verificar el campo activo. Se detuvo el flujo.',
   'Sensitive field detected. Workflow stopped.': 'Se detectó un campo sensible. Se detuvo el flujo.',
@@ -2555,8 +2575,15 @@ function translateSpanish(text, english) {
   )
 }
 
+const LOCAL_FALLBACK = '当前可使用本地命令：滚动、按键、输入文字、等待或标注。'
+
 export function t(text) {
   if (lang === 'zh' || !text) return text
+  // Accessibility hints are a reason followed by the same list of local commands.
+  if (text !== LOCAL_FALLBACK && text.endsWith?.(LOCAL_FALLBACK)) {
+    const reason = text.slice(0, -LOCAL_FALLBACK.length)
+    if (Object.hasOwn(translations, reason)) return t(reason) + ' ' + t(LOCAL_FALLBACK)
+  }
   const recheck = /^目标实时复检未通过 (\([a-z0-9_]+\))$/.exec(text)
   if (recheck) return pick('Could not verify the target. Check it before trying again.', text,
     'No se pudo verificar el control. Revísalo antes de volver a intentarlo.') + ' ' + recheck[1]
