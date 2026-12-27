@@ -1,3 +1,5 @@
+import { workflowRevision } from '../src/workflows.mjs'
+
 function searchable(value) {
   return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
@@ -23,13 +25,6 @@ export function workflowResults(items, { query = '', filter = '', order = '', lo
     result.sort((a, b) => a.steps.length - b.steps.length)
   }
   return result
-}
-
-// Saved definitions are canonicalized by the workflow store. Timestamps
-// are not the identity of a selection (two saves may share a timestamp,
-// and legacy records without timestamps get a fresh value when read).
-export function workflowRevision({ createdAt, updatedAt, ...definition }) {
-  return JSON.stringify(definition)
 }
 
 export function exportMatchesSelection(json, selection) {

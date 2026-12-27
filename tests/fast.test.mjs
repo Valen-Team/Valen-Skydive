@@ -440,3 +440,22 @@ test('local horizontal scroll commands work and preserve axis on follow-up scrol
   ])
   assert.deepEqual(plans, [])
 })
+
+test('Portuguese clear commands work locally for voice and typing', async () => {
+  for (const goal of ['Limpar marcações', 'Limpe as marcações.', 'Limpe as anotações, por favor.', 'Limpar anotações', 'Limpe  as marcações']) {
+    for (const voice of [false, true]) {
+      const { session, plans, actions } = harness()
+      await session.submit(goal, { voice })
+      assert.deepEqual(plans, [], goal)
+      assert.deepEqual(actions, [{ name: 'clear' }], goal)
+      assert.equal(session.state.report.route, 'local')
+    }
+  }
+})
+
+test('Portuguese questions, conditions and compound commands do not clear locally', () => {
+  for (const goal of ['Não limpe as marcações', 'Limpe as marcações?', 'Limpe as marcações se puder',
+    'Limpe as marcações e clique em Salvar', '"Limpe as marcações"']) {
+    assert.equal(quickPlan(goal, desktop), null, goal)
+  }
+})

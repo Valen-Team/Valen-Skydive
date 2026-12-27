@@ -128,6 +128,8 @@ In **v0.6.2**, choose **Set up speech → Download · 134 MB** from Welcome (SHA
 
 In **v0.6.4**, you can also download or import the optional **Multilingual · Whisper Base + VAD (198 MB · MIT)** pack (`#145`) under **Offline speech pack**, adding Bengali (`বাংলা`, `bn`), Hindi (`हिन्दी`, `hi`), Polish (`pl`) and multilingual auto-detect (`auto`) while keeping all audio strictly on device. Unlike the default streaming `zh-en` Zipformer pack, this optional pack uses **VAD-segmented offline decoding** (`streaming: false`, no speculative streaming lookahead). As a compact `74M` model, Bengali (`bn`), Hindi (`hi`) and code-switched speech may output phonetic spelling variations or Latin romanization, whereas deterministic offline `bn`/`hi` shortcuts match Bengali and Devanagari Unicode script phrases; live-microphone WER and latency remain pending wider real-device verification.
 
+The Whisper pack also supports Portuguese (`Português`, `pt`) in the offline speech language selector. Choosing Portuguese switches an incompatible speech pack to Whisper Base + VAD; real-microphone recognition accuracy and latency still need device verification.
+
 In **v0.6.5**, you can also download or import the optional **High-accuracy · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)** pack (`#279`) under **Offline speech pack**, supporting `auto`, `zh`, `en`, `hi`, and `pl` with a Silero VAD pre-roll ring and deterministic pinyin hotwords while keeping all audio strictly on device.
 
 - **Speech warmup.** Once a pack is installed, **Speech and action options → Preload local speech while ready** loads the recognizer without opening the mic. Turn it off there or launch with `SKYDIVE_SPEECH_WARMUP=0`.
@@ -260,7 +262,7 @@ With full-display control and local Accessibility reading enabled, leave a Notes
 
 In desktop control, enable local Accessibility reading and install a local speech pack. Leave Live, Guide and dry run off. Type `/dictate on` in the command bar to register **Control + Option + V** for this session. Focus an enabled, non-secure text field fully inside the shared area, with an insertion point and no selection. Hold the chord to speak and release to insert literally. No command planner or automatic Return. Unsupported fields and changed focus or caret stop insertion.
 
-Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
+Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Latin terms match whole words only. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
 
 ### Ask about or rewrite a text selection
 

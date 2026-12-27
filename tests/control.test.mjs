@@ -2095,3 +2095,19 @@ test('restoring focus ignores a transient gap but reports other windows and resu
   control.observe()
   assert.equal(seen.at(-1), null)
 })
+
+test('pointer travel can be fast independently of planning speed', async (t) => {
+  const { control, state } = harness(t)
+  await control.perform({ name: 'move', x: 800, y: 500 }, {
+    speed: 'slow', pointerSpeed: 'fast',
+  }, new AbortController().signal)
+  assert.equal(state.events.filter(([kind]) => kind === 'move').length, 1)
+})
+
+test('an invalid pointer override falls back to fast travel', async (t) => {
+  const { control, state } = harness(t)
+  await control.perform({ name: 'move', x: 800, y: 500 }, {
+    speed: 'fast', pointerSpeed: 'invalid',
+  }, new AbortController().signal)
+  assert.equal(state.events.filter(([kind]) => kind === 'move').length, 1)
+})

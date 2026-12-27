@@ -131,6 +131,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     guide: !!options.guide,
     dryRun,
     quick: options.quick !== false,
+    pointerSpeed: ['slow', 'normal', 'fast'].includes(options.pointerSpeed) ? options.pointerSpeed : null,
     speed: ['slow', 'normal', 'fast'].includes(options.speed) ? options.speed : native ? 'fast' : 'normal',
     instructions: String(options.instructions ?? '')
       .trim()

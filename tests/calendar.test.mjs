@@ -477,6 +477,33 @@ test('localized explicit durations keep spelled-out units, decimal commas and ho
   }
 })
 
+test('localized clock times remain timed events before an explicit duration', () => {
+  for (const [text, end] of [
+    ['Reunião amanhã às 14 horas por 45 minutos', '14:45'],
+    ['Reunião amanhã às 14 durante 2 horas', '16:00'],
+    ['Cita mañana a las 14 horas durante 1h30min', '15:30'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, '14:00', end], text)
+  }
+  assert.equal(extractAt('Convite amanhã às 14 por grupo').startTime, null)
+})
+
+test('spoken Portuguese and Spanish half hours count towards the event duration', () => {
+  for (const [text, end] of [
+    ['Reunião amanhã às 14h por meia hora', '14:30'],
+    ['Reunião amanhã às 14 horas por uma hora e meia', '15:30'],
+    ['Reunião amanhã às 14h por 2 horas e meia', '16:30'],
+    ['Cita mañana a las 14h durante media hora', '14:30'],
+    ['Cita mañana a las 14h durante una hora y media', '15:30'],
+    ['Cita mañana a las 14h durante 1 hora y media', '15:30'],
+    ['Reunião amanhã às 14h por 2 horas e meia dúzia de convidados', '16:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime, draft.errors], ['14:00', end, []], text)
+  }
+})
+
 test('invalid localized clock or range endpoints do not silently become a valid event', () => {
   for (const [text, startTime, endTime] of [
     ['Reunião amanhã às 14h99', '14:99', null],

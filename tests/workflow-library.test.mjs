@@ -1,6 +1,7 @@
+import { workflowRevision } from '../src/workflows.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { workflowLabels, workflowResults, workflowRevision, exportMatchesSelection } from '../ui/workflow-library.mjs'
+import { workflowLabels, workflowResults, exportMatchesSelection } from '../ui/workflow-library.mjs'
 
 const items = [
   { id: 'draft', name: 'Relatório 10', description: 'Rascunho', params: [{ name: 'mês' }],

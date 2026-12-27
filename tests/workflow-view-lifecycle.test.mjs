@@ -36,6 +36,7 @@ test('late native list and export responses cannot reopen or overwrite a newer w
           displays: [{ id: '1', primary: true, bounds: { width: 1120, height: 820 } }],
           connection: { source: 'none', saved: false, locked: false },
         }
+        if (op === 'workflowRun') throw Error('Run declined')
         if (['workflowList', 'workflowExport'].includes(op))
           return new Promise(resolve => window.requests.push({ op, data, resolve }))
         if (['listUpdateSources', 'appPolicyApps'].includes(op)) return []
@@ -121,5 +122,24 @@ test('late native list and export responses cannot reopen or overwrite a newer w
   assert.deepEqual(importWorkflowJson(await area.inputValue()).map(w => w.id), ['a'])
   await click('#closeWorkflows')
   assert.equal(await area.inputValue(), '')
+  await click('#panelWorkflows')
+  const deferred = await receive('workflowList', undefined)
+  await click('#wfImportToggle')
+  await area.fill('pending import')
+  await deferred([...saved, ...older])
+  assert.equal(await area.inputValue(), 'pending import')
+  await click('#wfJsonClose')
+  assert.deepEqual(await names(), ['Primeiro', 'Segundo', 'Anterior'])
+
+  await click('.wfLibrary summary')
+  await page.locator('.wfLibrary input[type=search]').fill('Primeiro')
+  await click('[data-library-action=visible]')
+  assert.deepEqual(await names(), ['Primeiro'])
+  await click('#wfList [data-workflow-id=a] [data-wf-action=run]')
+  await page.locator('#wfError').waitFor()
+  assert.deepEqual(await names(), ['Primeiro', 'Segundo', 'Anterior'])
+  assert.equal(await page.locator('#wfList input:checked').count(), 0)
+  await click('.wfLibrary summary')
+  assert.ok(await page.locator('[data-library-action=export]').isDisabled())
   assert.deepEqual(errors, [])
 })

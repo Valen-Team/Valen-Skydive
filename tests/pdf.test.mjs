@@ -58,18 +58,20 @@ test('document service still sniffs generic PDF content and saves long Unicode s
     rmSync(dir, { recursive: true, force: true })
   })
   const source = join(dir, `${'a'.repeat(116)}.csv${'b'.repeat(130)}`)
-  execFileSync(python, ['-c', `
+  const pdfBytes = execFileSync(python, ['-c', `
+import io, sys
 try:
     from pypdf import PdfWriter
 except ImportError:
     from PyPDF2 import PdfWriter
-import sys
 writer = PdfWriter()
 writer.add_blank_page(width=100, height=100)
 writer.add_blank_page(width=200, height=200)
-with open(sys.argv[1], 'wb') as handle:
-    writer.write(handle)
-`, source])
+buf = io.BytesIO()
+writer.write(buf)
+sys.stdout.buffer.write(buf.getvalue())
+`])
+  writeFileSync(source, pdfBytes)
   const original = readFileSync(source)
   const { added: [file] } = await service.registerFiles([source])
   assert.equal(file.kind, 'file')

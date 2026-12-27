@@ -84,6 +84,35 @@ test('find, select and export a subset without changing saved workflows', {
   await library.locator('summary').click()
   assert.equal(await search.inputValue(), '')
   assert.equal(await cards.count(), 3)
+  await close()
+
+  // Exercise the selected export through the same size-limited view as Export all.
+  const large = Array.from({ length: 18 }, (_, i) => ({
+    id: 'large-' + i, name: 'Large ' + i,
+    steps: Array.from({ length: 36 }, () => ({ name: 'type', text: 'Example '.repeat(60) })),
+  }))
+  await write([...large, workflows[0]])
+  await open()
+  await library.locator('summary').click()
+  await search.fill('large')
+  await action('visible').click()
+  await action('export').click()
+  const parts = page.locator('#wfExportParts')
+  await parts.waitFor()
+  const exported = []
+  const next = parts.getByRole('button', { name: 'Próxima' })
+  do {
+    const raw = await page.locator('#wfJsonArea').inputValue()
+    assert.ok(Buffer.byteLength(raw) <= 256 * 1024)
+    exported.push(...JSON.parse(raw).workflows.map(w => w.id))
+    if (await next.isDisabled()) break
+    await next.click()
+  } while (exported.length < large.length)
+  assert.deepEqual(exported, large.map(w => w.id))
+  await page.locator('#wfJsonClose').click()
+  await page.locator('#wfImportToggle').click()
+  assert.ok(await parts.isHidden())
+  assert.equal(await page.locator('#wfJsonArea').inputValue(), '')
   assert.deepEqual(errors, [])
 })
 
