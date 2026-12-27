@@ -6,7 +6,7 @@ import { downloadPoster } from './poster-file.mjs'
 import { en, lang, pick, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { visibleOnly } from '../src/actions.mjs'
 import { sanitizeLivePaused } from '../src/live-paused.mjs'
-import { defaults, Session } from '../src/session.mjs'
+import { defaults, openPractice, Session } from '../src/session.mjs'
 import {
   assertWorkflowScope,
   canvasStateChanged,
@@ -2863,6 +2863,7 @@ function refreshQwenMode() {
 }
 
 function refreshModels() {
+  setupJourneyUi?.update({ model: { configured: Boolean(caps.defaultVisionSlot) } })
   const primary = $('mode').querySelector('[value=vision]')
   $('mode').querySelector('[value=alternate]')?.remove()
   primary.disabled = !caps.vision
@@ -3383,6 +3384,7 @@ function syncShortcutsPayload(payload) {
   if (typeof payload.hotkey === 'string') caps.hotkey = payload.hotkey
   if (typeof payload.voiceHotkey === 'string') caps.voiceHotkey = payload.voiceHotkey
   if (payload.shortcutConflicts) caps.shortcutConflicts = payload.shortcutConflicts
+  setupJourneyUi?.update({ hotkey: caps.hotkey, shortcutConflicts: caps.shortcutConflicts })
   refreshShortcuts()
   refreshTray()
   refreshHelpHints()
@@ -6336,30 +6338,24 @@ function initIntegratedWidgets() {
     const setupCallbacks = native
       ? createSkyCallbacks((op, data) => call(op, data))
       : {
-          startOfflineTrial: () => {
-            closeSettings()
-            $('runDemo')?.click()
-            return Promise.resolve({ ok: true })
-          },
-          openPractice: () => {
-            closeSettings()
-            return Promise.resolve({ ok: true })
-          },
-          exportDiagnostics: () => Promise.resolve({ saved: false, summary: 'Offline browser practice mode' }),
+          startOfflineTrial: () => openPractice(local, (settings) => call('configure', settings), true),
+          openPractice: () => openPractice(local, (settings) => call('configure', settings), false),
         }
     setupJourneyUi = mountSetupJourney($('setupJourneyHost'), {
       ...setupCallbacks,
       initialState: {
-        lang: en ? 'en' : 'zh',
+        lang,
+        model: { configured: Boolean(caps.defaultVisionSlot) },
         platform: caps.platform || 'web',
         offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
         hotkey: caps.hotkey,
         shortcutConflicts: caps.shortcutConflicts,
         updater: updateState,
       },
-      openPractice: () => {
+      onPractice: () => {
         closeSettings()
-        if (native) call('openPractice').catch(() => {})
+        launch?.show(false)
+        field.focus({ preventScroll: true })
       },
       connectModel: () => {
         if (native && launch) {

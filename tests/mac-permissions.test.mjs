@@ -128,3 +128,9 @@ test('mac permission request blocks concurrent overlapping requests', async () =
   assert.equal(await first, true)
   assert.deepEqual(calls, ['mic-start'])
 })
+
+test('macOS reset confirmation follows the Portuguese setup language', async () => {
+  const { calls, request } = harness({ dialogResponse: 0 })
+  assert.equal(await request('microphone', true, 'pt'), false)
+  assert.deepEqual(calls, [['dialog', 'Solicitar Microfone novamente?']])
+})

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
- * [OUTPUT]: 连接桌面执行、审批和状态通知。
+ * [OUTPUT]: 连接桌面执行、设置、组件安装、更新和状态通知。
  * [POS]: 将原生空前台标记交给 Session 复核。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -99,7 +99,7 @@ import { parseBudget } from '../src/activity.mjs'
 import { viewport } from '../src/viewport.mjs'
 import { createVoiceTest } from '../src/voice-test.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
-import { Session, defaults } from '../src/session.mjs'
+import { Session, defaults, openPractice } from '../src/session.mjs'
 import { actionLabel } from '../src/task-progress.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction, targetPadding } from './capture.mjs'
@@ -141,7 +141,7 @@ import { canvasLandmarks, landmarks, tagLiveFrame } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
-import { MAC_SETTINGS_URLS, collectRedactedDiagnostics, formatDiagnosticsSummary, runDoctor } from './doctor.mjs'
+import { MAC_SETTINGS_URLS, collectRedactedDiagnostics, formatDiagnosticsSummary, runDoctor, setupPermissions } from './doctor.mjs'
 import {
   DEFAULT_SPEECH_PACK,
   MULTILINGUAL_SPEECH_PACK,
@@ -160,7 +160,7 @@ import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from '
 import { createUpdater, resolveMacBundlePath } from './updater.mjs'
 import { createUpdatePrompt } from './update-prompt.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
 import { trackScroll } from './undo.mjs'
 import { appBundles, layoutCommand, windowLayout } from './window-layout.mjs'
 import { createMacKeyStateReader, macScreenLocked } from './macos.mjs'
@@ -326,7 +326,6 @@ let win,
   globalPttController,
   shortcutManager,
   recordingShortcuts = false,
-  toggleShortcutHandler = null,
   geometry,
   shortcut = '',
   voiceShortcut = '',
@@ -4235,22 +4234,8 @@ function setShortcutRecording(active) {
   const want = active === true
   if (recordingShortcuts === want) return recordingShortcuts
   recordingShortcuts = want
-  if (want) {
-    void globalPttController?.cancel('recording-shortcuts')
-    if (shortcut) {
-      try {
-        globalShortcut.unregister(shortcut)
-      } catch {}
-    }
-    shortcutManager?.setSuspended(true)
-  } else {
-    if (shortcut && toggleShortcutHandler) {
-      try {
-        globalShortcut.register(shortcut, toggleShortcutHandler)
-      } catch {}
-    }
-    shortcutManager?.setSuspended(false)
-  }
+  if (want) void globalPttController?.cancel('recording-shortcuts')
+  shortcutManager?.setSuspended(want)
   return recordingShortcuts
 }
 
@@ -4342,7 +4327,7 @@ function register() {
     if (!valid(e)) return
     try {
       if (trayController?.captureBlocked() && (
-        ['configure', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate', 'quickActionRun', 'quickActionSubmitForm', 'quickActionResumePermission', 'nativeOps'].includes(op) ||
+        ['configure', 'openPractice', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate', 'quickActionRun', 'quickActionSubmitForm', 'quickActionResumePermission', 'nativeOps'].includes(op) ||
         (op === 'isolatedWorkflow' && data?.action === 'start') ||
         (op === 'macBackground' && (data?.action === 'perform' || data?.action === 'notesSearch')) ||
         (op === 'oneShotGuide' && ['teachNext', 'resume', 'suggestWindow', 'fromSelection', 'chooseSuggestion'].includes(data?.action)) ||
@@ -4436,14 +4421,7 @@ function register() {
           }
         }
         case 'permissions':
-          if (process.platform === 'darwin') return {
-            accessibility: systemPreferences.isTrustedAccessibilityClient(false),
-            screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
-            microphone: systemPreferences.getMediaAccessStatus('microphone'),
-            canRevealApp: Boolean(macBundle),
-            canReauthorize: Boolean(macBundle),
-          }
-          break
+          return await setupPermissions({ systemPreferences, macBundle })
         case 'doctor':
           return await runDoctor({ systemPreferences, config, resourcesPath: process.resourcesPath, appRoot: root })
         case 'diagnosticsRedacted': {
@@ -4519,18 +4497,17 @@ function register() {
           } catch {}
           return { cancelled: true }
         }
-        case 'openPractice':
-          if (control) await configure({ ...defaults })
-          return { ok: true }
+        case 'openPractice': {
+          const result = await openPractice(session, configure, data?.trial === true)
+          if (result.ok && (standby || process.platform === 'darwin')) makeStudio()
+          return result
+        }
         case 'openModelSetup':
           send('openModelSetup', { source: 'setupJourney' })
           return { ok: true }
         case 'setHotkey':
-          if (!shortcutManager) return { ok: false, error: '快捷键管理未就绪' }
-          if (typeof data?.hotkey === 'string' && data.hotkey.trim()) {
-            return shortcutManager.update({ voiceToggle: data.hotkey.trim() })
-          }
-          return shortcutManager.status()
+          setShortcutRecording(false)
+          return shortcutManager.setHotkey(data?.hotkey)
         case 'setAutoUpdate':
           return updater.setAutoCheck(Boolean(data))
         case 'setMcpBridge':
@@ -5878,7 +5855,7 @@ else app.whenReady().then(async () => {
     session.stop()
     mark({ name: 'clear' })
   }
-  toggleShortcutHandler = () => {
+  const toggleShortcutHandler = () => {
     if (!win || win.isDestroyed() || selecting || recordingShortcuts) return
     if (win.isVisible() && !trayController.isHidden()) {
       if (process.platform === 'darwin' || trayController.status().trayEnabled) {
@@ -5891,10 +5868,6 @@ else app.whenReady().then(async () => {
       capsuleShell.wake()
     }
   }
-  const registered = registerShortcuts(globalShortcut, process.platform, {
-    toggle: toggleShortcutHandler,
-  })
-  shortcut = registered.toggle
   globalPttController = createGlobalPttController({
     platform: process.platform,
     env: process.env,
@@ -5932,9 +5905,10 @@ else app.whenReady().then(async () => {
     },
   })
   const syncShortcutState = (st) => {
+    shortcut = st.registered.toggle || ''
     voiceShortcut = st.registered.voiceToggle
     shortcutConflicts = {
-      toggle: registered.conflicts.toggle,
+      toggle: st.conflicts.toggle,
       controlNumbers: st.conflicts.controlNumbers,
       voice: st.conflicts.voiceToggle,
       globalPtt: st.conflicts.globalPtt,
@@ -5955,9 +5929,9 @@ else app.whenReady().then(async () => {
     platform: process.platform,
     env: process.env,
     directory: app.getPath('userData'),
-    reservedExternal: () => (shortcut ? [shortcut] : []),
     controlNumbersEnabled: () => supportsAxTree(),
     handlers: {
+      toggle: toggleShortcutHandler,
       controlNumbers: toggleControlNumbers,
       globalPtt: () => {
         if (recordingShortcuts) return

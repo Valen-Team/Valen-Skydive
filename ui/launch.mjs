@@ -583,6 +583,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     codexLoginConfirmed = false
     document.body.classList.toggle('standby', compact)
     $('welcome').hidden = name !== 'welcome'
+    $('welcomeSetupJourney').hidden = name !== 'welcome' && name !== 'tools'
     $('launchTrial').hidden = name !== 'trial'
     $('launchAudio').hidden = name !== 'voice'
     $('launchDesktop').hidden = !compact && name !== 'desktop'

@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadConfig } from '../desktop/config.mjs'
+import { openPractice, Session } from '../src/session.mjs'
 import { appPreferences } from '../desktop/app-preferences.mjs'
 import {
   collectRedactedDiagnostics,
   formatDiagnosticsSummary,
   redactDiagnosticText,
   runDoctor,
+  setupPermissions,
   summarizePermissionNeeds,
 } from '../desktop/doctor.mjs'
 import { createUpdater } from '../desktop/updater.mjs'
@@ -682,10 +684,11 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
         { id: 'mirror.example', label: 'mirror.example' },
       ],
     },
-    startOfflineTrial: async (cmd) => { calls.push(['offline-trial', cmd]) },
+    startOfflineTrial: async () => { calls.push(['offline-trial']); return { ok: true } },
+    checkPermissions: async () => ({ accessibility: false, screen: false, canReauthorize: true }),
     requestPermission: async (kind, opts) => {
       calls.push(['request-perm', kind, opts])
-      return { [kind]: false } // simulate denied
+      return true // Prompted, still denied.
     },
     importOfflineComponent: async (id) => { calls.push(['import-offline', id]) },
     runDiagnostics: async () => {
@@ -701,7 +704,7 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
   assert.ok(offlineTrialBtn)
   offlineTrialBtn.click()
   await new Promise((r) => setTimeout(r, 0))
-  assert.deepEqual(calls[0], ['offline-trial', 'scroll down a little'])
+  assert.deepEqual(calls[0], ['offline-trial'])
   assert.equal(mounted.controller.getState().steps.trial.status, 'completed')
 
   // 2. Navigating to permissions never auto-prompts; requesting permission happens ONLY on explicit click.
@@ -765,4 +768,124 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
   // 8. dispose() removes mounted DOM cleanly.
   mounted.dispose()
   assert.equal(root.children.length, 0)
+})
+
+test('practice runs a local annotation only after leaving desktop control and checks the session outcome', async () => {
+  const actions = []
+  const session = new Session({ perform: (action, cfg) => actions.push([action.name, cfg.desktop, cfg.mode]) }, () => {})
+  session.config = { ...session.config, desktop: true, mode: 'vision' }
+  assert.equal((await openPractice(session, () => {}, true)).ok, false)
+  assert.deepEqual(actions, [])
+  const callbacks = createSkyCallbacks((op, data) => {
+    assert.equal(op, 'openPractice')
+    return openPractice(session, (settings) => { session.config = settings }, data?.trial)
+  })
+  assert.equal((await callbacks.openPractice()).ok, true)
+  assert.deepEqual(actions, [])
+  assert.equal((await callbacks.startOfflineTrial()).ok, true)
+  assert.deepEqual(actions, [['mark', false, 'local']])
+  session.host.perform = () => { throw Error('canvas unavailable') }
+  assert.equal((await callbacks.startOfflineTrial()).ok, false)
+})
+
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+const action = (root, id) => root.find((n) => n.dataset.action === id)
+
+test('platform checks are passive, re-read the result of a macOS prompt, and only expose supported settings', async () => {
+  for (const platform of ['darwin', 'win32', 'linux', 'web']) {
+    const { root } = createFakeDom()
+    const calls = []
+    let accessibility = false
+    const systemPreferences = {
+      isTrustedAccessibilityClient(prompt) { assert.equal(prompt, false); return accessibility },
+      getMediaAccessStatus(kind) { return kind === 'screen' ? 'granted' : 'denied' },
+    }
+    const { controller } = mountSetupJourney(root, {
+      initialState: { platform, lang: 'es-419', currentStep: 'permissions' },
+      ...createSkyCallbacks((op, data) => {
+        calls.push([op, data])
+        if (op === 'permissions') return setupPermissions({ platform, env: { DISPLAY: ':0' }, arch: 'x64', systemPreferences })
+        if (op === 'macRequestPermission') return true
+      }),
+    })
+    await tick()
+    assert.equal(action(root, 'request-display'), null)
+    assert.equal(action(root, 'settings-display'), null)
+    assert.deepEqual(calls.map(([op]) => op), platform === 'web' ? [] : ['permissions'])
+    if (platform === 'darwin') {
+      action(root, 'request-accessibility').click()
+      await tick()
+      assert.deepEqual(calls[1], ['macRequestPermission', { kind: 'accessibility', lang: 'es' }])
+      assert.equal(controller.getState().steps.permissions.status, 'pending')
+      accessibility = true
+      action(root, 'recheck-perms').click()
+      await tick()
+      assert.equal(controller.getState().steps.permissions.status, 'completed')
+      assert.equal(action(root, 'request-accessibility'), null)
+    } else {
+      assert.equal(action(root, 'request-microphone'), null)
+      if (platform === 'win32') {
+        action(root, 'settings-microphone').click()
+        assert.deepEqual(calls.at(-1), ['openSettings', 'microphone'])
+      }
+      if (platform === 'web') {
+        controller.goTo('components')
+        assert.equal(action(root, 'import-offline-component'), null)
+        assert.equal(action(root, 'download-component'), null)
+      } else assert.equal(controller.getState().permissions.display, true)
+    }
+  }
+  const env = { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' }
+  const exec = async (cmd, args) => {
+    assert.equal(cmd, 'python3')
+    assert.equal(args.at(-1), '--probe')
+    return { stdout: '{"ok":true,"remoteDesktopVersion":2,"screenCastVersion":3}' }
+  }
+  assert.equal((await setupPermissions({ platform: 'linux', env, exec })).display, true)
+  assert.equal((await setupPermissions({ platform: 'linux', env: { ...env, SKYDIVE_WAYLAND_PORTAL: '0' } })).display, false)
+  assert.equal((await setupPermissions({ platform: 'linux', env: {} })).display, false)
+})
+
+test('all four locales keep failed actions pending and wait for actual model and registered hotkey state', async () => {
+  for (const [lang, title] of [['en', 'Draw a circle'], ['zh', '在画布上画圈'], ['pt-BR', 'Desenhar um círculo'], ['es', 'Dibujar un círculo']]) {
+    const { root } = createFakeDom()
+    const calls = []
+    const { controller } = mountSetupJourney(root, {
+      initialState: { lang, platform: 'win32', hotkey: 'Control+Shift+Space' },
+      ...createSkyCallbacks((op, data) => {
+        calls.push([op, data])
+        if (op === 'setHotkey' && data.hotkey === 'ctrl+shift+b') return { ok: true, hotkey: 'Control+Shift+B' }
+        return { ok: op === 'openModelSetup' }
+      }),
+    })
+    assert.equal(action(root, 'offline-trial').textContent, title)
+    action(root, 'offline-trial').click()
+    await tick()
+    assert.equal(controller.getState().steps.trial.status, 'pending')
+    controller.goTo('model')
+    action(root, 'connect-model').click()
+    await tick()
+    assert.equal(calls.at(-1)[0], 'openModelSetup')
+    assert.equal(controller.getState().steps.model.status, 'pending')
+    controller.update({ model: { configured: true } })
+    assert.equal(controller.getState().steps.model.status, 'completed')
+    controller.goTo('hotkey')
+    const input = () => root.find((node) => node.dataset.field === 'hotkey')
+    input().value = 'Alt+Shift+X'
+    action(root, 'save-hotkey').click()
+    await tick()
+    assert.equal(controller.getState().steps.hotkey.status, 'pending')
+    assert.equal(input().value, 'Control+Shift+Space')
+    assert.ok(controller.getState().error)
+    if (lang !== 'zh') assert.doesNotMatch(controller.getState().error, /\p{Script=Han}/u)
+    input().value = 'ctrl+shift+b'
+    action(root, 'save-hotkey').click()
+    await tick()
+    assert.equal(controller.getState().steps.hotkey.detail, 'Control+Shift+B')
+    assert.equal(input().value, 'Control+Shift+B')
+    controller.update({ hotkey: 'Control+Shift+B' })
+    assert.equal(controller.getState().steps.hotkey.status, 'completed')
+    controller.update({ hotkey: '' })
+    assert.equal(controller.getState().steps.hotkey.status, 'pending')
+  }
 })

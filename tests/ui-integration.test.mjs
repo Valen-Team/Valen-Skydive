@@ -160,6 +160,14 @@ test(
       await page.waitForSelector('body[data-ready=yes]', { timeout: 5000 })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
 
+      // The setup trial uses the real local planner and draws only on the practice canvas.
+      await page.locator('#config').click()
+      await page.locator('#setupJourneyBox summary').click()
+      await page.locator('[data-action="offline-trial"]').click()
+      await page.waitForSelector('#setupJourneyHost [data-step-tab="trial"][data-status="completed"]', { state: 'attached', timeout: 4000 })
+      assert.equal(await page.locator('#settings').isHidden(), true)
+      assert.ok(await page.locator('#ink > *').count())
+
       // Offline practice demo still works
       await page.locator('#runDemo').click()
       await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done', null, {

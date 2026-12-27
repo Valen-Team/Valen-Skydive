@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
- * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主。
+ * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主，限制首次体验在练习画布内。
  * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,6 +109,17 @@ export const defaults = Object.freeze({
   observerLocalModel: '',
   experimentalAlignmentMode: 'baseline_veto',
 })
+
+// The setup demo is a fixed canvas annotation, never a renderer-supplied command.
+export async function openPractice(session, configure, trial) {
+  if (session.task) return { ok: false }
+  const { desktop, mode, guide, dryRun } = session.config
+  if (desktop || mode !== 'local' || guide || dryRun) await configure({ ...defaults })
+  if (session.config.desktop || session.config.mode !== 'local' || session.task) return { ok: false }
+  if (!trial) return { ok: true }
+  await session.submit('mark 500,500')
+  return { ok: session.state.phase === 'done' }
+}
 
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])
 const repeatableNavKeys = new Set(['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'tab', 'shift+tab'])
