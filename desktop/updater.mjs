@@ -82,6 +82,13 @@ export function resolveMacBundlePath(execPath) {
   return normalized.slice(0, idx + 4)
 }
 
+export function detectAppRuntime(root, isPackaged, runtime = process) {
+  // The installed macOS app retains the Electron executable name.
+  const macBundle = runtime.platform === 'darwin' && !runtime.defaultApp && root === join(runtime.resourcesPath, 'app')
+    ? resolveMacBundlePath(runtime.execPath) : null
+  return { macBundle, isPackaged: isPackaged || Boolean(macBundle) }
+}
+
 export function detectInstallTarget({
   platform = process.platform,
   arch = process.arch,
@@ -161,6 +168,25 @@ function canonicalAssetName(assetKey, version) {
   if (assetKey === 'linux-x64-deb') return `open-skydive_${version}_amd64.deb`
   if (assetKey === 'linux-x64-tar') return 'open-skydive-linux-x64.tar.gz'
   return null
+}
+
+function offlineRelease(filePath, assetKey, currentVersion) {
+  const path = join(dirname(filePath), 'latest.json')
+  let manifest
+  try {
+    const info = lstatSync(path)
+    if (info.isFile() && info.size <= MAX_METADATA_BYTES) manifest = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {}
+  if (!manifest) throw Error('请将同一官方版本的 latest.json 和更新包放在同一文件夹')
+  const { version, tag } = manifest
+  if (typeof version !== 'string' || !VERSION_RE.test(version) || tag !== `v${version}` ||
+      compareVersions(version, currentVersion) <= 0) throw Error('无效的离线更新版本号')
+  const name = canonicalAssetName(assetKey, version)
+  const entry = manifest.assets?.[assetKey]
+  if (!name || entry?.name !== name || basename(filePath) !== name) throw Error('离线更新包与当前平台或版本不符')
+  const expected = typeof entry.sha256 === 'string' ? entry.sha256.toLowerCase() : ''
+  if (!DIGEST_RE.test(expected)) throw Error('离线更新包缺少有效的 SHA-256 校验值')
+  return { version, name, expected }
 }
 
 export async function fileSha256(file) {
@@ -612,6 +638,7 @@ export function createUpdater({
   const updatesDir = join(directory, 'updates')
 
   const systemDeb = target.assetKey === 'linux-x64-deb'
+  const canImportOffline = Boolean(target.canInstallInPlace && !systemDeb && target.assetKey)
   const defaultAutoCheck = Boolean(isPackaged && target.assetKey && !customBase && sources.length === 1)
   let debInstalled = false
 
@@ -695,6 +722,7 @@ export function createUpdater({
     error: '',
     autoCheck: prefs.autoCheck,
     canInstallInPlace: target.canInstallInPlace,
+    canImportOffline,
     sourceId: activeSourceId,
     resumable: false,
     lastUpgrade: initialUpgrade,
@@ -703,6 +731,7 @@ export function createUpdater({
   let downloadedFile = ''
   let expectedSha256 = ''
   let inflight = null
+  let importing = false
   let checkController = null
   let cancelledByUser = false
   let applying = null
@@ -841,7 +870,7 @@ export function createUpdater({
   }
 
   async function check(options = {}) {
-    if (disposed || applying || restarting || debInstalled) return snapshotState()
+    if (disposed || importing || applying || restarting || debInstalled) return snapshotState()
     if (inflight) return inflight
     offer = null
     const resume = options?.resume ?? defaultResume
@@ -1023,13 +1052,11 @@ export function createUpdater({
     return snapshotState()
   }
 
-  async function importOfflineUpdate({ filePath, version, expectedSha256: expectedDigest } = {}) {
+  async function importOfflineUpdate({ filePath } = {}) {
     if (disposed || applying || restarting) return snapshotState()
-    if (inflight) throw Error('请等待当前更新完成')
-    if (systemDeb || !target.canInstallInPlace) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
-    if (!VERSION_RE.test(String(version || '')) || compareVersions(version, currentVersion) <= 0) throw Error('无效的离线更新版本号')
-    const expected = String(expectedDigest || '').trim().toLowerCase()
-    if (!DIGEST_RE.test(expected)) throw Error('离线更新包缺少有效的 SHA-256 校验值')
+    if (inflight || importing) throw Error('请等待当前更新完成')
+    if (!canImportOffline) throw Error('此安装方式不支持离线更新，请使用对应系统的安装包')
+    const { version, name, expected } = offlineRelease(filePath, target.assetKey, currentVersion)
     const info = lstatSync(filePath, { throwIfNoEntry: false })
     if (!info || info.isSymbolicLink() || !info.isFile() || info.size <= 0) {
       throw Error('离线更新包文件不存在或无效')
@@ -1037,16 +1064,15 @@ export function createUpdater({
     if (info.size > maxUpdateBytes) throw Error('更新包体积超过安全上限')
 
     mkdirSync(updatesDir, { recursive: true, mode: 0o700 })
-    const name = canonicalAssetName(target.assetKey, version) || basename(filePath)
     const dest = join(updatesDir, name)
     const tempFile = `${dest}.offline-${randomUUID()}.tmp`
     const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
     let handle
     let received = 0
+    importing = true
     try {
       handle = await open(tempFile, 'w', 0o600)
-      for await (const chunk of stream) {
+      for await (const chunk of createReadStream(filePath)) {
         if (!chunk?.byteLength) continue
         if (received + chunk.byteLength > maxUpdateBytes) throw Error('更新包体积超过安全上限')
         let offset = 0
@@ -1063,17 +1089,18 @@ export function createUpdater({
       if (hash.digest('hex') !== expected) throw Error('更新包 SHA-256 校验未通过')
       renameSync(tempFile, dest)
     } catch (err) {
-      stream.destroy()
       await handle?.close().catch(() => {})
       await rm(tempFile, { force: true }).catch(() => {})
       throw err
+    } finally {
+      importing = false
     }
 
     offer = null
     downloadedFile = dest
     expectedSha256 = expected
     return emit({
-      phase: target.canInstallInPlace ? 'ready' : 'available',
+      phase: 'ready',
       latestVersion: version,
       releaseUrl: '',
       progress: 100,
@@ -1128,6 +1155,7 @@ export function createUpdater({
 
   async function apply() {
     if (restarting) return { action: 'restarting' }
+    if (importing) return { action: 'deferred' }
     if (applying) return applying
     if (disposed) return { action: 'cancelled' }
     if (offer?.asset && target.canInstallInPlace) {

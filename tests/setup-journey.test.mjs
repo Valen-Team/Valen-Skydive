@@ -15,6 +15,7 @@ import {
   summarizePermissionNeeds,
 } from '../desktop/doctor.mjs'
 import { createUpdater } from '../desktop/updater.mjs'
+import { pickOfflineUpdate } from '../desktop/update-prompt.mjs'
 import {
   VoiceSourceError,
   clearPartialDownload,
@@ -374,30 +375,34 @@ test('updater supports cancel, breakpoint resume, source switching, offline impo
     },
     fetchImpl: async () => { throw Error('network must not be called') },
   })
-  const offlineReady = await offlineUpdater.importOfflineUpdate({
-    filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-    version: '0.7.0',
-    expectedSha256: fixtureSha256,
+  const filePath = join(dir, assetName)
+  writeFileSync(filePath, fixturePayload)
+  writeFileSync(join(dir, 'latest.json'), manifestFor(primaryBase))
+  const { root } = createFakeDom()
+  let picked
+  const journey = mountSetupJourney(root, {
+    initialState: { currentStep: 'components', offline: true, updater: offlineUpdater.status() },
+    ...createSkyCallbacks((op, data) => {
+      assert.equal(op, 'importOfflineUpdate')
+      assert.equal(data, undefined)
+      picked = pickOfflineUpdate({ updater: offlineUpdater, platform: 'darwin', show: () => ({ filePaths: [filePath] }) })
+      return picked
+    }),
   })
+  const offlineButton = () => root.find((n) => n.getAttribute('data-action') === 'import-offline-update')
+  offlineButton().click()
+  await picked
+  const offlineReady = journey.controller.getState().updater
   assert.equal(offlineReady.phase, 'ready')
   assert.equal(offlineReady.sourceId, 'offline')
-  await assert.rejects(
-    offlineUpdater.importOfflineUpdate({
-      filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-      version: '0.7.0',
-      expectedSha256: '0'.repeat(64),
-    }),
-    /校验未通过/,
-  )
+  journey.controller.update({ updater: { canImportOffline: false } })
+  assert.equal(offlineButton(), null)
+  journey.dispose()
 
-  await assert.rejects(
-    offlineUpdater.importOfflineUpdate({
-      filePath: join(fixturesDir, fixtureManifest.fixtureFile),
-      version: '0.5.0',
-      expectedSha256: fixtureSha256,
-    }),
-    /版本号/,
-  )
+  writeFileSync(filePath, 'corrupt')
+  await assert.rejects(offlineUpdater.importOfflineUpdate({ filePath }), /校验未通过/)
+  writeFileSync(join(dir, 'latest.json'), manifestFor(primaryBase).replaceAll('0.7.0', '0.5.0'))
+  await assert.rejects(offlineUpdater.importOfflineUpdate({ filePath }), /版本号/)
 
   // A failed asset download must not allow a second manifest to substitute a different digest.
   const downloads = []

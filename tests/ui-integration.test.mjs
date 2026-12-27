@@ -368,6 +368,7 @@ test(
             if (op === 'appPolicyApps') return [{ stableKey: 'mac:com.bank', platform: 'darwin', displayName: 'BankApp', bundleId: 'com.bank' }]
             if (op === 'preferences') return { global: ['保持简洁'], apps: {}, activeApp: 'Notes', canUndo: false, skipOnce: false, binding: { app: 'Notes', notes: [], globalNotes: ['保持简洁'], recipient: 'OpenAI' } }
             if (op === 'listUpdateSources') return [{ id: 'github', label: 'GitHub', active: true }]
+            if (op === 'importOfflineUpdate') return { currentVersion: '0.6.5', phase: 'idle', canImportOffline: true }
             if (op === 'getModelEffortState') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: 'auto', effective: 'low', complexity: 'simple', model: 'gpt-5' }
             if (op === 'setModelEffort') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: data.requested, effective: data.requested, complexity: 'complex', model: 'gpt-5' }
             if (op === 'documentTools') return { runtime: { available: true, enabled: true }, files: [], preview: null }
@@ -388,6 +389,15 @@ test(
 
       // Close launch welcome to interact with main dock
       await page.locator('#launchPractice').click()
+
+      const offlineUpdate = page.locator('#importOfflineUpdateBtn')
+      assert.equal(await offlineUpdate.getAttribute('hidden'), '')
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'idle', canImportOffline: true,
+      }))
+      assert.equal(await offlineUpdate.getAttribute('hidden'), null)
+      await offlineUpdate.evaluate(button => button.click())
+      assert.equal(await page.evaluate(() => window.__calls.filter(c => c.op === 'importOfflineUpdate' && c.data === undefined).length), 1)
 
       // Open the existing isolated runner from the canvas without starting a run.
       await page.locator('#openIsolatedPractice').click()

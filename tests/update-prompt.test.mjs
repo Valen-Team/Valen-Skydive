@@ -7,8 +7,9 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as flush } from 'node:timers/promises'
-import { createUpdatePrompt } from '../desktop/update-prompt.mjs'
+import { createUpdatePrompt, pickOfflineUpdate } from '../desktop/update-prompt.mjs'
 import { createUpdater, detectInstallTarget } from '../desktop/updater.mjs'
+import { buildReleaseManifest, releaseAssetNames } from '../tools/release-manifest.mjs'
 
 function fixture(t, overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), 'skydive-offer-'))
@@ -57,6 +58,59 @@ function fixture(t, overrides = {}) {
   })
   return { updater, calls, options, manifest, asset }
 }
+
+test('offline picker binds the selected package to the release manifest without fetching or installing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-offline-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const version = '0.7.0'
+  const names = releaseAssetNames(version)
+  for (const [key, name] of Object.entries(names)) writeFileSync(join(dir, name), key)
+  const manifest = await buildReleaseManifest({ dir, version })
+  for (const [platform, arch, extension, execPath] of [
+    ['darwin', 'arm64', 'dmg', '/Applications/Open Skydive.app/Contents/MacOS/Electron'],
+    ['win32', 'x64', 'exe', 'C:\\Apps\\Open Skydive.exe'],
+    ['linux', 'x64', 'gz', '/home/user/open-skydive/open-skydive'],
+  ]) {
+    const installTarget = detectInstallTarget({ platform, arch, execPath, isPackaged: true, access() {} })
+    const { updater, options, calls } = fixture(t, { platform, arch, installTarget })
+    const name = names[installTarget.assetKey]
+    const filePath = join(dir, name)
+    const pick = show => pickOfflineUpdate({ updater, language: 'en', platform, show })
+    assert.equal((await pick(() => ({ canceled: true }))).phase, 'idle')
+    await assert.rejects(pick(() => ({ filePaths: [join(dir, names['linux-x64-deb'])] })), /平台/)
+    const ready = await pick(dialog => {
+      assert.match(dialog.message, /latest\.json/)
+      assert.deepEqual(dialog.filters[0].extensions, [extension])
+      return { filePaths: [filePath] }
+    })
+    assert.equal(ready.phase, 'ready')
+    assert.equal(ready.latestVersion, version)
+    assert.equal(readFileSync(join(options.directory, 'updates', name), 'utf8'), installTarget.assetKey)
+    assert.deepEqual(calls, [])
+  }
+
+  const { updater } = fixture(t)
+  const filePath = join(dir, names['darwin-arm64-dmg'])
+  const metadata = join(dir, 'latest.json')
+  const expectedSha256 = manifest.assets['darwin-arm64-dmg'].sha256
+  const attempt = () => updater.importOfflineUpdate({ filePath, version, expectedSha256 })
+  const interrupted = attempt()
+  rmSync(filePath)
+  await assert.rejects(interrupted, { code: 'ENOENT' })
+  writeFileSync(filePath, 'darwin-arm64-dmg')
+  rmSync(metadata)
+  await assert.rejects(attempt(), /latest\.json/)
+  writeFileSync(metadata, '{')
+  await assert.rejects(attempt(), /latest\.json/)
+  writeFileSync(metadata, JSON.stringify({ ...manifest, tag: 'v0.8.0' }))
+  await assert.rejects(attempt(), /版本号/)
+  writeFileSync(metadata, JSON.stringify({ ...manifest, assets: {} }))
+  await assert.rejects(attempt(), /平台/)
+  manifest.assets['darwin-arm64-dmg'].sha256 = 'invalid'
+  writeFileSync(metadata, JSON.stringify(manifest))
+  await assert.rejects(attempt(), /SHA-256/)
+  assert.equal(updater.status().phase, 'idle')
+})
 
 test('the default packaged Mac schedule checks metadata only, then one acceptance downloads and restarts', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
@@ -246,6 +300,8 @@ test('DEB requires the packaged helper and official feed, never substitutes an a
     })
     if (custom) {
       assert.equal(updater.status().autoCheck, false)
+      assert.equal(updater.status().canImportOffline, false)
+      await pickOfflineUpdate({ updater, show: () => assert.fail('must not open a package picker on system DEB') })
       await assert.rejects(updater.importOfflineUpdate({}), /离线更新/)
       manifest.assets['linux-x64-deb'].url = 'https://mirror.example.org/releases/package.deb'
     } else {

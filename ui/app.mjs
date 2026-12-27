@@ -3483,6 +3483,7 @@ function refreshUpdate(next = updateState) {
   const autoBox = $('autoUpdateBox')
   const note = $('updateNote')
   const badge = $('updateBadge')
+  $('importOfflineUpdateBtn').hidden = !native || !next?.canImportOffline
   if (!native || !next) {
     box.hidden = autoBox.hidden = note.hidden = badge.hidden = true
     return
@@ -3491,6 +3492,7 @@ function refreshUpdate(next = updateState) {
   $('autoUpdate').checked = next.autoCheck !== false
   $('updateLabel').textContent = pick('Updates · v', '软件更新 · v', 'Actualizaciones · v') + next.currentVersion
   const busy = next.phase === 'checking' || next.phase === 'downloading'
+  $('importOfflineUpdateBtn').disabled = busy
   $('checkUpdate').disabled = busy
   $('checkUpdate').textContent = t(next.phase === 'checking' ? '正在检查…' : '检查更新')
   if ($('cancelUpdateBtn')) $('cancelUpdateBtn').hidden = !busy
@@ -6396,7 +6398,7 @@ function initIntegratedWidgets() {
   }
   if ($('importOfflineUpdateBtn')) {
     $('importOfflineUpdateBtn').onclick = () => {
-      if (native) call('importOfflineUpdate', {}).then(refreshUpdate).catch(report)
+      if (native) call('importOfflineUpdate').then(refreshUpdate).catch(report)
     }
   }
   if ($('acknowledgeUpgradeBtn')) {

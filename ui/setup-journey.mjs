@@ -794,7 +794,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     }, '取消更新失败'))
     const applyUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'apply-update', disabled: upd.phase !== 'ready' && upd.phase !== 'available' }, copy.applyUpdate)
     applyUpdBtn.addEventListener('click', () => runAction(() => callbacks.applyUpdate?.(), '应用更新失败'))
-    const offlineUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-update' }, copy.importOfflineUpdate)
+    const offlineUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-update', disabled: ['checking', 'downloading'].includes(upd.phase) }, copy.importOfflineUpdate)
     offlineUpdBtn.addEventListener('click', () => runAction(async () => {
       const next = await callbacks.importOfflineUpdate?.()
       if (next && typeof next === 'object') controller.update({ updater: next })
@@ -802,7 +802,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     updActions.appendChild(checkUpdBtn)
     updActions.appendChild(cancelUpdBtn)
     updActions.appendChild(applyUpdBtn)
-    updActions.appendChild(offlineUpdBtn)
+    if (upd.canImportOffline && callbacks.importOfflineUpdate) updActions.appendChild(offlineUpdBtn)
     updCard.appendChild(updActions)
     body.appendChild(updCard)
 
