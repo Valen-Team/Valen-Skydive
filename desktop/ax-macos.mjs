@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { compareVerifiedText } from './windows-input-verifier.mjs'
 import { createRequire } from 'node:module'
 import { classifyMacSystemWindow, macWindowLevels } from './window-policy.mjs'
 
@@ -211,6 +212,7 @@ export function macAxApi() {
 
   const isTrusted = as.func('bool AXIsProcessTrusted()')
   const createApp = as.func('void *AXUIElementCreateApplication(int32_t)')
+  const isSettable = as.func('int32_t AXUIElementIsAttributeSettable(void *, void *, _Out_ bool *)')
   const setAttr = as.func('int32_t AXUIElementSetAttributeValue(void *, void *, void *)')
   const copyAttr = as.func('int32_t AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)')
   const setMessagingTimeout = as.func('int32_t AXUIElementSetMessagingTimeout(void *, float)')
@@ -388,6 +390,16 @@ export function macAxApi() {
       return kind === 'position'
         ? set('AXPosition', AX_POINT, rect.x, rect.y)
         : set('AXSize', AX_SIZE, rect.width, rect.height)
+    },
+    canEditText(elem) {
+      const out = [false]
+      return isSettable(elem, key('AXSelectedText'), out) === AX_ERR_SUCCESS && out[0]
+    },
+    selectionCount(elem) {
+      const out = [null]
+      if (copyAttr(elem, key('AXSelectedTextRanges'), out) !== AX_ERR_SUCCESS || !out[0]) return null
+      try { return getTypeId(out[0]) === TYPES.arr ? arrCount(out[0]) : null }
+      finally { release(out[0]) }
     },
     insertAtSelection(elem, text) {
       const value = strCreate(null, text, UTF8)
@@ -1208,6 +1220,115 @@ export function createMacAxReader(api = macAxApi(), now = () => performance.now(
       if (closed) return
       closed = true
       api.close?.()
+    },
+  }
+}
+
+// Retain only the approved, initially empty field. The caller restores the
+// shared window before each read and asks again before typing a verified suffix.
+export function createMacInputVerifier(open = macAxApi) {
+  const unknown = { status: 'unknown' }
+  let api, saved, disposed = false
+
+  function release(token) {
+    if (saved && saved.token === token) {
+      api.release(saved.field)
+      saved = null
+    }
+  }
+
+  function inspect({ authorization, window, scope, signal }, expectedText, prior) {
+    const pid = window?.focusToken
+    const { granted, taskId, approvalId, scopeId } = authorization ?? {}
+    if (disposed || signal?.aborted || !Number.isInteger(pid) || pid <= 0 || pid === process.pid ||
+        granted !== true || !taskId || !approvalId || typeof expectedText !== 'string' || !expectedText ||
+        expectedText.includes('\0') ||
+        scope?.shared !== true || !validRect(scope.area)) return unknown
+    if (prior && (pid !== prior.pid || taskId !== prior.taskId || approvalId !== prior.approvalId ||
+        scopeId !== prior.scopeId || scope.display?.id !== prior.displayId)) return unknown
+
+    let app, win, field, owner
+    const deadline = performance.now() + 500
+    const budget = elem => {
+      const left = deadline - performance.now()
+      if (left <= 0 || signal?.aborted) throw Error('AX verification expired')
+      api.setTimeout(elem, Math.min(left, 80) / 1000)
+    }
+    try {
+      api ??= open()
+      if (!api.isTrusted()) return unknown
+      app = api.createApplication(pid)
+      if (!app || readScalarAttr(api, app, 'AXFrontmost', budget).value !== true) return unknown
+      win = resolveWindow(api, app, pid, api.onScreenWindows(), { expectedWindowId: prior?.windowId }, budget)
+      if (!win.ok) return unknown
+      field = readElementAttr(api, app, 'AXFocusedUIElement', budget).ref
+      if (!field || (prior && !api.equal(field, prior.field))) return unknown
+      owner = readElementAttr(api, field, 'AXWindow', budget).ref
+      if (!owner || !api.equal(owner, win.winElem)) return unknown
+
+      const masks = [...win.occluders, ...panelRectsFrom(scope), ...(scope.maskRects ?? [])]
+      const { ok, rawRole } = probeReadableElement(api, field, scope.area, masks, budget)
+      if (!ok || !['AXTextArea', 'AXTextField'].includes(rawRole)) return unknown
+      const read = name => readScalarAttr(api, field, name, budget)
+      const protectedContent = read('AXProtectedContent')
+      if (attributeFailure(protectedContent) || protectedContent.value === true) return unknown
+      const enabled = read('AXEnabled')
+      if (attributeFailure(enabled) || enabled.value === false || read('AXFocused').value !== true ||
+          !api.canEditText(field)) return unknown
+      const range = read('AXSelectedTextRange')
+      const n = read('AXNumberOfCharacters').value
+      if (range.kind !== 'range' || range.length !== 0 || !Number.isSafeInteger(n) ||
+          n < 0 || n !== range.location || n > expectedText.length || api.selectionCount(field) !== 1) return unknown
+
+      if (!prior) {
+        if (n !== 0) return unknown
+        budget(field)
+        const token = randomUUID()
+        saved = { token, field, pid, taskId, approvalId, scopeId, windowId: win.windowId, displayId: scope.display?.id, expectedText }
+        field = null
+        return { status: 'captured', token }
+      }
+      const value = read('AXValue')
+      if (value.kind !== 'string' || value.value.length !== n) return unknown
+      budget(field)
+      return compareVerifiedText(expectedText, {
+        ok: true, text: value.value, isReadOnly: false, selectionCount: 1, selectionEmpty: true,
+        selectionStartUtf16: n, selectionEndUtf16: n, caretAtEnd: true,
+      })
+    } catch {
+      return unknown
+    } finally {
+      for (const ref of [owner, field, win?.winElem, app]) if (ref) api.release(ref)
+    }
+  }
+
+  return {
+    capture(request) {
+      release(saved?.token)
+      return inspect(request, request.expectedText)
+    },
+    check(request) {
+      if (!saved || request.token !== saved.token) return unknown
+      return inspect(request, saved.expectedText, saved)
+    },
+    // A queued key event can land in another field even after a focus check.
+    // Only the approved suffix may be inserted, directly into the retained field.
+    insertSuffix({ token, authorization, focus }, suffix, scope, signal) {
+      const evidence = this.check({
+        token, window: { focusToken: focus }, scope, signal,
+        authorization: { ...authorization, approvalId: String(authorization?.approvalId) },
+      })
+      if (evidence.status !== 'prefix' || !suffix || signal.aborted ||
+          Array.from(saved.expectedText).slice(evidence.prefixLength).join('') !== suffix)
+        throw Error('输入位置已变化')
+      if (!api.insertAtSelection(saved.field, suffix)) throw Error('无法补输到原输入框')
+    },
+    release,
+    dispose() {
+      release(saved?.token)
+      api?.close()
+      api = null
+      disposed = true
     },
   }
 }

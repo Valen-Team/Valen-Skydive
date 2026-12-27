@@ -137,10 +137,42 @@ export function withdrawnCommand(text) {
   return withdrawn(text.replace(scope, '$1'))
 }
 
+// A withdrawal may precede a separate “谢谢”. Without a pause, require
+// an edit with a value so “把标题改成别改了” still sets the literal title.
+function withdrawnEdit(text) {
+  if (!text.includes('了')) return false
+  const { words, parts } = clauses(text)
+  if (/^(?:输入|type )/i.test(stripPolite(words, true)) && !/[;；]|然后|\bthen\b/i.test(words)) return false
+  return parts.some((part) => {
+    const tail = /(?:还是|请你?)?(?:别|不用|不)(?:改|换)了[吧啊哈]?(?:谢谢你?|多谢)?[?？]*$/.exec(part)
+    if (!tail) return false
+    if (tail.index === 0) return true
+    const prefix = part.slice(0, tail.index).trim()
+    return /(?:改成|改为|换成|换为|切换到|设置?为)./.test(prefix)
+  })
+}
+
+// Portuguese verbs such as "pare" or "esquece" also appear in ordinary requests,
+// so they only count at the end of what was said, and not as a button label.
+const withdrawnPt = new RegExp(
+  '(?:' +
+    // "não pare" and "não esquece isso" ask to go on; "não, pare" does not.
+    '(?<!(?:botão|em|no|na|clique|clica|não|nao)\\s)(?<![\\p{L}])' +
+    '(?:pare|parem|pode parar|cancele|esquece|esqueça|deix[ae] (?:pra|para) l[áa]|deix[ae] quieto|melhor n[ãa]o)' +
+    '|(?:^|[,;.!?]\\s*)(?:por favor[, ]*)?para tudo' +
+    ')' +
+    '(?:[, ]*(?:isso aí|com isso|isso|tudo|agora|aí|então|a operação|a tarefa|por favor|obrigad[oa]))*' +
+    '\\s*[.!?…]*$' +
+    '|(?<!(?:botão|em|no|na|clique|clica)\\s)(?<![\\p{L}])n[ãa]o\\s+(?:precisa\\s+)?' +
+    '(?:clique|clica|clicar|envie|envia|digite|digita|aperte|aperta|selecione|toque|mande|faça isso|faz isso)(?![\\p{L}])',
+  'iu',
+)
+
 export function withdrawn(text) {
-  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|থামুন|থামো|বাতিল(?: করুন)?|অপেক্ষা করুন|रुकें|रुको|रुकिए|रद्द करें|कैंसल करें|मत कर(?:ें|ो)|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|pará|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}])|(?:^|[，,;.。!！?？]\s*)para\s*[。.!！?？…]*$)/iu.test(
-    unquoted(text.normalize('NFC')),
-  )
+  if (withdrawnEdit(text)) return true
+  const spoken = unquoted(text.normalize('NFC'))
+  if (withdrawnPt.test(spoken)) return true
+  return /(?:算了|等等|先别|不要|别点|别动|别滚|取消|停一下|先停|থামুন|থামো|বাতিল(?: করুন)?|অপেক্ষা করুন|रुकें|रुको|रुकिए|रद्द करें|कैंसल करें|मत कर(?:ें|ो)|\b(?:never ?mind|do not|don['’]t|cancel|hold on|stop|actually no)\b|(?:^|[^\p{L}])(?:mejor no|cancela|cancel[aá]|espera|esper[aá]|pará|detente|no lo hagas|en realidad no|dej[aá]lo)(?=$|[^\p{L}])|(?:^|[，,;.。!！?？]\s*)para\s*[。.!！?？…]*$)/iu.test(spoken)
 }
 
 function stripPolite(text, voice = false) {
@@ -213,6 +245,19 @@ function single(text, anchors, voice) {
   if (fast) return [fast]
   if (withdrawn(s) || /如果|除非|假如|要是|仅当|只在|\b(?:if|unless|when|provided that|si|a menos que|salvo que|cuando)\b/i.test(unquoted(s)))
     throw Error('指令包含撤回或条件，请明确要执行的操作')
+  // The bilingual recognizer can hear 不对 as 部队. Only interpret that
+  // homophone between two explicit theme edits on the practice canvas.
+  // An incomplete correction must not fall through to the first swatch.
+  if (voice && anchors) {
+    const edit = /^(?:把|将)?(?:配色|主题|颜色)(?:改成|改为|换成|换为)\s*([^,，。\s]+?)[,，。\s]*(?:不对|部队)[,，。\s]*(.*)$/u.exec(s)
+    if (edit) {
+      const exactTheme = (label) => themes.find(([, re]) => re.exec(label)?.[0] === label)?.[0]
+      const replacement = /^(?:改成|改为|换成|换为)\s*(.+)$/u.exec(edit[2])
+      const target = replacement && exactTheme(replacement[1])
+      if (!exactTheme(edit[1]) || !target || !anchors[target]) throw Error('指令不完整，请补充')
+      return [{ name: 'click', ...anchors[target] }]
+    }
+  }
   const points = [...s.matchAll(point)].map(([, x, y]) => ({ x: Number(x), y: Number(y) }))
   const [p, end] = points
   if (!p) {
@@ -299,6 +344,9 @@ function single(text, anchors, voice) {
     ]
   }
   if (anchors) {
+    // A spoken correction can arrive here as "click for rest" after "actually".
+    if (voice && anchors.forest && /^click\s+for\s+rest$/i.test(s))
+      return [{ name: 'click', ...anchors.forest }]
     const theme = !p && themes.find(([, re]) => re.test(s))?.[0]
     const target = /标题|title|t[ií]tulo/i.test(s)
       ? 'title'

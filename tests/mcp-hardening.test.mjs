@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { generateBridgeToken, startBridge, writeBridgeDiscovery } from '../desktop/bridge.mjs'
 import { createBridgeClient, createMcpServer, getMcpStatus, MAX_IMAGE_BYTES, readImageFile, splitDataUrl } from '../desktop/mcp.mjs'
@@ -1523,6 +1523,7 @@ test('readImageFile accepts normal tmpdir images and rejects symlinks, symlinked
     await assert.rejects(readImageFile('   '), /non-empty string/)
     await assert.rejects(readImageFile(null), /non-empty string/)
     await assert.rejects(readImageFile(join(realDir, 'note.svg')), /Unsupported image extension/)
+    await assert.rejects(readImageFile(pngFile + ' '), /Unsupported image extension/)
 
     // Reject symlinked parent directories (junction on Windows, dir symlink on POSIX).
     const linkDir = join(base, 'link-dir')
@@ -1588,6 +1589,50 @@ test('readImageFile accepts normal tmpdir images and rejects symlinks, symlinked
   } finally {
     await rm(base, { recursive: true, force: true })
   }
+})
+
+test('readImageFile preserves a leading space in a relative filename', async () => {
+  const image = await readImageFile(' shot.png', undefined, {
+    lstat: async () => ({ isSymbolicLink: () => false, isFile: () => true, size: 1 }),
+    read: async (target) => {
+      assert.equal(target, resolve(' shot.png'))
+      return Buffer.of(1)
+    },
+  })
+  assert.equal(image, 'data:image/png;base64,AQ==')
+})
+
+test('readImageFile rejects Windows UNC/device paths and NUL bytes before any filesystem call', async () => {
+  let lstatCalls = 0
+  let readCalls = 0
+  const spyOpts = {
+    platform: 'win32',
+    lstat: async () => {
+      lstatCalls++
+      throw Error('lstat must not be called')
+    },
+    read: async () => {
+      readCalls++
+      throw Error('read must not be called')
+    },
+  }
+
+  const uncAndDeviceCases = [
+    '\\\\attacker.example\\share\\shot.png',
+    '  \\\\attacker.example\\share\\shot.png',
+    '//attacker.example/share/shot.jpg',
+    '\\\\?\\C:\\temp\\shot.png',
+    '\\\\.\\pipe\\shot.png',
+    '\\\\?\\UNC\\attacker.example\\share\\shot.webp',
+  ]
+  for (const badPath of uncAndDeviceCases) {
+    await assert.rejects(readImageFile(badPath, undefined, spyOpts), /UNC or device path/, badPath)
+  }
+
+  await assert.rejects(readImageFile('C:\\temp\\shot.png\0.png', undefined, spyOpts), /NUL bytes/)
+  await assert.rejects(readImageFile('/tmp/shot.png\0', undefined, { ...spyOpts, platform: 'linux' }), /NUL bytes/)
+  assert.equal(lstatCalls, 0, 'blocked paths must never invoke lstat')
+  assert.equal(readCalls, 0, 'blocked paths must never invoke readFile')
 })
 
 test('readImageFile enforces post-read TOCTOU size/empty guards and propagates AbortSignal', async () => {

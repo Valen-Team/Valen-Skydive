@@ -354,6 +354,7 @@ export class OpenAiRealtimeSession {
   #apiKey
   #followUp = new LiveFollowUpGuard()
   #seenInputIds = new Set()
+  #awaitingSharedSpeech = false
   #speechItemId = null
   #pendingInput = null
   #heldCall = null
@@ -495,6 +496,7 @@ export class OpenAiRealtimeSession {
     this.needsToolResponseCreate = false
     this.#followUp = new LiveFollowUpGuard()
     this.#seenInputIds.clear()
+    this.#awaitingSharedSpeech = false
     this.#speechItemId = null
     this.#pendingInput = null
     this.#followUpRequestId = null
@@ -620,6 +622,15 @@ export class OpenAiRealtimeSession {
     }
     if (!next) {
       const wasSharing = this.screenSharing
+      if (wasSharing) {
+        this.#awaitingSharedSpeech = true
+        this.#speechItemId = null
+        this.#pendingInput = null
+        this.#followUpRequestId = null
+        this.#followUp.waitForInput()
+        this.#readOnlyResponse = true
+        this.needsToolResponseCreate = false
+      }
       this.screenSharing = false
       this.frameContext = null
       this.lastFrameHash = ''
@@ -629,6 +640,7 @@ export class OpenAiRealtimeSession {
       if (wasSharing) this.#emitState()
       return false
     }
+    if (!this.screenSharing) this.bargeInSamples = 0
     this.screenSharing = true
     this.#emitState()
     return true
@@ -645,7 +657,11 @@ export class OpenAiRealtimeSession {
       this.#handleDisconnect('OpenAI Realtime 连接拥塞，已停止收音', true)
       return false
     }
-    if (this.autoBargeIn && (this.speaking || this.responseActive || this.pendingCalls.size > 0)) {
+    // A continuation can be waiting for a frame or response.created before
+    // the server reports speech_started. Let local speech veto it immediately.
+    const canInterrupt = this.autoBargeIn && (this.speaking || this.responseActive || this.pendingCalls.size > 0 || this.liveGoal.resuming)
+    const awaitingSpeech = this.screenSharing && this.#awaitingSharedSpeech
+    if (canInterrupt || awaitingSpeech) {
       let sum = 0
       for (let i = 0; i < samples.length; i++) {
         const s = Number(samples[i]) || 0
@@ -657,7 +673,8 @@ export class OpenAiRealtimeSession {
         this.bargeInSamples += samples.length
         if (this.bargeInSamples >= minSamples) {
           this.bargeInSamples = 0
-          this.interrupt('barge_in')
+          if (canInterrupt) this.interrupt('barge_in')
+          if (awaitingSpeech) this.#awaitingSharedSpeech = false
         }
       } else {
         this.bargeInSamples = 0
@@ -898,13 +915,19 @@ export class OpenAiRealtimeSession {
       return
     }
 
+    // A recording from the old share or the voice-only interval can arrive
+    // entirely after sharing resumes. Retire its ID until new local speech.
+    if (this.#awaitingSharedSpeech && (type === 'input_audio_buffer.speech_started' || type === 'input_audio_buffer.committed')) {
+      if (event.item_id) this.#seenInputIds.add(event.item_id)
+      return
+    }
     if (type === 'input_audio_buffer.speech_started') {
       // Speech can start between response.create and response.created.
       // Retire the old transcript even if there is nothing to cancel yet.
       if (this.#seenInputIds.has(event.item_id)) return
       this.#speechItemId = event.item_id || null
       if (this.#speechItemId) this.#seenInputIds.add(this.#speechItemId)
-      this.liveGoal.readyToContinue = false
+      const wasReady = this.liveGoal.cancelResume()
       if (this.speaking || this.responseActive || this.pendingCalls.size > 0) {
         this.interrupt('server_vad_barge_in')
       } else {
@@ -912,6 +935,7 @@ export class OpenAiRealtimeSession {
         else this.#followUp.waitForTranscript()
         this.#followUpRequestId = null
         this.#pendingInput = null
+        if (wasReady) this.#emitState()
       }
       return
     }
@@ -924,10 +948,8 @@ export class OpenAiRealtimeSession {
       if (id) this.#seenInputIds.add(id)
       if (this.#speechItemId && id !== this.#speechItemId) return
       this.#speechItemId = null
-      if (this.screenSharing) {
-        if (!this.liveGoal.paused && !this.pendingCalls.size) this.liveGoal.clear()
-        this.liveGoal.readyToContinue = false
-      }
+      const wasReady = this.liveGoal.cancelResume()
+      if (this.screenSharing && !this.liveGoal.paused && !this.pendingCalls.size) this.liveGoal.clear()
       // A later utterance cannot release a response to the previous one.
       if (this.responseActive) this.#readOnlyResponse = true
       if (this.#followUpRequestId || this.responseActive || this.#pendingInput) this.#followUp.waitForInput()
@@ -939,6 +961,7 @@ export class OpenAiRealtimeSession {
       } : null
       this.#followUp.beginInput()
       this.awaitingUserInput = false
+      if (wasReady) this.#emitState()
       return
     }
 
@@ -947,9 +970,9 @@ export class OpenAiRealtimeSession {
       const text = type.endsWith('.completed') && typeof event.transcript === 'string' ? event.transcript.trim() : ''
       if (event.item_id && event.item_id === this.#pendingInput?.id) {
         this.#pendingInput = null
-        if (text) this.#followUp.transcript(text)
+        if (text) this.#followUp.transcript(text, { final: true })
         if (text && this.screenSharing && this.micActive) {
-          if (this.liveGoal.hear(text, this.handlers)) {
+          if (this.liveGoal.hear(text, this.handlers, { final: true })) {
             this.#followUp = new LiveFollowUpGuard()
             this.#advanceTurn()
             this.handlers.onFreshFrame?.()
