@@ -59,7 +59,9 @@ def _load_gst(gi):
     return None, False, 'PyGObject (gi) unavailable'
   try:
     gi.require_version('Gst', '1.0')
-    from gi.repository import Gst  # type: ignore
+    # Require video introspection before advertising direct capture.
+    gi.require_version('GstVideo', '1.0')
+    from gi.repository import Gst, GstVideo  # type: ignore
 
     Gst.init(None)
     factory = Gst.ElementFactory.find('pipewiresrc')
@@ -120,7 +122,7 @@ def probe_environment() -> dict:
   _, gst_ok, gst_err = _load_gst(gi)
   result['pipewireCapture'] = gst_ok
   if not gst_ok:
-    result['missing'].append('GStreamer pipewiresrc (gstreamer1.0-pipewire)')
+    result['missing'].append('GStreamer capture (pipewiresrc, videoconvert, appsink, GstVideo)')
     result['errors']['pipewire'] = gst_err
 
   try:
@@ -191,6 +193,19 @@ class PortalError(Exception):
     self.message = message
 
 
+def _pack_bgra(raw: bytes, width: int, height: int, offset: int, stride: int) -> bytes:
+  if width <= 0 or height <= 0:
+    raise PortalError('capture_error', 'Invalid PipeWire frame dimensions')
+  row_bytes = width * 4
+  last_row = offset + (height - 1) * stride
+  if (abs(stride) < row_bytes or min(offset, last_row) < 0
+      or max(offset, last_row) + row_bytes > len(raw)):
+    raise PortalError('capture_error', 'Invalid PipeWire BGRA frame layout')
+  if stride == row_bytes:
+    return raw[offset : offset + height * row_bytes]
+  return b''.join(raw[offset + row * stride : offset + row * stride + row_bytes] for row in range(height))
+
+
 class PipeWireGrabber:
   """Pulls fresh BGRA frames directly from an authorized PipeWire ScreenCast node."""
 
@@ -239,13 +254,40 @@ class PipeWireGrabber:
       sample = self._sink.emit('try-pull-sample', timeout_ns)
       if sample is None:
         raise PortalError('capture_timeout', 'Timed out waiting for a frame from PipeWire stream')
+      from gi.repository import GstVideo  # type: ignore
+
       caps = sample.get_caps()
-      struct = caps.get_structure(0)
-      ok_w, width = struct.get_int('width')
-      ok_h, height = struct.get_int('height')
-      if not (ok_w and ok_h and width > 0 and height > 0):
+      if caps is None or not caps.is_fixed():
+        raise PortalError('capture_error', 'Invalid PipeWire frame caps')
+      try:
+        if hasattr(GstVideo.VideoInfo, 'new_from_caps'):
+          info = GstVideo.VideoInfo.new_from_caps(caps)
+        else:
+          # GStreamer before 1.20 exposes the older caps parser.
+          ok_info, info = GstVideo.VideoInfo.from_caps(caps)
+          if not ok_info:
+            info = None
+      except (TypeError, ValueError):
+        info = None
+      if info is None or info.finfo is None or info.finfo.format != GstVideo.VideoFormat.BGRA or info.finfo.n_planes != 1:
+        raise PortalError('capture_error', 'Invalid PipeWire BGRA frame caps')
+      width, height = int(info.width), int(info.height)
+      if width <= 0 or height <= 0:
         raise PortalError('capture_error', 'Invalid PipeWire frame dimensions')
+
       buf = sample.get_buffer()
+      if buf is None:
+        raise PortalError('capture_error', 'Missing PipeWire BGRA frame buffer')
+      # VideoMeta describes the actual plane layout. With no meta, use the
+      # negotiated layout: buffer size alone cannot determine the row stride.
+      meta = GstVideo.buffer_get_video_meta(buf)
+      if meta is not None:
+        if (meta.format != info.finfo.format or meta.n_planes != 1
+            or meta.width != width or meta.height != height):
+          raise PortalError('capture_error', 'Invalid PipeWire BGRA frame metadata')
+        offset, stride = int(meta.offset[0]), int(meta.stride[0])
+      else:
+        offset, stride = int(info.offset[0]), int(info.stride[0])
       ok_map, map_info = buf.map(Gst.MapFlags.READ)
       if not ok_map:
         raise PortalError('capture_error', 'Failed to map PipeWire frame buffer')
@@ -253,18 +295,7 @@ class PipeWireGrabber:
         raw = bytes(map_info.data)
       finally:
         buf.unmap(map_info)
-      expected = width * height * 4
-      if len(raw) < expected:
-        raise PortalError('capture_error', 'Truncated PipeWire BGRA frame')
-      if len(raw) > expected:
-        stride = len(raw) // height
-        packed = bytearray(expected)
-        row_bytes = width * 4
-        for row in range(height):
-          src_off = row * stride
-          dst_off = row * row_bytes
-          packed[dst_off : dst_off + row_bytes] = raw[src_off : src_off + row_bytes]
-        raw = bytes(packed)
+      raw = _pack_bgra(raw, width, height, offset, stride)
       return {
         'width': int(width),
         'height': int(height),
