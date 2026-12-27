@@ -830,3 +830,24 @@ test('normalizeActionShape rescues wrapped-name and verb-as-key shapes without w
   // {"key":"notakey"} must be rejected by the key set, not silently accepted.
   assert.throws(() => parse({ key: 'not-a-real-key' }), /不支持这个按键组合/)
 })
+
+test('model shorthand retains review fields and rejects conflicting action names', () => {
+  const parse = (input) => parseResult(JSON.stringify({ actions: [input] }))[0]
+  const review = 'Confirm before sending'
+  const messageReview = { recipient: 'Alex', text: 'OK' }
+  const expected = { name: 'key', key: 'enter', review, messageReview }
+  assert.deepEqual(parse({ key: 'enter', review, messageReview }), expected)
+  assert.deepEqual(parse({ action: 'key', key: 'enter', review, messageReview }), expected)
+  const click = { x: 10, y: 20 }
+  const reviewed = parse({ click, review })
+  assert.equal(reviewed.review, review)
+  assert.equal(needsReview(reviewed, { desktop: true, fastClicks: true }), true)
+  assert.deepEqual(parse({ type: { text: 'hello' } }), { name: 'type', text: 'hello' })
+  for (const conflict of [
+    { click, done: 'finished' }, { done: 'finished', click },
+    { type: 'click', action: 'move', ...click }, { action: 'click', done: 'finished', ...click },
+    { click: { ...click, name: 'move' } }, { click: { ...click, key: 'enter' } },
+    { click: { ...click, review: 'inner' }, review }, { click, target: 'other' },
+    { name: null, key: 'enter' },
+  ]) assert.throws(() => parse(conflict), /动作格式无效/)
+})
