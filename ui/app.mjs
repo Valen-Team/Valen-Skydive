@@ -1,3 +1,4 @@
+import { createRehearsalButton } from './workflow-rehearsal.mjs'
 import { installStudio } from './studio.mjs'
 import { computeComposerState } from './composer-status.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
@@ -1613,7 +1614,8 @@ function renderWorkflowList() {
         showWorkflowError(e)
       }
     }
-    actions.append(runBtn, editBtn, exportBtn, delBtn)
+    const preview = createRehearsalButton(wf, lang, () => cfg.desktop, showWorkflowError)
+    actions.append(runBtn, preview, editBtn, exportBtn, delBtn)
     card.append(head, meta, actions)
     listEl.append(card)
   }
@@ -1786,6 +1788,7 @@ async function openWorkflowsPanel(view = 'list') {
 }
 
 function closeWorkflowsPanel(restoreFocus = false) {
+  document.getElementById('wfRehearsal')?.close()
   workflowsOpen = false
   editingWorkflow = null
   if (pendingWorkflowParamReq) {
