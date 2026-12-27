@@ -786,19 +786,12 @@ function render(state) {
       prefix = pick('Guide complete  ·  ', '引导完成  ·  ', 'Guía completada  ·  ')
     } else {
       prefix =
-        (en
-          ? {
-              done: state.report?.requests.length ? 'Model reply  ·  ' : '',
-              thinking: 'Observing  ·  ',
-              review: 'Review  ·  ',
-              running: state.kind === 'background-browser' ? '' : 'Acting  ·  ',
-            }
-          : {
-              done: state.report?.requests.length ? '模型回复  ·  ' : '',
-              thinking: '正在观察  ·  ',
-              review: '请确认  ·  ',
-              running: state.kind === 'background-browser' ? '' : '执行中  ·  ',
-            })[phase] || ''
+        {
+          done: state.report?.requests.length ? pick('Model reply  ·  ', '模型回复  ·  ', 'Respuesta del modelo  ·  ') : '',
+          thinking: pick('Observing  ·  ', '正在观察  ·  ', 'Observando  ·  '),
+          review: pick('Review  ·  ', '请确认  ·  ', 'Revisar  ·  '),
+          running: state.kind === 'background-browser' ? '' : pick('Acting  ·  ', '执行中  ·  ', 'Ejecutando  ·  '),
+        }[phase] || ''
     }
     $('status').textContent = prefix + t(state.text)
   } else $('status').textContent = ''
@@ -5987,7 +5980,7 @@ function initIntegratedWidgets() {
 
   // 7. Quick Actions capsule, fill card, and manager panel
   if (!native) {
-    browserQuickActions = createBrowserQuickActionStorage(globalThis.localStorage)
+    browserQuickActions = createBrowserQuickActionStorage(globalThis.localStorage, { language: lang })
     cachedQuickActions = browserQuickActions.list()
   }
   if ($('qaCapsuleMount')) {
