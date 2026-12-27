@@ -214,6 +214,8 @@ const sources = {
     'select.mjs',
     'setup-journey.mjs',
     'window-preview.mjs',
+    'workflow-library.css',
+    'workflow-library.mjs',
     'style.css',
     'studio.css',
     'studio.mjs',
