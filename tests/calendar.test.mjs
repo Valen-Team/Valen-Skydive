@@ -932,3 +932,37 @@ test('does not read ordinary words, durations or an unsigned numeric date as Por
     assert.ok(hasWarning(draft, 'date-inferred-today'), text)
   }
 })
+
+test('an explicit Portuguese or Spanish hour duration retains its hours', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h por 1h30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 2h', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min durante 1h30min', '14:30', '16:00'],
+    ['Cita mañana a las 14h30min por 1h 30 minutos', '14:30', '16:00'],
+    ['Reunião amanhã às 14h por 1h e 30min', '14:00', '15:30'],
+    ['Cita mañana a las 14h por 1h y 30 minutos', '14:00', '15:30'],
+    ['Reunião amanhã às 14h por 2h e 30 participantes', '14:00', '16:00'],
+    ['Reunião amanhã às 14h30min por 45 min', '14:30', '15:15'],
+    ['Meeting tomorrow at 2pm for 45 minutes', '14:00', '14:45'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime], [startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})
+
+test('explicit years on both localized range endpoints and multi-day end dates are preserved', () => {
+  for (const [text, startDate, endDate, startTime, endTime] of [
+    ['Férias 30 de dezembro de 2026 a 2 de janeiro de 2027', '2026-12-30', '2027-01-02', null, null],
+    ['Viaje 30 de diciembre de 2026 hasta 2 de enero', '2026-12-30', '2027-01-02', null, null],
+    ['Viagem 30 de dezembro de 2026 a 2 de janeiro de 2027, 22h às 1h', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Meeting Dec 30 - Jan 2, 2027, 22:00 - 01:00', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['12月30日至1月2日 22:00-01:00 团建', '2026-12-30', '2027-01-02', '22:00', '01:00'],
+    ['Reunião amanhã das 22h às 1h', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+    ['Meeting tomorrow 22:00 - 01:00', '2026-12-27', '2026-12-28', '22:00', '01:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startDate, draft.endDate, draft.startTime, draft.endTime], [startDate, endDate, startTime, endTime], text)
+    assert.deepEqual(draft.errors, [], text)
+  }
+})

@@ -366,6 +366,9 @@ function parseHtmlBlocks(html) {
 function extractDurationMinutes(text) {
   // A localized clock such as 14h30min supplies a start time, not a duration.
   if (PT_ES_SIGNAL.test(text)) {
+    // Keep the hour component when the text explicitly names an event duration.
+    const duration = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d{1,2})\s*h(?:([0-5]\d)(?:\s*(?:min(?:utos?)?|m))?|\s+(?:[ey]\s+)?([0-5]\d)\s*(?:min(?:utos?)?|m))?(?![\p{L}\p{N}])/iu.exec(text)
+    if (duration) return Number(duration[1]) * 60 + Number(duration[2] ?? duration[3] ?? 0)
     const clockRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu')
     text = text.replace(clockRe, (match, hour, hMinutes, colonMinutes, period, offset, source) => {
       const isDuration = !period && PT_ES_DURATION_PREFIX.test(source.slice(0, offset))
@@ -521,12 +524,12 @@ function extractDates(text, nowDateStr) {
   }
 
   // Portuguese / Spanish range: de 30 de dezembro a 2 de janeiro, 5 al 7 de enero
-  m = wordRe(`${PT_ES_DAY}(?: de (${PT_ES_MONTH}))?\\s*(?:a|até|al|hasta|-|–|—)\\s*${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
+  m = wordRe(`${PT_ES_DAY}(?: de (${PT_ES_MONTH})(?: de (\\d{4}))?)?\\s*(?:a|até|al|hasta|-|–|—)\\s*${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
   if (m) {
-    const month = MONTHS_PT_ES[m[4].toLowerCase()]
+    const month = MONTHS_PT_ES[m[5].toLowerCase()]
     const res = datedResult(
-      { month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) },
-      { year: num(m[5]), month, day: Number(m[3]) },
+      { year: num(m[3]), month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) },
+      { year: num(m[6]), month, day: Number(m[4]) },
       m[0], nowDateStr, { range: true },
     )
     if (res) return res
@@ -1239,7 +1242,8 @@ export function extractCalendarDrafts({
       const blockDate = extractDates(combined, nowDateStr)
       const useDate = blockDate.matched ? blockDate : contextDateInfo
       const timeInfo = extractTimes(block.time || block.text, contextDuration)
-      const endDate = timeInfo.nextDayEnd ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
+      const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
+        ? addDaysToDate(useDate.startDate, 1) : useDate.endDate
       const title = [parsedHtml.pageHeading, block.heading].filter(Boolean).join(' · ') || deriveTitle(block.text, pageTitle)
       const attendees = extractAttendees(block.text)
       return normalizeCalendarDraft(
@@ -1288,7 +1292,8 @@ export function extractCalendarDrafts({
   const resolvedDate = dateInfo.matched ? dateInfo : contextDateInfo.matched ? contextDateInfo : dateInfo
   const timeInfo = extractTimes(primaryText, contextDuration)
   const kind = detectKind(primaryText, defaultKind)
-  const endDate = timeInfo.nextDayEnd ? addDaysToDate(resolvedDate.startDate, 1) : resolvedDate.endDate
+  const endDate = timeInfo.nextDayEnd && resolvedDate.startDate === resolvedDate.endDate
+    ? addDaysToDate(resolvedDate.startDate, 1) : resolvedDate.endDate
   const location = extractLocation(primaryText)
   const attendees = extractAttendees(primaryText)
   const title = deriveTitle(primaryText, pageTitle || parsedHtml?.pageHeading || '')
