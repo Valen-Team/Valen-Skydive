@@ -350,6 +350,53 @@ test('a failed response reports an error and keeps the conversation open', async
   assert.ok(readFileSync(new URL('../ui/language.mjs', import.meta.url), 'utf8').includes(`'${errors[0]}': '`))
 })
 
+test('failed responses only suggest checking quota for an explicit quota error', async (t) => {
+  const errors = []
+  let turns = 0
+  const { live, conn } = await connectedRealtime(t, { onError: (reason) => errors.push(reason), onTurnComplete: () => turns++ })
+  const generic = 'OpenAI Realtime 未能生成回复，请重试'
+  const quota = 'OpenAI Realtime 未能生成回复，请检查额度后重试'
+  for (const [i, [error, expected]] of [
+    [{ type: 'server_error', code: 'server_error' }, generic],
+    [undefined, generic],
+    [{ type: 'rate_limit_error', code: 'rate_limit_exceeded' }, generic],
+    [{ type: 'invalid_request_error', code: 'insufficient_quota' }, quota],
+    [{ type: 'insufficient_quota' }, quota],
+  ].entries()) {
+    const id = 'failed-' + i
+    const before = turns
+    conn.sendJson({ type: 'response.created', response: { id, status: 'in_progress' } })
+    conn.sendJson({ type: 'response.done', response: { id, status: 'failed', output: [], status_details: { type: 'failed', error } } })
+    await waitUntil(() => turns > before)
+    assert.equal(errors.length, i + 1)
+    assert.equal(errors.at(-1), expected)
+  }
+  assert.equal(live.ready, true)
+  assert.equal(live.closed, false)
+})
+
+test('failed response notices are localized with and without the quota hint', async () => {
+  const generic = 'OpenAI Realtime 未能生成回复，请重试'
+  const quota = 'OpenAI Realtime 未能生成回复，请检查额度后重试'
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  try {
+    for (const [locale, retry, checkQuota] of [
+      ['zh', generic, quota],
+      ['en', 'OpenAI Realtime could not reply. Try again.', 'OpenAI Realtime could not reply. Check your API quota and try again.'],
+      ['es', 'OpenAI Realtime no pudo responder. Inténtalo de nuevo.', 'OpenAI Realtime no pudo responder. Revisa el saldo de tu API e inténtalo de nuevo.'],
+      ['pt', 'O OpenAI Realtime não conseguiu responder. Tente de novo.', 'O OpenAI Realtime não conseguiu responder. Confira o saldo da sua API e tente de novo.'],
+    ]) {
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?lang=' + locale } })
+      const { t } = await import('../ui/language.mjs?realtime-failed=' + locale)
+      assert.equal(t(generic), retry, locale)
+      assert.equal(t(quota), checkQuota, locale)
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'location', previous)
+    else delete globalThis.location
+  }
+})
+
 test('unknown outcomes block retries until a new voice input is committed and transcribed', async (t) => {
   let scrolls = 0
   const session = new Session({
