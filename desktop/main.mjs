@@ -160,7 +160,8 @@ import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from '
 import { createUpdater, detectAppRuntime } from './updater.mjs'
 import { createUpdatePrompt, pickOfflineUpdate } from './update-prompt.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
-import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
+import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, sameWindowUrl, shouldMinimizeOnClose, watchCapsuleDrag } from './window-policy.mjs'
+import { readX11PrimaryButton } from './x11.mjs'
 import { trackScroll } from './undo.mjs'
 import { appBundles, layoutCommand, windowLayout } from './window-layout.mjs'
 import { createMacKeyStateReader, macScreenLocked } from './macos.mjs'
@@ -5711,6 +5712,7 @@ else app.whenReady().then(async () => {
     directory: userDataDir,
     platform: process.platform,
   })
+  let capsuleDragWatch
   capsuleShell = createCapsuleShellController({
     layoutManager: capsuleLayout,
     trayController,
@@ -5719,6 +5721,7 @@ else app.whenReady().then(async () => {
     isSelecting: () => !!selecting,
     platform: process.platform,
     onModeChange: (state) => {
+      if (state.mode !== 'capsule') capsuleDragWatch?.cancel()
       send('capsuleState', state)
       trayController?.refreshMenu()
     },
@@ -5820,14 +5823,11 @@ else app.whenReady().then(async () => {
   trayController.registerMenuContributor?.('suggestions', ({ en }) =>
     oneShotGuide.trayItems({ language: en ? 'en' : 'zh' }),
   )
-  let dragSnapTimer = null
-  win.on('moved', () => {
-    if (!control && !standby) return
-    if (capsuleShell?.getState().mode !== 'capsule') return
-    clearTimeout(dragSnapTimer)
-    dragSnapTimer = setTimeout(() => {
-      if (win && !win.isDestroyed()) capsuleShell.handleUserDragEnd(win.getBounds())
-    }, 120)
+  capsuleDragWatch = watchCapsuleDrag(win, {
+    x11: process.platform === 'linux' && !isWaylandSession(),
+    isActive: () => (Boolean(control) || standby) && !selecting && capsuleShell?.getState().mode === 'capsule',
+    primaryDown: readX11PrimaryButton,
+    onDragEnd: (bounds) => capsuleShell.handleUserDragEnd(bounds),
   })
   function triggerEmergencyStop(reason = 'emergency-stop') {
     yieldController?.noteHardStop?.(reason)

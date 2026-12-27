@@ -577,8 +577,8 @@ function keyDown(bits, code) {
   return Boolean(code && bits[code >> 3] & (1 << (code & 7)))
 }
 
-// Lightweight read-only X11 keymap reader for Global PTT release detection.
-// Caches libX11 FFI bindings once and opens/closes only Display * per hold.
+// Lightweight read-only X11 state readers for Global PTT and capsule drags.
+// Cache libX11 FFI bindings once, with scoped Display * connections.
 // Never loads libX11 on non-X11 or Wayland sessions.
 let x11KeyBindings
 function loadX11KeyBindings() {
@@ -599,9 +599,32 @@ function loadX11KeyBindings() {
       symbol: x.func('unsigned long XStringToKeysym(const char *)'),
       code: x.func('unsigned char XKeysymToKeycode(void *, unsigned long)'),
       keymap: x.func('int XQueryKeymap(void *, void *)'),
+      root: x.func('unsigned long XDefaultRootWindow(void *)'),
+      pointer: x.func(
+        'int XQueryPointer(void *, unsigned long, _Out_ unsigned long *, _Out_ unsigned long *, _Out_ int *, _Out_ int *, _Out_ int *, _Out_ int *, _Out_ unsigned int *)',
+      ),
     }
   }
   return x11KeyBindings
+}
+
+// Only sample the primary button while the capsule itself moves or settles.
+// No global listener, additional input injection, or retained pointer positions.
+export function readX11PrimaryButton() {
+  try {
+    const { open, close, root, pointer } = loadX11KeyBindings()
+    const connection = open(null)
+    if (!connection) return null
+    try {
+      const mask = [0]
+      if (!pointer(connection, root(connection), [0], [0], [0], [0], [0], [0], mask)) return null
+      return Boolean(mask[0] & 0x100)
+    } finally {
+      close(connection)
+    }
+  } catch {
+    return null
+  }
 }
 
 function x11KeyStateApi() {

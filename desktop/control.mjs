@@ -21,7 +21,7 @@ import {
 import { openX11, openX11Focus } from './x11.mjs'
 import { macScreenLocked, openMac, openMacFocus } from './macos.mjs'
 import { openWindows, openWindowsFocus } from './windows.mjs'
-import { assertScreenUnlocked } from './window-policy.mjs'
+import { assertScreenUnlocked, setPanelPosition } from './window-policy.mjs'
 import { isWaylandSession } from './wayland.mjs'
 
 function contains(rect, p) {
@@ -708,7 +708,7 @@ export class Control {
     if (!next) return
     signal.throwIfAborted()
     this.assertDisplay()
-    this.panel.setPosition(next.x, next.y)
+    setPanelPosition(this.panel, next.x, next.y)
     await delay(70, signal)
   }
 
