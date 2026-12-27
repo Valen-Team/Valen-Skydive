@@ -98,6 +98,18 @@ export function confirmCodexLogin() {
   return window.confirm(t('登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？'))
 }
 
+export function codexConnectionError(info) {
+  const cli = ['Codex CLI', info?.cliVersion].filter(Boolean).join(' ')
+  if (info?.check === 'app-server') {
+    const advice = info.binarySource === 'env'
+      ? pick('Update or unset SKYDIVE_CODEX_PATH.', '请更新或取消设置 SKYDIVE_CODEX_PATH。', 'Actualiza o elimina SKYDIVE_CODEX_PATH.')
+      : pick('Update Codex CLI or prepare the official component.', '请更新 Codex CLI 或准备官方登录组件。', 'Actualiza Codex CLI o prepara el componente oficial.')
+    return cli + pick(' could not start its local app-server. ', ' 无法启动本机 app-server。', ' no pudo iniciar el app-server local. ') + advice
+  }
+  const message = probeMessage(info?.code || 'network', 'codex')
+  return info?.check ? cli + ' · ' + info.check + ' · ' + message : message
+}
+
 export function codexPrepareErrorMessage(code) {
   if (code === 'cancelled') return t('已取消准备登录组件。原有配置保持不变。')
   if (code === 'checksumMismatch') return t('组件包 SHA-256 校验失败，已丢弃，未改动已有配置。')
@@ -993,7 +1005,8 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
 
     if (!info.isolated) {
       status.dataset.error = 'yes'
-      status.textContent = probeMessage(info.code || 'codexIsolation', 'codex')
+      status.textContent = codexConnectionError(info)
+      prepBox.hidden = info.check !== 'app-server' || info.binarySource === 'env'
       reuseBox.hidden = true
       testBox.hidden = true
       applyBox.hidden = true
@@ -1132,7 +1145,7 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
       } else if (outcome?.code === 'cancelled') {
         codexLoginNotice = { message: t('已取消 Codex 登录。') }
       } else {
-        codexLoginNotice = { error: true, message: probeMessage(outcome?.code || 'codexUnauthenticated', 'codex') }
+        codexLoginNotice = { error: true, message: codexConnectionError(outcome) }
       }
     } catch (e) {
       if (version === codexStatusVersion) codexLoginNotice = { error: true, message: connectionMessage(e.message) }

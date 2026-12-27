@@ -9,6 +9,7 @@ import { isCodexEffort } from '../src/openai-models.mjs'
 import {
   cliEnvironment,
   codexAssetInfo,
+  codexCliVersion,
   privateCodexPath,
   resolveCodexBinary as resolveBootstrapBinary,
   resolveCodexCandidates as resolveBootstrapCandidates,
@@ -257,7 +258,7 @@ export function buildIsolationArgs(disabledMcpServers = []) {
   return args
 }
 
-// Fail-closed runtime verification against config/read and mcpServerStatus/list.
+// Only return fixed check names to the UI, never profile values or MCP names.
 export function verifyIsolation(configResponse, mcpStatusResponse) {
   const reasons = []
   const cfg = configResponse?.config
@@ -271,17 +272,15 @@ export function verifyIsolation(configResponse, mcpStatusResponse) {
     reasons.push('custom_chatgpt_endpoint')
   }
   if (cfg.approval_policy !== 'on-request') reasons.push('approval_policy')
-  if (cfg.sandbox_mode !== 'read-only') reasons.push('sandbox_mode:' + String(cfg.sandbox_mode))
-  if (cfg.web_search !== 'disabled') reasons.push('web_search:' + String(cfg.web_search))
-  if (cfg.history?.persistence !== 'none') reasons.push('history:' + String(cfg.history?.persistence))
-  if (cfg.project_doc_max_bytes !== 0) reasons.push('project_doc_max_bytes:' + String(cfg.project_doc_max_bytes))
+  if (cfg.sandbox_mode !== 'read-only') reasons.push('sandbox_mode')
+  if (cfg.web_search !== 'disabled') reasons.push('web_search')
+  if (cfg.history?.persistence !== 'none') reasons.push('history.persistence')
+  if (cfg.project_doc_max_bytes !== 0) reasons.push('project_doc_max_bytes')
   if (cfg.instructions) reasons.push('instructions_present')
   if (cfg.developer_instructions) reasons.push('developer_instructions_present')
 
   const mcpServers = cfg.mcp_servers && typeof cfg.mcp_servers === 'object' ? cfg.mcp_servers : {}
-  for (const [name, entry] of Object.entries(mcpServers)) {
-    if (entry?.enabled !== false) reasons.push('mcp_enabled:' + name)
-  }
+  if (Object.values(mcpServers).some((entry) => entry?.enabled !== false)) reasons.push('mcp_enabled')
 
   const statuses = Array.isArray(mcpStatusResponse?.data) ? mcpStatusResponse.data : null
   if (!statuses) {
@@ -290,7 +289,8 @@ export function verifyIsolation(configResponse, mcpStatusResponse) {
     for (const server of statuses) {
       const tools = server?.tools
       if (!tools || typeof tools !== 'object' || Array.isArray(tools) || Object.keys(tools).length) {
-        reasons.push('mcp_tools:' + String(server?.name || 'unknown'))
+        reasons.push('mcp_tools')
+        break
       }
     }
   }
@@ -300,7 +300,7 @@ export function verifyIsolation(configResponse, mcpStatusResponse) {
     reasons.push('features_missing')
   } else {
     for (const name of REQUIRED_DISABLED_FEATURES) {
-      if (features[name] !== false) reasons.push('feature_not_disabled:' + name)
+      if (features[name] !== false) reasons.push('features.' + name)
     }
   }
 
@@ -412,8 +412,10 @@ export function resolveCodexCandidates({
   userDataDir = configuredUserDataDir,
   env = process.env,
   platform = process.platform,
+  arch = process.arch,
+  exists = existsSync,
 } = {}) {
-  return resolveBootstrapCandidates({ userDataDir, env, platform })
+  return resolveBootstrapCandidates({ userDataDir, env, platform, arch, exists })
 }
 
 export function resolveCodexBinary({
@@ -432,6 +434,7 @@ export async function detectCodexCli({
   userDataDir = configuredUserDataDir,
   env = process.env,
   platform = process.platform,
+  arch = process.arch,
   execFile = execFileAsync,
   exists = existsSync,
 } = {}) {
@@ -440,7 +443,7 @@ export async function detectCodexCli({
     (typeof userDataDir === 'string' && userDataDir.trim()) ||
     (typeof env?.SKYDIVE_USER_DATA === 'string' ? env.SKYDIVE_USER_DATA.trim() : '')
   const privateBin = privateCodexPath(effectiveUserData, platform)
-  const candidates = binary ? [binary] : resolveCodexCandidates({ userDataDir, env, platform })
+  const candidates = binary ? [binary] : resolveCodexCandidates({ userDataDir, env, platform, arch, exists })
   for (const candidate of candidates) {
     if ((candidate.includes('/') || candidate.includes('\\')) && !exists(candidate)) continue
     try {
@@ -449,8 +452,7 @@ export async function detectCodexCli({
         windowsHide: true,
         env: cliEnvironment(env, candidate, platform),
       })
-      const line = String(stdout || '').trim().split(/\r?\n/)[0] || ''
-      const version = line.replace(/^codex(?:-cli)?\s+/i, '').trim() || line
+      const version = codexCliVersion(stdout)
       if (version) {
         const source =
           binary ? 'custom' : explicit && candidate === explicit ? 'env' : privateBin && candidate === privateBin ? 'private' : 'system'
@@ -774,6 +776,7 @@ async function openIsolatedServer({ binary, project, spawn = spawnChild, env = p
       return { server, cfg }
     } catch (err) {
       server.close()
+      if (err.code === 'network') throw codedError('network', 'app-server')
       throw err
     }
   }
@@ -798,7 +801,7 @@ async function openIsolatedServer({ binary, project, spawn = spawnChild, env = p
     do {
       const page = await server.request('mcpServerStatus/list', cursor ? { cursor } : {}, { signal, timeoutMs })
       const isolation = verifyIsolation(cfg, page)
-      if (!isolation.ok) throw codedError('codexIsolation', isolation.reasons.join(','))
+      if (!isolation.ok) throw codedError('codexIsolation', isolation.reasons[0])
       cursor = page.nextCursor
       if (cursor == null) break
       if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw codedError('codexIsolation', 'invalid-mcp-cursor')
@@ -813,7 +816,7 @@ async function openIsolatedServer({ binary, project, spawn = spawnChild, env = p
 
 async function readChatGptAccount(server, options) {
   const result = await server.request('account/read', { refreshToken: false }, options)
-  if (result?.requiresOpenaiAuth !== true) throw codedError('codexIsolation')
+  if (result?.requiresOpenaiAuth !== true) throw codedError('codexIsolation', 'requiresOpenaiAuth')
   if (result.account && result.account.type !== 'chatgpt') throw codedError('codexAccountUnavailable')
   return result.account
 }
@@ -828,11 +831,12 @@ async function bootstrapCodexSession({
   exists = existsSync,
   env = process.env,
   platform = process.platform,
+  arch = process.arch,
   signal,
   timeoutMs = 12000,
   requireAuth = true,
 } = {}) {
-  const cli = binary ? { binary, version: 'custom', source: 'custom' } : await detectCodexCli({ userDataDir, env, platform, execFile, exists })
+  const cli = binary ? { binary, version: 'custom', source: 'custom' } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
   if (!cli) throw codedError('codexMissing')
   const server = await openIsolatedServer({ binary: cli.binary, project, spawn, env, platform, signal, timeoutMs })
   try {
@@ -1196,6 +1200,12 @@ export function planCodex(provider, task, image, signal) {
   return sharedRuntime.plan(provider, task, image, signal)
 }
 
+function codexConnectionFailure(err) {
+  const code = classifyCodexError(err)
+  const check = code === 'codexIsolation' || err?.detail === 'app-server' ? err.detail : undefined
+  return { ok: false, code, check }
+}
+
 // The CLI loads its profile. Checking status never starts an interactive login.
 export async function readCodexStatus(options = {}) {
   const platform = options.platform || process.platform
@@ -1233,11 +1243,10 @@ export async function readCodexStatus(options = {}) {
       asset,
     }
   } catch (err) {
-    const code = classifyCodexError(err)
-    const cli = code === 'codexMissing' ? null : await detectCodexCli(options)
+    const failure = codexConnectionFailure(err)
+    const cli = failure.code === 'codexMissing' ? null : await detectCodexCli(options)
     return {
-      ok: false,
-      code,
+      ...failure,
       installed: Boolean(cli),
       cliVersion: cli?.version || '',
       binarySource: cli?.source || null,
@@ -1308,6 +1317,7 @@ export async function startCodexLogin({
   exists = existsSync,
   env = process.env,
   platform = process.platform,
+  arch = process.arch,
   signal,
   timeoutMs = 180000,
 } = {}) {
@@ -1332,7 +1342,7 @@ export async function startCodexLogin({
   activeLogin = { cancel }
 
   try {
-    const cli = binary ? { binary } : await detectCodexCli({ userDataDir, env, platform, execFile, exists })
+    const cli = binary ? { binary } : await detectCodexCli({ userDataDir, env, platform, arch, execFile, exists })
     combined.throwIfAborted()
     if (!cli) return { ok: false, code: 'codexMissing' }
     server = await openIsolatedServer({ binary: cli.binary, spawn, env, platform, signal: combined, timeoutMs: 12000 })
@@ -1388,7 +1398,7 @@ export async function startCodexLogin({
     }
     return outcome
   } catch (err) {
-    return { ok: false, code: classifyCodexError(err) }
+    return codexConnectionFailure(err)
   } finally {
     settled = true
     clearTimeout(timer)

@@ -31,6 +31,7 @@ import {
   askPolicyPreference,
   axDisclosure,
   axSlotSupported,
+  codexConnectionError,
   codexPrepareErrorMessage,
   confirmCodexLogin,
   createLaunch,
@@ -3922,7 +3923,8 @@ if (native) {
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       } else if (!info?.isolated || !info.loggedIn) {
         statusText.dataset.error = 'yes'
-        statusText.textContent = probeMessage(info?.code || 'network', 'codex')
+        statusText.textContent = codexConnectionError(info)
+        $('codexPrepBox').hidden = info.check !== 'app-server' || info.binarySource === 'env'
       } else {
         settingsCodexReady = true
         const plan = info.planType ? ` (${info.planType})` : ''
@@ -4043,7 +4045,7 @@ if (native) {
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       } else {
         statusText.dataset.error = 'yes'
-        statusText.textContent = probeMessage(outcome?.code || 'codexUnauthenticated', 'codex')
+        statusText.textContent = codexConnectionError(outcome)
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       }
     } catch (e) {

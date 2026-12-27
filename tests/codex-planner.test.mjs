@@ -33,6 +33,7 @@ import { executionSettings, nativePlanner } from '../desktop/native-route.mjs'
 import { probeConnection, testImage as BLUE_PNG } from '../desktop/probe.mjs'
 import { createSetup, draftConfig } from '../desktop/setup.mjs'
 import { needsReview, parseResult } from '../src/actions.mjs'
+import { codexConnectionError } from '../ui/launch.mjs'
 
 function isolatedFeatures(overrides = {}) {
   const map = {}
@@ -1158,6 +1159,28 @@ test('a failed Codex handshake is not an isolated, signed-out session', async ()
   assert.equal(status.isolated, false)
   assert.equal(status.loggedIn, false)
   assert.equal(status.code, 'network')
+  assert.equal(status.check, 'app-server')
+  assert.match(codexConnectionError(status), /0\.172\.0.*app-server/)
+  assert.match(codexConnectionError({ ...status, binarySource: 'env' }), /SKYDIVE_CODEX_PATH/)
+})
+
+test('Codex status and login identify failed isolation checks without exposing the local profile', async () => {
+  for (const [config, check] of [
+    [{ openai_base_url: 'https://secret.invalid/v1' }, 'custom_openai_endpoint'],
+    [{ sandbox_mode: 'secret' }, 'sandbox_mode'],
+    [{ features: isolatedFeatures({ shell_tool: true }) }, 'features.shell_tool'],
+    [{ mcp_servers: { 'secret.name': { enabled: true } } }, 'unoverridable-mcp-key'],
+  ]) {
+    const fake = createFakeCodexSpawn(defaultRpcHandler({ config }))
+    const options = { binary: 'mock', spawn: fake.spawn, execFile: async () => ({ stdout: 'codex-cli 0.179.0' }) }
+    for (const result of [await readCodexStatus(options), await startCodexLogin(options)]) {
+      assert.equal(result.code, 'codexIsolation')
+      assert.equal(result.check, check)
+      assert.ok(codexConnectionError(result).includes(check))
+      assert.doesNotMatch(JSON.stringify(result), /secret/)
+    }
+    assert.ok(fake.spawns.every(({ received }) => !received.some((msg) => msg.method === 'account/login/start')))
+  }
 })
 
 test('Codex login checks the OAuth host and confirms the account after a success notification', async () => {
