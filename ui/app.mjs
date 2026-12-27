@@ -2,6 +2,8 @@ import { installStudio } from './studio.mjs'
 import { computeComposerState } from './composer-status.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, isLoopbackUrl, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
+import { installImportReview } from './import-review.mjs'
+import { assertImportCurrent, requireReviewedImport } from '../src/workflow-import.mjs'
 import { downloadPoster } from './poster-file.mjs'
 import { en, lang, pick, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { visibleOnly } from '../src/actions.mjs'
@@ -254,12 +256,15 @@ const local = native
     )
 
 const LOCAL_WORKFLOWS_KEY = 'skydive_workflows_v1'
-function readLocalWorkflows() {
+function readLocalWorkflows(strict = false) {
   try {
     const raw = localStorage.getItem(LOCAL_WORKFLOWS_KEY)
-    if (!raw) return []
-    return validateWorkflowStore(JSON.parse(raw)).workflows
-  } catch {
+    if (raw === null) return []
+    const data = JSON.parse(raw)
+    if (strict && !Array.isArray(data?.workflows)) throw Error('WORKFLOW_IMPORT_STALE')
+    return validateWorkflowStore(data).workflows
+  } catch (error) {
+    if (strict) throw error
     return []
   }
 }
@@ -339,9 +344,11 @@ async function call(op, data) {
       return exportWorkflowJson(selected)
     }
     case 'workflowImport': {
-      const rawJson = typeof data === 'string' ? data : data?.json
-      const imported = importWorkflowJson(rawJson)
-      const byId = new Map(readLocalWorkflows().map((w) => [w.id, w]))
+      const { json, expected } = requireReviewedImport(data)
+      const imported = importWorkflowJson(json)
+      const saved = readLocalWorkflows(true)
+      assertImportCurrent(saved, imported, expected)
+      const byId = new Map(saved.map((w) => [w.id, w]))
       for (const wf of imported) byId.set(wf.id, wf)
       workflows = writeLocalWorkflows([...byId.values()])
       return { imported, workflows }
@@ -1519,6 +1526,8 @@ function showWorkflowNotice(msg) {
 }
 
 function setWorkflowView(view) {
+  resetImportReview()
+  if (view !== 'json') $('wfJsonArea').value = ''
   $('wfListView').hidden = view !== 'list'
   $('wfEditorView').hidden = view !== 'editor'
   $('wfParamView').hidden = view !== 'params'
@@ -1786,6 +1795,7 @@ async function openWorkflowsPanel(view = 'list') {
 }
 
 function closeWorkflowsPanel(restoreFocus = false) {
+  resetImportReview()
   workflowsOpen = false
   editingWorkflow = null
   if (pendingWorkflowParamReq) {
@@ -2527,6 +2537,24 @@ $('studioMic').onclick = listen
 $('studioExport').onclick = () => {
   if (studio.active) downloadPoster(studio.poster)
 }
+// Native boot may close the workflow panel as it restores desktop mode.
+const resetImportReview = installImportReview({
+  area: $('wfJsonArea'),
+  root: $('wfReview'),
+  back: $('wfReviewBack'),
+  submit: $('wfJsonImportSubmit'),
+  load: () => native ? call('workflowList') : readLocalWorkflows(true),
+  save: selection => call('workflowImport', selection),
+  clear: clearWorkflowMessages,
+  error: showWorkflowError,
+  finish(res) {
+    if (Array.isArray(res?.workflows)) workflows = res.workflows
+    renderWorkflowList()
+    setWorkflowView('list')
+    showWorkflowNotice('已导入工作流')
+    $('wfImportToggle').focus()
+  },
+})
 initIntegratedWidgets()
 if (native) {
   document.body.classList.add('native', 'starting')
@@ -5169,18 +5197,6 @@ $('wfJsonCopy').onclick = async () => {
     showWorkflowNotice('已复制无敏工作流 JSON')
   } catch {
     $('wfJsonArea').select()
-  }
-}
-$('wfJsonImportSubmit').onclick = async () => {
-  clearWorkflowMessages()
-  try {
-    const res = await call('workflowImport', { json: $('wfJsonArea').value })
-    if (Array.isArray(res?.workflows)) workflows = res.workflows
-    renderWorkflowList()
-    setWorkflowView('list')
-    showWorkflowNotice('已导入工作流')
-  } catch (e) {
-    showWorkflowError(e)
   }
 }
 $('wfParamCancel').onclick = () => closeWorkflowsPanel(true)

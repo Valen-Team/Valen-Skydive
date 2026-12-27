@@ -959,10 +959,12 @@
       </section>
       <section id="wfJsonView" hidden>
         <h3 id="wfJsonTitle">导入 / 导出无敏 JSON</h3>
+        <section id="wfReview" hidden></section>
         <textarea id="wfJsonArea" rows="6" spellcheck="false" aria-label="工作流 JSON" placeholder="粘贴无敏工作流 JSON…"></textarea>
         <div class="between wfActions">
           <button id="wfJsonClose" type="button">关闭</button>
           <div class="row">
+            <button id="wfReviewBack" type="button" hidden></button>
             <button id="wfJsonCopy" type="button" class="outline" hidden>复制 JSON</button>
             <button id="wfJsonImportSubmit" type="button" class="solid" hidden>导入工作流</button>
           </div>
