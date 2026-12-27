@@ -783,7 +783,8 @@ export function createWindowsAxReader(api = winAxApi(), now = () => performance.
           }
 
           let nextContext = context
-          if (depth > 0 && rect && CONTEXT_ROLES.has(info.controlType) && isVisibleRect(rect, area, maskRects)) {
+          // Match validateParents: a hidden ancestor cannot supply the visible context.
+          if (depth > 0 && !info.isOffscreen && rect && CONTEXT_ROLES.has(info.controlType) && isVisibleRect(rect, area, maskRects)) {
             const rawContext = sanitizeText(api.getName(ref), MAX_CONTEXT_CHARS)
             if (rawContext) nextContext = rawContext
           }

@@ -1820,6 +1820,17 @@ test('offscreen flyout containers keep their onscreen children (Start menu / UWP
   assert.ok(names.includes('画图'), 'onscreen child under an offscreen container is discovered')
   assert.ok(!names.includes('TrulyHidden'), 'offscreen children themselves stay unreported')
   assert.ok(!names.includes('AppsFlyout'), 'the offscreen container itself is never reported')
+
+  // Some flyouts still report in-bounds coordinates while flagged offscreen.
+  nodes.get('flyout').rect = { x: 20, y: 20, width: 500, height: 400 }
+  const hitMap = new Map([['165,240', 'paintItem']])
+  const live = createWindowsAxReader(makeFakeWinApi({ windows, nodes, hitMap }))
+  const { observation } = live.snapshot({ pid: 5000, area: AREA })
+  const item = observation.candidates.find((c) => c.name === '画图')
+  const binding = observation.bindings[item.id]
+  assert.equal(binding.context, '')
+  const hit = live.hitTest({ binding, point: { x: 165, y: 240 }, area: AREA })
+  assert.equal(hit.matched, true, hit.reason)
 })
 
 test('UWP CoreWindow hosts get a deeper walk cap; classic windows keep 12', () => {
