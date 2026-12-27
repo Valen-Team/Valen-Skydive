@@ -1,4 +1,5 @@
 import { openPractice } from './launch-practice.mjs'
+import { checkedWorkflowResult } from './workflow-smoke-result.mjs'
 // Runs in the practice canvas. Does not grant desktop control or read a real mic.
 import { _electron } from 'playwright-core'
 import { join, resolve } from 'node:path'
@@ -89,20 +90,21 @@ try {
   await wait('done')
   await $('#reset').click()
   console.log('Desktop studio: title editing and annotations passed')
-  const draft = await shortcuts('workflowLastDraft')
+  const workflow = async (op, data) => checkedWorkflowResult(op, await shortcuts(op, data))
+  const draft = await workflow('workflowLastDraft')
   assert.equal(draft.workflow.scope, 'canvas')
   assert.equal(draft.workflow.params.length, 1)
   assert.doesNotMatch(JSON.stringify(draft), /Blue Horizon/i)
-  const saved = await shortcuts('workflowSave', { ...draft.workflow, name: 'Poster title' })
-  assert.equal((await shortcuts('workflowList'))[0].id, saved.id)
+  const saved = await workflow('workflowSave', { ...draft.workflow, name: 'Poster title' })
+  assert.equal((await workflow('workflowList'))[0].id, saved.id)
   await submit('run workflow Poster title')
   const parameter = $('#wfParamFields input')
   await parameter.fill('Green Valley', { timeout: 5000 })
   await $('#wfParamSubmit').click()
   await page.waitForFunction(() => document.querySelector('#title').value === 'Green Valley', null, { timeout: 7000 })
   await wait('done')
-  assert.doesNotMatch(await shortcuts('workflowExport', saved.id), /Blue Horizon|Green Valley/i)
-  assert.equal((await shortcuts('workflowDelete', saved.id)).removed, true)
+  assert.doesNotMatch(await workflow('workflowExport', saved.id), /Blue Horizon|Green Valley/i)
+  assert.equal((await workflow('workflowDelete', saved.id)).removed, true)
   await $('#reset').click()
   console.log('Desktop workflow recording, parameter prompt and canvas replay passed')
   if (wav) {
