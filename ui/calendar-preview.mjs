@@ -171,7 +171,14 @@ export function mountCalendarPreview(root, callbacks = {}) {
     }
   }
 
-  async function refreshStatus(kind) {
+  // Status requests share the backend's single-operation gate with edits.
+  // Keep the form usable, while ensuring blur/Save waits for the status result.
+  function refreshStatus(kind) {
+    pending = pending.then(() => readStatus(kind))
+    return pending
+  }
+
+  async function readStatus(kind) {
     const info = await dispatch('status', { kind: kind || state.draft?.kind || 'event' })
     if (info && !disposed) {
       state.statusInfo = info
@@ -242,7 +249,8 @@ export function mountCalendarPreview(root, callbacks = {}) {
       const prevKind = state.draft?.kind
       applyPreview(res)
       if (patch?.kind && patch.kind !== prevKind) {
-        await refreshStatus(patch.kind)
+        // applyPatch already runs inside pending; do not enqueue behind itself.
+        await readStatus(patch.kind)
       }
     }
     return res

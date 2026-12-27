@@ -1054,6 +1054,72 @@ test('a confirmation covers only the attendees on screen', { skip: !chromiumPath
   assert.deepEqual(commits, [])
 })
 
+test('an edit and Save during the initial native status check wait for that check', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const calls = []
+  let releaseStatus
+  let markStatusStarted
+  const statusGate = new Promise((resolve) => { releaseStatus = resolve })
+  const statusStarted = new Promise((resolve) => { markStatusStarted = resolve })
+  const provider = createMockProvider()
+  const authorizationStatus = provider.authorizationStatus.bind(provider)
+  provider.authorizationStatus = async (...args) => {
+    markStatusStarted()
+    await statusGate
+    return authorizationStatus(...args)
+  }
+  const session = createCalendarSession({
+    platform: 'darwin',
+    provider,
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'fixture.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', async (data) => {
+    calls.push(data.action)
+    return session.request(data)
+  })
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: source + '\nwindow.preview = openCalendarPreview((op, data) => window.calendarCall(data), { selection: "Meeting tomorrow 10:00 - 11:00" })',
+  })
+  await statusStarted
+  const title = page.locator('[data-field="title"]')
+  const location = page.locator('[data-field="location"]')
+  let callsBeforeStatusCompleted
+  try {
+    assert.equal(await title.isDisabled(), false, 'typing should be possible while status is pending')
+    await title.fill('Edited during native status')
+    await location.focus()
+    await page.locator('[data-action="commit-ics"]').click()
+    await page.waitForTimeout(100)
+    callsBeforeStatusCompleted = [...calls]
+  } finally {
+    releaseStatus()
+  }
+  await page.waitForFunction(() => {
+    const state = window.preview.getState()
+    return Boolean(state.notice || state.error)
+  }, null, { timeout: 5000 })
+  assert.deepEqual(callsBeforeStatusCompleted, ['extract', 'status'], 'the edit and Save must not race the status request')
+  assert.equal(await page.evaluate(() => window.preview.getState().error), '')
+  assert.equal(saved.length, 1, 'first Save must not lose the typed edit')
+  assert.equal(saved[0].title, 'Edited during native status')
+  assert.deepEqual(calls, ['extract', 'status', 'update', 'commit'])
+  assert.deepEqual(provider.created, [], 'no native event may be created by the fixture')
+})
+
 async function mountPreviewInChromium(t, input, holdUpdate = null) {
   const { chromium } = await import('playwright-core')
   const browser = await chromium.launch({ executablePath: chromiumPath })
