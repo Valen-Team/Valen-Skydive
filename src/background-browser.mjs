@@ -469,15 +469,16 @@ function scoreTextAgainstTokens(text, tokens, normalizedQuery) {
 }
 
 function noticeText(snapshot) {
-  // A manual quoting an error message is not itself displaying that error.
-  // Preserve direct prompts, including standalone quoted prompts, and always
-  // keep page titles/headings and the separately extracted form signals.
-  const body = String(snapshot.text || '').replace(/“[^”\n]{1,120}”|"[^"\n]{1,120}"|‘[^’\n]{1,120}’/g, (quote, at, text) => {
-    const prefix = text.slice(Math.max(0, at - 32), at)
-    const suffix = text.slice(at + quote.length, at + quote.length + 32)
-    return /\b(?:message|error|example|label)\s*[:=]?\s*$/i.test(prefix) ||
-      /^\s+(?:error|message|example|label)\b/i.test(suffix) ? '' : quote
-  })
+  // Only ignore a quoted example explicitly described by an explanatory
+  // clause. "Error: “Login required”" and standalone prompts must still
+  // block; titles, headings and DOM signals are never altered.
+  const body = String(snapshot.text || '').split(/\r?\n/).map((line) =>
+    line.replace(/“[^”\n]{1,120}”|"[^"\n]{1,120}"|‘[^’\n]{1,120}’/g, (quote, at) => {
+      const prefix = line.slice(Math.max(0, at - 160), at)
+      const discussesNotice = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\b[^.!?;]*\b(?:shows?|describes?|explains?|illustrates?)\s+(?:(?:the|an?)\s+)?(?:(?:message|error|example|label)\s+)?$/i
+      const prescribesNotice = /\bshould\s+(?:show|display|use)\s+(?:(?:the|an?)\s+)?(?:message|error|label)\s+$/i
+      return discussesNotice.test(prefix) || prescribesNotice.test(prefix) ? '' : quote
+    })).join('\n')
   return [snapshot.title || '', ...(snapshot.headings || []), body].join('\n')
 }
 
@@ -646,15 +647,9 @@ export function verifyBackgroundSnapshot(snapshot, request, networkState = {}) {
   // permission to navigate further or submit a search form.
   if (LOGIN_WALL_PATTERN.test(fullText)) base.stopAfterSnapshot = true
 
-  if (snapshot.signals?.hasNoResultsCue || notices.split(/\r?\n/).some((line) => {
-    const match = NO_RESULTS_PATTERN.exec(line.trim())
-    if (!match) return false
-    const prefix = line.trim().slice(0, match.index).trim()
-    if (/^(?:sorry[,!:]?|there (?:are|were)|we(?: found)?|共找到|抱歉[，,]?)?$/i.test(prefix)) return true
-    if (/^(?:(?:your|the) )?(?:search|query)(?: for .+)? (?:returned|found|yielded|produced)$/i.test(prefix)) return true
-    // Common unmarked results page: "Your search for X did not match any documents."
-    return /^did not match any$/i.test(match[0]) && /^(?:your|the) (?:search|query)(?: for .+)?$/i.test(prefix)
-  })) {
+  // Keep the existing empty-results vocabulary; only explanatory quoted
+  // examples are omitted, not direct text notices or structured signals.
+  if (snapshot.signals?.hasNoResultsCue || NO_RESULTS_PATTERN.test(notices)) {
     return {
       ...base,
       status: 'no_results',

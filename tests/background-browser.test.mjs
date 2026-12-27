@@ -324,6 +324,12 @@ test('login walls, HTTP errors and empty pages take priority over keyword matche
     [200, 'Your search for release notes did not match any documents.', {}, 'no_results'],
     [200, 'Your search returned no results for release notes.', {}, 'no_results'],
     [200, 'Search found no results for release notes.', {}, 'no_results'],
+    [200, '"No results found"\nRelated search: release notes.', {}, 'no_results'],
+    [200, 'We’re sorry, no results found for release notes.', {}, 'no_results'],
+    [200, 'Your query "release notes" returned 0 results.', {}, 'no_results'],
+    [200, 'Search results: 0 results\nRelated search: release notes.', {}, 'no_results'],
+    [200, 'Message: “login required”\nRelease notes are protected.', {}, 'blocked'],
+    [200, 'Error: “Login required”\nRead release notes after logging in.', {}, 'blocked'],
     [200, 'We found no results for release notes.', {}, 'no_results'],
     [200, 'There are no matching results for release notes.', {}, 'no_results'],
     [200, "We couldn't find any results for release notes.", {}, 'no_results'],
@@ -1067,10 +1073,14 @@ test('quoted status messages in documentation do not establish the state of the 
     assert.equal(result.sources[0].url, req.entryUrl)
   }
   const doc = 'The search docs describe the “login required” error.'
+  const emptyExample = 'The search docs show the message “No results found” as an example.'
+  assert.equal(verifyBackgroundSnapshot({ ...snapshot, text: emptyExample, signals: { hasNoResultsCue: true } }, req).status, 'no_results')
   for (const override of [
     { title: 'Login required' }, { headings: ['Sign in to continue'] },
     { text: doc + '\nPlease sign in to continue' }, { signals: { hasPasswordInput: true } },
+    { signals: { hasLoginForm: true } },
     { signals: { hasCaptcha: true } },
+    { text: doc + '\nError: “Login required”' },
   ]) {
     assert.equal(verifyBackgroundSnapshot({ ...snapshot, text: doc, ...override }, req).status, 'blocked')
   }
