@@ -398,7 +398,7 @@ export function tokenizeQuery(query) {
   const normalized = String(query || '').trim().toLowerCase().normalize('NFC')
   if (!normalized) return []
   const tokens = new Set()
-  const latinMatches = normalized.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{M}\p{N}._+-]*/gu) || []
+  const latinMatches = normalized.match(/[\p{Script=Latin}\p{N}_][\p{Script=Latin}\p{M}\p{N}._+-]*/gu) || []
   for (const match of latinMatches) {
     const word = match.replace(/[.-]+$/, '')
     if (word.length >= 2 && !ENGLISH_STOP_WORDS.has(word)) {
@@ -475,9 +475,16 @@ function noticeText(snapshot) {
   const body = String(snapshot.text || '').split(/\r?\n/).map((line) =>
     line.replace(/“[^”\n]{1,120}”|"[^"\n]{1,120}"|‘[^’\n]{1,120}’/g, (quote, at) => {
       const prefix = line.slice(Math.max(0, at - 160), at)
-      const discussesNotice = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\b[^.!?;]*\b(?:shows?|describes?|explains?|illustrates?)\s+(?:(?:the|an?)\s+)?(?:(?:message|error|example|label)\s+)?$/i
+      const suffix = line.slice(at + quote.length)
+      // The subject must be the document itself, not its live search.
+      // "Shows" alone can report the current state, so require an
+      // explicit example marker for that verb.
+      const discussesNotice = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\s+(?:describes?|explains?|illustrates?)\s+(?:(?:the|an?)\s+)?(?:(?:message|error|example|label)\s+)?$/i
+      const showsExample = /\b(?:docs|documentation|guide|manual|tutorial|guidelines)\s+shows?\s+(?:(?:the|an?)\s+)?(?:(?:message|error|label)\s+)?$/i
+      const explicitExample = /^\s+as an example\b/i.test(suffix)
       const prescribesNotice = /\bshould\s+(?:show|display|use)\s+(?:(?:the|an?)\s+)?(?:message|error|label)\s+$/i
-      return discussesNotice.test(prefix) || prescribesNotice.test(prefix) ? '' : quote
+      return discussesNotice.test(prefix) || (showsExample.test(prefix) && explicitExample) || prescribesNotice.test(prefix)
+        ? '' : quote
     })).join('\n')
   return [snapshot.title || '', ...(snapshot.headings || []), body].join('\n')
 }

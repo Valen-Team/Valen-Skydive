@@ -1049,6 +1049,12 @@ test('background search matches complete Latin terms without losing Han substrin
     ['git', 'The Git repository contains the examples.', 'matched'],
     ['git', 'A git-based deployment workflow.', 'matched'],
     ['node.js', 'The node.js runtime hosts the service.', 'matched'],
+    ['_id', 'The _id field is the primary key.', 'matched'],
+    ['__init__', 'Python calls the __init__ method.', 'matched'],
+    ['_id', 'The id field is the primary key.', 'unrelated'],
+    ['_id', 'The __id field is the primary key.', 'unrelated'],
+    ['__init__', 'Python calls the my__init__ method.', 'unrelated'],
+    ['git', 'The git_internal field was updated.', 'unrelated'],
     ['ação', 'A integração continua normalmente.', 'unrelated'],
     ['ação', 'Esta ação abre o painel.', 'matched'],
     ['沙箱隔离', '这个程序使用沙箱隔离来保护隐私。', 'matched'],
@@ -1072,6 +1078,18 @@ test('quoted status messages in documentation do not establish the state of the 
     assert.equal(result.status, 'matched', text)
     assert.equal(result.sources[0].url, req.entryUrl)
   }
+  for (const [query, text, status] of [
+    ['release notes', 'The documentation search currently shows “No results found” for release notes.', 'no_results'],
+    ['release notes', 'The documentation search shows the message “No results found” for release notes.', 'no_results'],
+    ['release notes', 'The docs show the message “No results found” for release notes.', 'no_results'],
+    ['release notes', 'The documentation search currently shows “Login required” for release notes.', 'blocked'],
+    ['release notes', 'The documentation shows the message “Login required” for release notes.', 'blocked'],
+  ]) {
+    const request = normalizeBackgroundSearchRequest({ url: snapshot.url, query })
+    const result = verifyBackgroundSnapshot({ ...snapshot, text }, request)
+    assert.equal(result.status, status, text)
+    assert.deepEqual(result.sources, [])
+  }
   const doc = 'The search docs describe the “login required” error.'
   const emptyExample = 'The search docs show the message “No results found” as an example.'
   assert.equal(verifyBackgroundSnapshot({ ...snapshot, text: emptyExample, signals: { hasNoResultsCue: true } }, req).status, 'no_results')
@@ -1086,9 +1104,14 @@ test('quoted status messages in documentation do not establish the state of the 
   }
 })
 
-test('an explanatory login notice never authorizes another background navigation', async () => {
+test('notices stop background navigation without claiming suggested links as results', async () => {
   const entry = 'https://docs.example.com/guide'
-  for (const [query, status] of [['documentation', 'matched'], ['potatoes', 'unrelated']]) {
+  for (const [query, status, text] of [
+    ['documentation', 'matched', 'The documentation explains the “login required” error.'],
+    ['potatoes', 'unrelated', 'The documentation explains the “login required” error.'],
+    ['release notes', 'no_results', 'The documentation search currently shows “No results found” for release notes.'],
+    ['release notes', 'blocked', 'The documentation search currently shows “Login required” for release notes.'],
+  ]) {
     const loads = []
     const session = Object.assign(new EventEmitter(), {
       webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {}, onBeforeRedirect() {}, onHeadersReceived() {} },
@@ -1100,7 +1123,7 @@ test('an explanatory login notice never authorizes another background navigation
         async loadURL(url) { loads.push(url); this.emit('did-finish-load') },
         async executeJavaScript() {
           return {
-            url: entry, text: 'The documentation explains the “login required” error.',
+            url: entry, text,
             getSearchForm: { inputName: 'q', actionUrl: entry + '/search' },
             links: [{ text: query, href: entry + '/detail' }], signals: {},
           }
