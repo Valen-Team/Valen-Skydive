@@ -602,7 +602,7 @@ test('desktop/main.mjs keeps TTS off by default, guards suspend/resume, avoids c
   // Match the entire top-level helper, not just up to its first object literal.
   const dispose = main.match(/^function dispose\([^\n]*\n[\s\S]*?^\}/m)?.[0]
   assert.ok(dispose, 'Expected dispose helper in desktop/main.mjs')
-  assert.match(dispose, /\n  stopMic\('dispose'\)\n  if \(!keepSpeech\) speech\.close\(\)/)
+  assert.match(dispose, /\r?\n  stopMic\('dispose'\)\r?\n  if \(!keepSpeech\) speech\.close\(\)/)
   assert.match(main, /function stopMic\([^\n]*\n[^}]*stopSpeaking\(reason\)/)
   assert.match(main, /powerMonitor\.on\('resume'[\s\S]*?(?:warmSpeech|wakeWarmup\.wake)\(\)/)
   assert.match(main, /if \(tts\.isGatingMic\(\)\) return/)

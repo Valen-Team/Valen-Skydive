@@ -9,8 +9,17 @@ import { createSessionStore } from '../desktop/session-store.mjs'
 const done = { name: 'done', text: 'Fixture complete' }
 const annotation = { name: 'mark', x: 125, y: 250, shape: 'circle' }
 
+// The real store deliberately refuses Windows paths outside a trusted
+// current-user profile. CI's TEMP may instead be on the workspace drive.
+// Use a unique directory in the allowed profile rather than bypassing ACLs.
+const securityTimeout = process.platform === 'win32' ? 60_000 : 10_000
+
 function disk(t, { now = () => Date.now() } = {}) {
-  const parent = mkdtempSync(join(realpathSync(tmpdir()), 'skydive-session-security-'))
+  const root = process.platform === 'win32'
+    ? (process.env.LOCALAPPDATA || process.env.USERPROFILE)
+    : tmpdir()
+  assert.ok(root, 'Windows security fixture requires a current-user profile')
+  const parent = mkdtempSync(join(realpathSync(root), 'skydive-session-security-'))
   t.after(() => rmSync(parent, { recursive: true, force: true }))
   const directory = join(parent, 'private-memory')
   const open = () => createSessionStore({ directory, now })
@@ -32,7 +41,7 @@ function sessionFor(store, host, { desktop = false, roundsPerCheckpoint = 1 } = 
   return session
 }
 
-test('an excluded observation taints the whole task, including a later allowed revision', { timeout: 10000 }, async t => {
+test('an excluded observation taints the whole task, including a later allowed revision', { timeout: securityTimeout }, async t => {
   const { store, open } = disk(t)
   let allowed = true
   let calls = 0
@@ -98,7 +107,7 @@ async function seedCheckpoint(store) {
   // explicit stop or clear is called on the previous Session.
 }
 
-test('a restored checkpoint is invalidated on disk before even the first replanning call', { timeout: 10000 }, async t => {
+test('a restored checkpoint is invalidated on disk before even the first replanning call', { timeout: securityTimeout }, async t => {
   const { store, open } = disk(t)
   await seedCheckpoint(store)
   let plans = 0
@@ -121,7 +130,7 @@ test('a restored checkpoint is invalidated on disk before even the first replann
   assert.equal(open().load().checkpoint, null)
 })
 
-test('a failed checkpoint invalidation refuses restart resume before any plan or action', { timeout: 10000 }, async t => {
+test('a failed checkpoint invalidation refuses restart resume before any plan or action', { timeout: securityTimeout }, async t => {
   const { store, open } = disk(t)
   await seedCheckpoint(store)
   const failingStore = {
@@ -144,7 +153,7 @@ test('a failed checkpoint invalidation refuses restart resume before any plan or
   assert.ok(open().load().checkpoint, 'failure is not a successful clear')
 })
 
-test('rendered quick-action clipboard prose cannot become a checkpoint or leak after revision', { timeout: 10000 }, async t => {
+test('rendered quick-action clipboard prose cannot become a checkpoint or leak after revision', { timeout: securityTimeout }, async t => {
   const { store, open } = disk(t)
   const entered = Promise.withResolvers()
   const release = Promise.withResolvers()
