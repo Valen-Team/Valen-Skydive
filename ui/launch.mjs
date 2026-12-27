@@ -1691,12 +1691,12 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     if (!voiceState) return
     const loading = voiceState === 'loading' || voiceState === 'importing'
     const failed = voiceState === 'failed' || voiceState === 'importFailed'
-    $('launchVoice').hidden = caps.voice || loading || !caps.canInstallVoice
+    $('launchVoice').hidden = caps.voice || voiceState === 'importing' || !caps.canInstallVoice
     $('launchImportVoice').hidden = caps.voice || loading || !caps.canInstallVoice
-    $('launchVoice').textContent = voiceState === 'failed' ? t('重新下载') : pick('Download', t('下载语音包'), 'Descargar') + ' · ' + sizeLabel
-    $('launchVoice').title = t('从 GitHub 下载，仅用文字可跳过')
+    $('launchVoice').textContent = voiceState === 'loading' ? t('取消') : voiceState === 'failed' ? t('重新下载') : pick('Download', t('下载语音包'), 'Descargar') + ' · ' + sizeLabel
+    $('launchVoice').title = t(voiceState === 'loading' ? '取消' : '从 GitHub 下载，仅用文字可跳过')
     $('launchImportVoice').title = t('选择本地已下载的 .tar.bz2 语音归档，校验 SHA-256 后离线安装')
-    $('launchVoiceState').hidden = !$('launchVoice').hidden && !failed
+    $('launchVoiceState').hidden = !$('launchVoice').hidden && !failed && !loading
     $('launchVoiceState').textContent = t(
       caps.voice
         ? '已就绪'

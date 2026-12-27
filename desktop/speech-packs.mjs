@@ -18,6 +18,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  writeFileSync,
   rmSync,
 } from 'node:fs'
 import { open, rm } from 'node:fs/promises'
@@ -25,7 +26,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
-import { downloadVoiceArchive, voiceArchiveUrl } from '../tools/voice-download.mjs'
+import { MIRROR_PREFIXES, downloadVoiceArchive, resolveVoiceSources, voiceArchiveUrl } from '../tools/voice-download.mjs'
 
 export const DEFAULT_SPEECH_PACK = 'zh-en'
 export const MULTILINGUAL_SPEECH_PACK = 'multilingual'
@@ -571,7 +572,7 @@ export function resolveTarCommand({ platform = process.platform, env = process.e
 
 // Read only the two download settings. Never copy provider credentials into
 // downloader options or override a value set by the launching process.
-function voiceSettings(env, file, packId) {
+function voiceSettings(env, file, packId, mirrors = false) {
   let dot = {}
   try {
     dot = parseEnv(readFileSync(file, 'utf8'))
@@ -585,8 +586,21 @@ function voiceSettings(env, file, packId) {
         : packId === QWEN3_SPEECH_PACK
           ? env.SKYDIVE_QWEN3_VOICE_URL ?? dot.SKYDIVE_QWEN3_VOICE_URL
           : env.SKYDIVE_MULTILINGUAL_VOICE_URL ?? dot.SKYDIVE_MULTILINGUAL_VOICE_URL,
-    SKYDIVE_GITHUB_MIRRORS: env.SKYDIVE_GITHUB_MIRRORS ?? dot.SKYDIVE_GITHUB_MIRRORS,
+    SKYDIVE_GITHUB_MIRRORS: env.SKYDIVE_GITHUB_MIRRORS ?? dot.SKYDIVE_GITHUB_MIRRORS ?? (mirrors ? 'auto' : undefined),
   }
+}
+
+export async function probeSpeechPackSources(pack, {
+  env = process.env, envFile = new URL('../.env', import.meta.url), fetchImpl = fetch,
+} = {}) {
+  const spec = getSpeechPack(pack)
+  const { ranked } = await resolveVoiceSources(spec.url, {
+    env: voiceSettings(env, envFile, spec.id, true),
+    probeSingle: true,
+    fetchImpl,
+  })
+  // A custom URL can contain signed query parameters. Keep it out of the renderer.
+  return { ranked: ranked.map(({ id, label, bytesPerSecond }) => ({ id, label, bytesPerSecond })) }
 }
 
 function assertValidSha256(value) {
@@ -712,6 +726,7 @@ async function resolveVerifiedVad({
   temp,
   allowVadDownload,
   downloadEnv,
+  preferredSourceId,
   fetchImpl,
   log,
   signal,
@@ -770,6 +785,7 @@ async function resolveVerifiedVad({
     file: stagedVad,
     expectedSha256: vadSpec.sha256,
     env: { SKYDIVE_GITHUB_MIRRORS: downloadEnv.SKYDIVE_GITHUB_MIRRORS },
+    preferredSourceId,
     maxBytes: MAX_VAD_BYTES,
     fetchImpl,
     log,
@@ -799,6 +815,8 @@ export async function installSpeechPack({
   pack,
   archive,
   downloadOnly,
+  resume = false,
+  preferredSourceId,
   vadFile,
   allowVadDownload = true,
   force = false,
@@ -829,6 +847,31 @@ export async function installSpeechPack({
 
   if (expectedSha256 !== undefined) assertValidSha256(expectedSha256)
 
+  const mirrors = MIRROR_PREFIXES.some((prefix) => new URL(prefix).host === preferredSourceId)
+  async function downloadPack(spec, file, sha256, downloadEnv) {
+    // Move an interrupted download into *this* install's private staging area.
+    // Another installer must never write to the file we hash and extract.
+    const cached = join(dirname(dirname(file)), `.open-skydive-${sha256}.part`)
+    const partial = file + '.part'
+    if (resume && lstatSync(cached, { throwIfNoEntry: false })?.isFile()) {
+      try {
+        renameSync(cached, partial)
+        writeFileSync(partial + '.json', JSON.stringify({ sha256 }))
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+    try {
+      await downloadVoiceArchive({
+        url: spec.url, file, expectedSha256: sha256,
+        maxBytes: spec.maxArchiveBytes ?? MAX_ARCHIVE_BYTES,
+        env: downloadEnv, preferredSourceId, resume, fetchImpl, log, onProgress, signal,
+      })
+    } finally {
+      if (resume && existsSync(partial)) renameSync(partial, cached)
+    }
+  }
+
   if (downloadOnly) {
     const spec = getSpeechPack(packId ?? DEFAULT_SPEECH_PACK)
     const specMaxBytes = spec.maxArchiveBytes ?? MAX_ARCHIVE_BYTES
@@ -849,17 +892,7 @@ export async function installSpeechPack({
     const temp = mkdtempSync(join(parent, 'download-'))
     try {
       const staged = join(temp, `${spec.id}.tar.bz2`)
-      await downloadVoiceArchive({
-        url: spec.url,
-        file: staged,
-        expectedSha256: resolvedSha,
-        maxBytes: specMaxBytes,
-        env: voiceSettings(env, envFile, spec.id),
-        fetchImpl,
-        log,
-        onProgress,
-        signal,
-      })
+      await downloadPack(spec, staged, resolvedSha, voiceSettings(env, envFile, spec.id, mirrors))
       if (signal?.aborted) throw Error('下载已取消')
       // Never replace files created while the download was running.
       linkSync(staged, dest)
@@ -934,21 +967,11 @@ export async function installSpeechPack({
     const resolvedTarget = resolve(target ?? join(resolvedHome, spec.modelName))
     const validate = checkFiles ?? ((dir, opts) => packModelFiles(spec.id, dir, opts))
 
-    const downloadEnv = voiceSettings(env, envFile, spec.id)
+    const downloadEnv = voiceSettings(env, envFile, spec.id, mirrors)
     if (!stagedArchive) {
       resolvedSha = assertValidSha256(resolvedSha ?? spec.sha256)
       stagedArchive = join(temp, `${spec.id}.tar.bz2`)
-      await downloadVoiceArchive({
-        url: spec.url,
-        file: stagedArchive,
-        expectedSha256: resolvedSha,
-        maxBytes: spec.maxArchiveBytes ?? MAX_ARCHIVE_BYTES,
-        env: downloadEnv,
-        fetchImpl,
-        log,
-        onProgress,
-        signal,
-      })
+      await downloadPack(spec, stagedArchive, resolvedSha, downloadEnv)
     }
 
     if (signal?.aborted) throw Error('下载已取消')
@@ -964,6 +987,7 @@ export async function installSpeechPack({
         temp,
         allowVadDownload,
         downloadEnv,
+        preferredSourceId,
         fetchImpl,
         log,
         signal,

@@ -159,6 +159,78 @@ function createFakeDom() {
   return { doc, root }
 }
 
+test('late source probes cannot restore a previously selected speech pack', async () => {
+  const { root } = createFakeDom()
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const { controller } = mountSetupJourney(root, {
+    initialState: { currentStep: 'components' },
+    probeSources: (id) => (id === 'zh-en' ? first : second).promise,
+  })
+  const probe = () => root.find((n) => n.getAttribute('data-action') === 'probe-sources').click()
+  probe()
+  controller.update({ download: { componentId: 'qwen3', phase: 'idle' } })
+  probe()
+  first.resolve({ ranked: [{ id: 'old' }] })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.getState().download.phase, 'probing')
+  second.resolve({ ranked: [{ id: 'current' }] })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(controller.getState().download.componentId, 'qwen3')
+  assert.equal(controller.getState().selectedSourceId, 'current')
+})
+
+test('component actions preserve pack and mirror, and only complete on confirmed installation', async () => {
+  const { root } = createFakeDom()
+  const storage = createMemoryStorage()
+  const calls = []
+  const download = Promise.withResolvers()
+  const outcomes = [download.promise, { voice: false, offerMirrors: true }, { voice: true }]
+  const imports = [{ canceled: true }, { voice: true }]
+  const { controller } = mountSetupJourney(root, {
+    storage,
+    initialState: { currentStep: 'components', download: { componentId: 'multilingual', phase: 'idle' } },
+    ...createSkyCallbacks(async (op, data) => {
+      calls.push([op, data])
+      if (op === 'probeVoiceSources') return { ranked: [{ id: 'direct' }, { id: 'mirror.example' }] }
+      if (op === 'installVoice') return outcomes.shift()
+      if (op === 'cancelVoiceInstall') download.resolve({ canceled: true, voice: false })
+      if (op === 'importVoice') return imports.shift()
+    }),
+  })
+  const action = (id) => root.find((n) => n.getAttribute('data-action') === id)
+  const click = async (id) => {
+    action(id).click()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  const state = controller.getState
+  await click('probe-sources')
+  const select = root.find((n) => n.getAttribute('data-field') === 'source')
+  select.value = 'mirror.example'
+  select.dispatchEvent({ type: 'change' })
+  await click('download-component')
+  assert.deepEqual(calls.at(-1), ['installVoice', { pack: 'multilingual', sourceId: 'mirror.example', resume: true }])
+  assert.equal(action('import-offline-component').disabled, true)
+  controller.update({ download: { received: 32, total: 128, progress: 25, resumable: true } })
+  await click('cancel-download')
+  assert.equal(state().download.phase, 'paused')
+  assert.equal(state().download.progress, 25)
+  assert.equal(createSetupJourneyController({ storage }).getState().selectedSourceId, 'mirror.example')
+  await click('download-component')
+  assert.equal(state().download.phase, 'failed')
+  assert.ok(state().error)
+  await click('import-offline-component')
+  assert.deepEqual(calls.at(-1), ['importVoice', { pack: 'multilingual' }])
+  assert.equal(state().steps.components.status, 'pending')
+  assert.equal(state().download.phase, 'failed')
+  await click('download-component')
+  assert.equal(state().steps.components.detail, 'installed')
+  assert.equal(state().download.resumable, false)
+  controller.update({ offline: true })
+  await click('import-offline-component')
+  assert.equal(state().steps.components.detail, 'offline-import')
+})
+
 test('offline component import verifies SHA-256 without network and rejects corrupt files and symlinks', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'skydive-offline-pkg-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -687,7 +759,7 @@ test('setup-journey UI is skippable, resumable, requests permissions only on dem
       calls.push(['request-perm', kind, opts])
       return { [kind]: false } // simulate denied
     },
-    importOfflineComponent: async (id) => { calls.push(['import-offline', id]) },
+    importOfflineComponent: async (id) => { calls.push(['import-offline', id]); return { voice: true } },
     runDiagnostics: async () => {
       calls.push(['run-diagnostics'])
       return { redacted: true, summary: 'Open Skydive 本地诊断（已脱敏）' }

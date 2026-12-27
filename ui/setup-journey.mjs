@@ -60,7 +60,7 @@ const COPY = {
     connectModel: '配置模型连接',
     keepLocal: '保持免密钥本地模式',
     applyHotkey: '应用唤醒键',
-    probeSources: '测速并排序源',
+    probeSources: '测速 GitHub 和第三方镜像',
     download: '下载组件',
     resumeDownload: '断点续传',
     cancel: '取消',
@@ -110,7 +110,7 @@ const COPY = {
     connectModel: 'Configure model',
     keepLocal: 'Stay in keyless local mode',
     applyHotkey: 'Save hotkey',
-    probeSources: 'Probe sources',
+    probeSources: 'Probe GitHub and third-party mirrors',
     download: 'Download',
     resumeDownload: 'Resume download',
     cancel: 'Cancel',
@@ -217,7 +217,7 @@ export function createSetupJourneyController({
     voiceHotkey: initialState.voiceHotkey || '',
     shortcutConflicts: initialState.shortcutConflicts ? { ...initialState.shortcutConflicts } : {},
     sources: Array.isArray(initialState.sources) ? initialState.sources.map((s) => ({ ...s })) : [],
-    selectedSourceId: initialState.selectedSourceId || 'direct',
+    selectedSourceId: initialState.selectedSourceId || saved?.resumableDownload?.sourceId || 'direct',
     download: initialState.download
       ? { ...initialState.download }
       : saved?.resumableDownload
@@ -480,7 +480,7 @@ export function createSkyCallbacks(call) {
     downloadComponent: ({ componentId, sourceId, resume = true }) =>
       call('installVoice', { pack: componentId, sourceId, resume }),
     cancelDownload: (componentId) => call('cancelVoiceInstall', { pack: componentId }),
-    importOfflineComponent: (componentId) => call('installVoice', { pack: componentId, mode: 'offline' }),
+    importOfflineComponent: (componentId) => call('importVoice', { pack: componentId }),
     checkUpdate: ({ sourceId, resume = true } = {}) => call('checkUpdate', { sourceId, resume }),
     cancelUpdate: () => call('cancelUpdate'),
     applyUpdate: () => call('applyUpdate'),
@@ -608,6 +608,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     return bar
   }
 
+  let sourceProbe
   function renderStepBody(snap, copy) {
     const body = el(doc, 'div', { className: 'sd-journey__body', 'data-step': snap.currentStep })
     const meta = copy.steps[snap.currentStep]
@@ -728,10 +729,12 @@ export function mountSetupJourney(root, callbacks = {}) {
     // Step 5: Optional components, updates, and local redacted diagnostics.
     const compCard = el(doc, 'div', { className: 'sd-journey__card', 'data-section': 'components' })
     const dl = snap.download || {}
+    const componentId = dl.componentId || 'zh-en'
+    const busy = ['downloading', 'importing', 'probing'].includes(dl.phase)
     const sourceRow = el(doc, 'div', { className: 'sd-journey__row' })
-    sourceRow.appendChild(el(doc, 'span', {}, `${copy.sourceLabel}: ${snap.selectedSourceId}`))
+    sourceRow.appendChild(el(doc, 'span', {}, `${componentId} · ${copy.sourceLabel}: ${snap.selectedSourceId}`))
     if (snap.sources.length) {
-      const select = el(doc, 'select', { 'aria-label': copy.sourceLabel, 'data-field': 'source' })
+      const select = el(doc, 'select', { 'aria-label': copy.sourceLabel, 'data-field': 'source', disabled: busy })
       for (const s of snap.sources) {
         const opt = el(doc, 'option', { value: s.id }, s.label || s.id)
         if (s.id === snap.selectedSourceId) opt.selected = true
@@ -742,35 +745,56 @@ export function mountSetupJourney(root, callbacks = {}) {
     }
     compCard.appendChild(sourceRow)
     if (dl.phase && dl.phase !== 'idle') {
-      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${dl.componentId || 'zh-en'} · ${dl.phase} (${dl.progress || 0}%)`))
+      const progress = dl.total || dl.phase === 'ready' ? `${dl.progress || 0}%` : `${((dl.received || 0) / 1048576).toFixed(1)} MB`
+      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${dl.phase} · ${progress}`))
     }
     const compActions = el(doc, 'div', { className: 'sd-journey__actions' })
-    const probeBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'probe-sources', disabled: snap.offline }, copy.probeSources)
+    const probeBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'probe-sources', disabled: snap.offline || busy || !callbacks.probeSources }, copy.probeSources)
     probeBtn.addEventListener('click', () => runAction(async () => {
-      const res = await callbacks.probeSources?.(dl.componentId || 'zh-en')
-      if (Array.isArray(res?.ranked)) {
-        controller.update({ sources: res.ranked, selectedSourceId: res.ranked[0]?.id || snap.selectedSourceId })
+      const probe = callbacks.probeSources(componentId)
+      sourceProbe = probe
+      controller.update({ download: { phase: 'probing' } })
+      const isCurrent = () => {
+        const current = controller.getState().download
+        return sourceProbe === probe && current.componentId === componentId && current.phase === 'probing'
+      }
+      try {
+        const { ranked } = await probe
+        if (!isCurrent()) return
+        if (!ranked.length) throw Error()
+        controller.update({ download: dl, sources: ranked, selectedSourceId: ranked[0].id })
+      } catch (error) {
+        if (!isCurrent()) return
+        controller.update({ download: dl })
+        throw error
       }
     }, '源测速失败'))
+    async function installComponent(offline) {
+      const sourceId = snap.selectedSourceId
+      controller.update({ download: { phase: offline ? 'importing' : 'downloading', sourceId, error: '' } })
+      try {
+        const result = offline
+          ? await callbacks.importOfflineComponent(componentId)
+          : await callbacks.downloadComponent({ componentId, sourceId, resume: true })
+        if (result?.canceled) {
+          controller.update({ download: offline ? dl : { phase: 'paused' } })
+          return
+        }
+        if (!result?.voice) throw Error(result?.error)
+        controller.update({ download: { phase: 'ready', progress: 100, resumable: false } })
+        controller.completeStep('components', offline ? 'offline-import' : 'installed')
+      } catch (error) {
+        controller.update({ download: offline ? dl : { phase: 'failed' } })
+        throw error
+      }
+    }
     const dlLabel = dl.resumable ? copy.resumeDownload : copy.download
-    const dlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'download-component', disabled: snap.offline || dl.phase === 'downloading' }, dlLabel)
-    dlBtn.addEventListener('click', () => runAction(async () => {
-      controller.update({ download: { ...dl, phase: 'downloading', error: '' } })
-      await callbacks.downloadComponent?.({ componentId: dl.componentId || 'zh-en', sourceId: snap.selectedSourceId, resume: true })
-      controller.update({ download: { ...dl, phase: 'ready', progress: 100, resumable: false, error: '' } })
-      controller.completeStep('components', 'installed')
-    }, '组件下载失败'))
+    const dlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-primary': 'yes', 'data-action': 'download-component', disabled: snap.offline || busy || !callbacks.downloadComponent }, dlLabel)
+    dlBtn.addEventListener('click', () => runAction(() => installComponent(false), '组件下载失败'))
     const cancelDlBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'cancel-download', disabled: dl.phase !== 'downloading' }, copy.cancel)
-    cancelDlBtn.addEventListener('click', () => runAction(async () => {
-      await callbacks.cancelDownload?.(dl.componentId || 'zh-en')
-      controller.update({ download: { ...dl, phase: 'paused', resumable: (dl.received || 0) > 0 } })
-    }, '取消下载失败'))
-    const offlinePkgBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-component' }, copy.importOffline)
-    offlinePkgBtn.addEventListener('click', () => runAction(async () => {
-      await callbacks.importOfflineComponent?.(dl.componentId || 'zh-en')
-      controller.update({ download: { ...dl, phase: 'ready', progress: 100, resumable: false, error: '' } })
-      controller.completeStep('components', 'offline-import')
-    }, '离线包导入失败'))
+    cancelDlBtn.addEventListener('click', () => runAction(() => callbacks.cancelDownload(componentId), '取消下载失败'))
+    const offlinePkgBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'import-offline-component', disabled: busy || !callbacks.importOfflineComponent }, copy.importOffline)
+    offlinePkgBtn.addEventListener('click', () => runAction(() => installComponent(true), '离线包导入失败'))
     compActions.appendChild(probeBtn)
     compActions.appendChild(dlBtn)
     compActions.appendChild(cancelDlBtn)

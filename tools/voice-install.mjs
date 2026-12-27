@@ -11,6 +11,7 @@ import {
 export { resolveTarCommand }
 
 export function parseVoiceInstallArgs(argv = []) {
+  const download = {}
   let pack
   let archive
   let target
@@ -39,6 +40,12 @@ export function parseVoiceInstallArgs(argv = []) {
       const value = arg.includes('=') ? arg.slice('--vad='.length) : argv[++i]
       if (!value || value.startsWith('--')) throw Error('Missing value for --vad')
       vadFile = value
+    } else if (arg === '--resume') {
+      download.resume = true
+    } else if (arg === '--source' || arg.startsWith('--source=')) {
+      const value = arg.includes('=') ? arg.slice('--source='.length) : argv[++i]
+      if (!value?.trim() || value.startsWith('--')) throw Error('Missing value for --source')
+      download.preferredSourceId = value.trim()
     } else if (arg === '--offline-only') {
       allowVadDownload = false
     } else if (arg.startsWith('--')) {
@@ -52,9 +59,9 @@ export function parseVoiceInstallArgs(argv = []) {
   if (downloadOnly && (archive || target)) {
     throw Error('--download-only cannot be combined with --archive or --target')
   }
-  if (!pack && !vadFile && allowVadDownload) return { archive, target, downloadOnly }
+  if (!pack && !vadFile && allowVadDownload) return { archive, target, downloadOnly, ...download }
   if (!pack && !archive) pack = DEFAULT_SPEECH_PACK
-  return { pack, archive, target, downloadOnly, vadFile, allowVadDownload }
+  return { pack, archive, target, downloadOnly, vadFile, allowVadDownload, ...download }
 }
 
 export const parseInstallArgs = parseVoiceInstallArgs
@@ -73,11 +80,29 @@ function isMain() {
 }
 
 if (isMain()) {
+  const controller = new AbortController()
+  const desktop = process.env.SKYDIVE_VOICE_INSTALL_IPC === '1'
+  // The desktop closes this pipe to cancel on all platforms, including Windows.
+  if (desktop) process.stdin.resume().once('end', () => controller.abort())
   try {
-    await installVoice(parseVoiceInstallArgs(process.argv.slice(2)))
+    let nextProgress = 0
+    await installVoice({
+      ...parseVoiceInstallArgs(process.argv.slice(2)),
+      signal: controller.signal,
+      onProgress(received, total) {
+        if (!desktop || (Date.now() < nextProgress && received !== total)) return
+        nextProgress = Date.now() + 500
+        console.log('progress', received, total ?? 0)
+      },
+    })
   } catch (error) {
-    if (!(error instanceof VoiceSourceError)) throw error
-    console.error(error.message)
-    process.exitCode = 2 // Source failure, distinct from local installation errors.
+    if (controller.signal.aborted) process.exitCode = 3
+    else {
+      if (!(error instanceof VoiceSourceError)) throw error
+      console.error(error.message)
+      process.exitCode = 2 // Source failure, distinct from local installation errors.
+    }
+  } finally {
+    if (desktop) process.stdin.destroy()
   }
 }

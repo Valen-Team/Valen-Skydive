@@ -1,10 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { modelFiles, modelName } from '../desktop/speech.mjs'
+import { getSpeechPack, probeSpeechPackSources } from '../desktop/speech-packs.mjs'
 import { installVoice, parseVoiceInstallArgs, resolveTarCommand } from '../tools/voice-install.mjs'
 
 test('resolveTarCommand selects System32\\tar.exe on Windows when present and falls back safely', () => {
@@ -59,6 +64,7 @@ test('installVoice verifies the built-in download, selects the system tar and hi
   for (const [platform, expectedTar] of [
     ['win32', 'C:\\Windows\\System32\\tar.exe'],
     ['linux', 'tar'],
+    ['darwin', 'tar'],
   ]) {
     const root = mkdtempSync(join(tmpdir(), 'skydive-voice-test-'))
     try {
@@ -79,6 +85,7 @@ test('installVoice verifies the built-in download, selects the system tar and hi
       writeFileSync(envFile, 'SKYDIVE_VOICE_URL=https://downloads.example/pack.tar.bz2\n')
       const urls = []
       const installed = await installVoice({
+        ...parseVoiceInstallArgs(['--pack', 'zh-en', '--resume', '--source', 'custom']),
         exec,
         envFile,
         fetchImpl: async (url) => {
@@ -104,6 +111,108 @@ test('installVoice verifies the built-in download, selects the system tar and hi
       rmSync(root, { recursive: true, force: true })
     }
   }
+})
+
+test('desktop CLI cancellation leaves a digest-bound partial for the next process', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'skydive-cli-resume-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const fixture = join(home, 'fetch.mjs')
+  writeFileSync(fixture, `
+    globalThis.fetch = async (url, { headers: { range } }) => {
+      console.log('request', range || 'initial')
+      const stream = new ReadableStream({ start(c) { c.enqueue(Buffer.from('abc')) } })
+      return new Response(stream, range
+        ? { status: 206, headers: { 'content-range': 'bytes 3-8/9', 'content-length': '6' } }
+        : { headers: { 'content-length': '9' } })
+    }
+  `)
+  const script = fileURLToPath(new URL('../tools/voice-install.mjs', import.meta.url))
+  for (const request of ['initial', 'bytes=3-']) {
+    const child = promisify(execFile)(process.execPath, [
+      '--import', fixture, script, '--pack', 'zh-en', '--resume', '--source', 'direct',
+    ], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, SKYDIVE_VOICE_INSTALL_IPC: '1', SKYDIVE_GITHUB_MIRRORS: '', SKYDIVE_VOICE_URL: '' },
+      timeout: 10000,
+    })
+    createInterface({ input: child.child.stdout }).on('line', (line) => {
+      if (line === 'progress 3 9') child.child.stdin.end()
+    })
+    await assert.rejects(child, (err) => {
+      assert.equal(err.code, 3, err.stderr)
+      assert.ok(err.stdout.includes('request ' + request))
+      return true
+    })
+    const files = readdirSync(join(home, '.cache', 'open-skydive'))
+    assert.deepEqual(files, [`.open-skydive-${getSpeechPack('zh-en').sha256}.part`])
+  }
+})
+
+test('concurrent installs never share the file being hashed', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'skydive-voice-concurrent-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const payload = Buffer.from('archive')
+  const started = Promise.withResolvers()
+  let firstStream
+  const options = {
+    env: {}, envFile: join(home, '.env'), home, resume: true,
+    expectedSha256: createHash('sha256').update(payload).digest('hex'),
+    log() {},
+  }
+  const first = installVoice({
+    ...options,
+    downloadOnly: join(home, 'first'),
+    onProgress: started.resolve,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        firstStream = controller
+        controller.enqueue(payload.subarray(0, 2))
+      },
+    })),
+  })
+  await started.promise
+  await installVoice({ ...options, downloadOnly: join(home, 'second'), fetchImpl: async () => new Response(payload) })
+  firstStream.enqueue(payload.subarray(2))
+  firstStream.close()
+  await first
+  for (const name of ['first', 'second']) assert.deepEqual(readFileSync(join(home, name)), payload)
+})
+
+test('probe and install use the same pack URL and selected mirror, without exposing custom URL tokens', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'skydive-voice-source-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const envFile = join(home, '.env')
+  const payload = Buffer.from('archive')
+  const requests = []
+  const options = {
+    env: {}, envFile, home,
+    fetchImpl: async (url, { headers }) => {
+      requests.push({ url, range: headers.range })
+      return new Response(payload)
+    },
+  }
+  const { ranked } = await probeSpeechPackSources('zh-en', options)
+  const mirror = ranked.findLast(({ id }) => id !== 'direct')
+  const expected = 'https://' + mirror.id + '/' + getSpeechPack('zh-en').url
+  assert.ok(requests.some(({ url, range }) => url === expected && range))
+  const file = join(home, 'model.tar.bz2')
+  await installVoice({
+    ...options,
+    ...parseVoiceInstallArgs(['--pack=zh-en', '--source=' + mirror.id, '--resume', '--download-only', file]),
+    expectedSha256: createHash('sha256').update(payload).digest('hex'),
+    log() {},
+  })
+  assert.deepEqual(requests.at(-1), { url: expected, range: undefined })
+  assert.deepEqual(readFileSync(file), payload)
+  assert.throws(() => parseVoiceInstallArgs(['--source', '--resume']), /Missing value/)
+  const url = 'https://custom.example/qwen?token=private'
+  writeFileSync(envFile, 'SKYDIVE_QWEN3_VOICE_URL=' + url)
+  requests.length = 0
+  const custom = await probeSpeechPackSources('qwen3', options)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, url)
+  assert.ok(requests[0].range)
+  assert.equal(custom.ranked[0].id, 'custom')
+  assert.doesNotMatch(JSON.stringify(custom), /private/)
 })
 
 test('corrupt downloads and offline archives never reach extraction', async () => {
@@ -332,8 +441,7 @@ test('parseVoiceInstallArgs and installVoice support --target, --download-only a
     // 2. Offline archive import into custom --target works with zero network calls.
     const targetDir = join(root, 'custom-target')
     const imported = await installVoice({
-      archive: archiveFile,
-      target: targetDir,
+      ...parseVoiceInstallArgs(['--pack', 'zh-en', '--archive', archiveFile, '--offline-only', '--target', targetDir]),
       expectedSha256: sha,
       fetchImpl: async () => {
         throw Error('Offline import must not use network')

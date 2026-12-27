@@ -162,6 +162,7 @@ let acting,
   launch,
   desktopFromLaunch = false,
   probeVersion = 0,
+  installVoice,
   voiceState = 'idle',
   voiceProgress = '',
   voiceError = '',
@@ -2228,6 +2229,7 @@ function event(op, data) {
       if (voiceState === 'loading') {
         voiceProgress = data
         showVoiceProgress()
+        setupJourneyUi?.update({ download: { ...data, progress: voicePercent(), resumable: true } })
       }
       break
     case 'codexProgress':
@@ -2798,14 +2800,24 @@ function refreshSpeechPrefs() {
   }
 }
 
+function voicePercent() {
+  return voiceProgress.total ? Math.min(99, Math.floor(100 * voiceProgress.received / voiceProgress.total)) : 0
+}
+
 function showVoiceProgress() {
   $('launchVoiceState').textContent = $('voiceNote').textContent = voiceProgress
-    ? t('已下载') + ' ' + voiceProgress
+    ? t('已下载') + ` ${(voiceProgress.received / 1048576).toFixed(1)} MB` + (voiceProgress.total ? ` ${voicePercent()}%` : '')
     : t('正在后台下载语音包…')
 }
 
 function refreshVoice() {
   refreshSpeechPrefs()
+  if (setupJourneyUi && setupJourneyUi.controller.getState().download.componentId !== speechPack) {
+    setupJourneyUi.update({
+      sources: [], selectedSourceId: 'direct',
+      download: { componentId: speechPack, phase: 'idle', received: 0, total: 0, progress: 0, resumable: false },
+    })
+  }
   const isQwen3 = speechPack === 'qwen3'
   const isMulti = speechPack === 'multilingual'
   caps.speechPack = speechPack
@@ -2818,12 +2830,13 @@ function refreshVoice() {
     ? pick('Offline speech · Ready', '离线语音 · 已就绪', 'Voz sin conexión · Lista')
     : t('离线语音')
   $('downloadVoice').hidden = $('importVoice').hidden = caps.voice || !caps.canInstallVoice
-  $('downloadVoice').disabled = $('importVoice').disabled = busy
+  $('downloadVoice').disabled = voiceState === 'importing'
+  $('importVoice').disabled = busy
   $('launchSpeechLang').disabled = $('launchSpeechPack').disabled = busy
   $('speechLanguage').disabled = $('speechPack').disabled = busy
   if ($('speechHotwords')) $('speechHotwords').disabled = busy
   if ($('launchSpeechHotwords')) $('launchSpeechHotwords').disabled = busy
-  $('downloadVoice').textContent = t(voiceState === 'loading' ? '正在下载…' : voiceState === 'failed' ? '重新下载' : '下载语音包')
+  $('downloadVoice').textContent = t(voiceState === 'loading' ? '取消' : voiceState === 'failed' ? '重新下载' : '下载语音包')
   const note = $('voiceNote')
   note.dataset.error = failed ? 'yes' : 'no'
   note.hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
@@ -4801,36 +4814,44 @@ if (native) {
   }
   navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices)
   refreshMicDevices()
-  async function installVoice(mode) {
+  installVoice = async (mode, { sourceId, resume } = {}) => {
     if (voiceState === 'loading' || voiceState === 'importing') return
     const offline = mode === 'offline' || (mode === 'watch' && caps.voiceImporting)
     voiceProgress = mode === 'watch' ? caps.voiceDownload : ''
     voiceError = ''
     $('launchMirrorOption').hidden = $('mirrorOption').hidden = true
     voiceState = offline ? 'importing' : 'loading'
+    const previous = setupJourneyUi?.controller.getState().download
+    setupJourneyUi?.update({ download: { phase: offline ? 'importing' : 'downloading', sourceId: sourceId || 'direct' } })
     refreshVoice()
     if (settingsOpen) $('voiceNote').scrollIntoView({ block: 'nearest' })
     try {
-      const info = await call(mode === 'offline' ? 'importVoice' : 'installVoice', { mode, pack: speechPack })
+      const info = await call(offline && mode !== 'watch' ? 'importVoice' : 'installVoice', { mode, pack: speechPack, sourceId, resume })
       if (info.canceled) {
         voiceState = 'idle'
-        return
+        setupJourneyUi?.update({ download: offline ? previous : { phase: 'paused' } })
+        return info
       }
       caps.voice = info.voice
       if (info.speechPacks) caps.speechPacks = info.speechPacks
       caps.voiceSource = info.voiceSource ?? caps.voiceSource
       voiceState = info.voice ? 'ready' : 'failed'
       $('launchMirrorOption').hidden = $('mirrorOption').hidden = !info.offerMirrors
+      setupJourneyUi?.update({ download: info.voice ? { phase: 'ready', progress: 100, resumable: false } : { phase: 'failed' } })
+      return info.voice ? info : { ...info, error: t('下载失败，请检查网络或镜像后重试') }
     } catch (error) {
       voiceError = error.message
       voiceState = offline ? 'importFailed' : 'failed'
+      setupJourneyUi?.update({ download: offline ? previous : { phase: 'failed' } })
+      return { voice: false, error: t(voiceError) }
     } finally {
       refreshVoice()
       refresh()
     }
   }
   $('launchImportVoice').onclick = $('importVoice').onclick = () => installVoice('offline')
-  $('launchVoice').onclick = $('downloadVoice').onclick = () => installVoice()
+  $('launchVoice').onclick = $('downloadVoice').onclick = () =>
+    voiceState === 'loading' ? call('cancelVoiceInstall', { pack: speechPack }).catch(report) : installVoice()
   $('launchMirrorRetry').onclick = $('mirrorRetry').onclick = () => installVoice('mirrors')
   if (caps.voiceDownload != null || caps.voiceImporting) void installVoice('watch')
 }
@@ -5813,6 +5834,11 @@ function openCalendarDraftPreview() {
   )
 }
 
+function setupJourneyCall(op, data) {
+  if (op === 'importVoice' || op === 'installVoice') return installVoice(op === 'importVoice' ? 'offline' : data.mode, data)
+  return call(op, data)
+}
+
 function initIntegratedWidgets() {
   // 1. Settings 4-tab navigation (General / Permissions / Models / Extensions)
   const tabBar = $('settingsTabs')
@@ -6334,7 +6360,7 @@ function initIntegratedWidgets() {
   // 15. Setup journey, update sources, offline update, diagnostics
   if ($('setupJourneyHost')) {
     const setupCallbacks = native
-      ? createSkyCallbacks((op, data) => call(op, data))
+      ? createSkyCallbacks(setupJourneyCall)
       : {
           startOfflineTrial: () => {
             closeSettings()

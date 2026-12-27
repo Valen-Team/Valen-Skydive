@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
- * [OUTPUT]: 连接桌面执行、审批和状态通知。
+ * [OUTPUT]: 连接桌面执行、设置、组件安装、更新和状态通知。
  * [POS]: 将原生空前台标记交给 Session 复核。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -81,7 +81,7 @@ import {
   verifyAfterWindowClose,
 } from './native-file-ops.mjs'
 import { createCalendarSession, createIcsSaveHandler } from './calendar-tools.mjs'
-import { resolveVoiceSources } from '../tools/voice-download.mjs'
+import { probeSpeechPackSources } from './speech-packs.mjs'
 import { startPrivateBridge } from './private-bridge.mjs'
 import { createLocalModelObserver, createStateObserver } from './state-observer.mjs'
 import { createLocalDecisionScheduler, createScheduledDecider, isSameLocalService } from './local-decision-scheduler.mjs'
@@ -4086,8 +4086,6 @@ function permissionHandlers() {
 
 async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
   const args = [join(root, 'tools', 'voice-install.mjs'), '--pack', pack]
-  if (resume !== false) args.push('--resume')
-  if (typeof sourceId === 'string' && sourceId.trim()) args.push('--source', sourceId.trim())
   const offline = mode === 'offline'
   if (offline) {
     const picked = await dialog.showOpenDialog(win, {
@@ -4098,9 +4096,12 @@ async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
     const archive = picked.filePaths[0]
     if (!/\.tar\.bz2$/i.test(archive)) throw Error('请选择 .tar.bz2 格式的离线语音包归档')
     args.push('--archive', archive, '--offline-only')
+  } else {
+    if (resume !== false) args.push('--resume')
+    if (typeof sourceId === 'string' && sourceId.trim()) args.push('--source', sourceId.trim())
   }
   const useMirrors = mode === 'mirrors'
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', SKYDIVE_VOICE_INSTALL_IPC: '1' }
   if (useMirrors && !base.customVoiceSource) env.SKYDIVE_GITHUB_MIRRORS = 'auto'
   const download = promisify(execFile)(process.execPath, args, {
     env,
@@ -4110,16 +4111,16 @@ async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
   })
   installingChild = download.child
   createInterface({ input: download.child.stdout }).on('line', (line) => {
-    const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
+    const match = /^progress (\d+) (\d+)$/.exec(line)
     if (match) {
-      voiceProgress = match[1]
+      voiceProgress = { received: Number(match[1]), total: Number(match[2]) }
       send('voiceProgress', voiceProgress)
     }
   })
   try {
     await download
   } catch (error) {
-    if (error.killed || error.signal === 'SIGTERM') {
+    if (error.code === 3) {
       return { voice: false, canceled: true }
     }
     if (offline) {
@@ -4510,13 +4511,11 @@ function register() {
         }
         case 'probeVoiceSources': {
           const pack = parseSpeechPackId(data?.pack ?? speechPack ?? DEFAULT_SPEECH_PACK) || DEFAULT_SPEECH_PACK
-          return await resolveVoiceSources({ pack })
+          return await probeSpeechPackSources(pack)
         }
         case 'cancelVoiceInstall': {
-          if (!installingChild) return { cancelled: false }
-          try {
-            installingChild.kill('SIGTERM')
-          } catch {}
+          if (!installingChild || voiceProgress === null) return { cancelled: false }
+          installingChild.stdin.end()
           return { cancelled: true }
         }
         case 'openPractice':
