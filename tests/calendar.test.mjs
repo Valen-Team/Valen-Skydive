@@ -958,6 +958,53 @@ test(
   },
 )
 
+test('correcting a rejected date before Save uses the corrected date on the first click', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux',
+    provider: { available: false },
+    saveFile: async (payload) => {
+      saved.push(payload.draft)
+      return { canceled: false, filePath: 'x.ics' }
+    },
+    now: () => new Date('2026-05-10T02:00:00Z'),
+    timeZone: 'UTC',
+  })
+  await page.exposeFunction('calendarCall', (data) => session.request(data))
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: `${source}\nopenCalendarPreview((op, data) => window.calendarCall(data), { selection: 'Sync tomorrow 10:00 - 11:00' })`,
+  })
+  const field = (name) => page.locator(`[data-field="${name}"]`)
+  const errors = page.locator('[data-testid="errors"]')
+  await field('startDate').waitFor()
+
+  // Blurring an incomplete date rejects it, but fixing that field resolves the error.
+  await field('startDate').fill('')
+  await field('location').focus()
+  await errors.waitFor({ state: 'visible' })
+  assert.match(await errors.textContent(), /incomplete/)
+  assert.equal(await field('startDate').inputValue(), '2026-05-11')
+
+  await field('startDate').fill('2026-05-10')
+  await field('location').focus()
+  await errors.waitFor({ state: 'hidden', timeout: 5000 })
+  assert.equal(await field('startDate').inputValue(), '2026-05-10')
+  await page.locator('[data-action="commit-ics"]').click()
+  await page.locator('[data-testid="notice"]').waitFor({ state: 'visible', timeout: 5000 })
+  assert.equal(saved.length, 1, 'the corrected date must save on the first click')
+  assert.equal(saved[0].startDate, '2026-05-10')
+  assert.equal(await errors.count(), 0)
+})
+
 test('a confirmation covers only the attendees on screen', { skip: !chromiumPath ? 'No local Chromium binary found' : false }, async (t) => {
   const { chromium } = await import('playwright-core')
   const browser = await chromium.launch({ executablePath: chromiumPath })

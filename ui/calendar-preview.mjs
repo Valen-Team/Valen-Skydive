@@ -90,9 +90,9 @@ export function mountCalendarPreview(root, callbacks = {}) {
 
   let disposed = false
   let busy = false
-  // Edits still on their way to the draft, and whether one was not applied since the last Save.
+  // Edits still on their way to the draft, and fields not applied since the last Save.
   let pending = Promise.resolve()
-  let unapplied = false
+  const unapplied = new Map()
   // A render between pointerdown and click would remove the button being clicked.
   let held = null
   let renderHeld = false
@@ -146,7 +146,7 @@ export function mountCalendarPreview(root, callbacks = {}) {
     // Edits and status checks leave the form usable, so typing goes on in the next field.
     const lock = !['update', 'status'].includes(action) || 'activeIndex' in data
     if (lock) busy = true
-    if (!unapplied) state.error = ''
+    if (!unapplied.size) state.error = ''
     if (lock) render()
     try {
       const res = await call('calendar', { action, ...data })
@@ -210,8 +210,13 @@ export function mountCalendarPreview(root, callbacks = {}) {
 
   async function applyPatch(patch, extra) {
     const res = await dispatch('update', { patch, ...extra })
-    if (!res) unapplied = true
+    const fields = Object.keys(patch || extra)
+    if (!res) {
+      for (const field of fields) unapplied.set(field, state.error)
+    }
     if (res && !disposed) {
+      for (const field of fields) unapplied.delete(field)
+      state.error = [...unapplied.values()].at(-1) || ''
       const prevKind = state.draft?.kind
       applyPreview(res)
       if (patch?.kind && patch.kind !== prevKind) {
@@ -255,8 +260,8 @@ export function mountCalendarPreview(root, callbacks = {}) {
     } while (last !== pending || isEdited(doc.activeElement))
     if (disposed || busy) return null
     const draft = state.draft
-    if (unapplied || !draft || draft.errors?.length || inviteBlocked()) {
-      unapplied = false
+    if (unapplied.size || !draft || draft.errors?.length || inviteBlocked()) {
+      unapplied.clear()
       render()
       return null
     }
@@ -374,8 +379,12 @@ export function mountCalendarPreview(root, callbacks = {}) {
       void patchDraft({ [field]: input.value })
       return
     }
-    unapplied = true
-    state.error = t.incompleteDate
+    // Order a locally rejected edit with asynchronous updates to the same field.
+    pending = pending.then(() => {
+      unapplied.set(field, t.incompleteDate)
+      state.error = t.incompleteDate
+      if (!disposed) render()
+    })
     input.value = state.draft?.[field] || ''
     shown.set(input, { field, value: input.value })
     renderHeld = true
