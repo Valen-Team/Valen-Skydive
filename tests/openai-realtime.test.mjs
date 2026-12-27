@@ -1279,35 +1279,42 @@ for (const doneOrder of ['obsolete first', 'current first']) {
   })
 }
 
-test('a stale tool reply arriving during the current response is rejected once without retiring that response', async (t) => {
-  const { live, conn, click, result, proposals, transcripts, request: first } = await requestedFollowUp(t)
-  const errors = []
-  live.handlers.onError = reason => errors.push(reason)
-  transcribe(conn, 'item_next', 'Click Save.')
-  click('save')
-  assert.equal((await result('save')).reason, 'mock_review')
-  const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
-  const current = { id: 'resp_current', metadata: next.response.metadata }
-  const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
-  const obsolete = { id: 'resp_obsolete', metadata: first.response.metadata }
-  const item = { id: 'fc_obsolete', call_id: 'call_obsolete', type: 'function_call', status: 'completed',
-    name: LIVE_TOOL_NAME, arguments: JSON.stringify({ frameId, goal: 'Click Save', actions: [{ name: 'click', x: 700, y: 500 }] }) }
-  const done = { type: 'response.done', response: { id: obsolete.id, status: 'completed', output: [item] } }
-  conn.sendJson({ type: 'response.created', response: current })
-  conn.sendJson({ type: 'response.created', response: obsolete })
-  conn.sendJson(done)
-  conn.sendJson(done)
-  conn.sendJson({ type: 'response.done', response: { ...current, status: 'failed' } })
-  conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'tool replay barrier' })
-  await waitUntil(() => transcripts.includes('tool replay barrier'))
-  const rejected = await result(item.call_id).catch(() => null)
-  assert.equal(rejected?.reason, 'read_only_follow_up')
-  assert.equal(rejected?.executed, false)
-  assert.equal(conn.received.filter(m => m.item?.call_id === item.call_id).length, 1)
-  assert.deepEqual(proposals, ['original', 'save'])
-  assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
-  assert.equal(live.responseActive, false)
-})
+for (const createdOrder of ['stale first', 'current first']) {
+  for (const doneOrder of ['stale done first', 'current done first']) {
+    test(`a stale tool reply is rejected once without retiring the current response — ${createdOrder}, ${doneOrder}`, async (t) => {
+      const { live, conn, click, result, proposals, transcripts, request: first } = await requestedFollowUp(t)
+      const errors = []
+      live.handlers.onError = reason => errors.push(reason)
+      transcribe(conn, 'item_next', 'Click Save.')
+      click('save')
+      assert.equal((await result('save')).reason, 'mock_review')
+      const next = await conn.waitForMessage((m) => m.type === 'response.create' && m !== first)
+      const current = { id: 'resp_current', metadata: next.response.metadata }
+      const { frameId } = live.sendFrame(SAMPLE_JPEG, { force: true })
+      const obsolete = { id: 'resp_obsolete', metadata: first.response.metadata }
+      const item = { id: 'fc_obsolete', call_id: 'call_obsolete', type: 'function_call', status: 'completed',
+        name: LIVE_TOOL_NAME, arguments: JSON.stringify({ frameId, goal: 'Click Save', actions: [{ name: 'click', x: 700, y: 500 }] }) }
+      const done = { type: 'response.done', response: { id: obsolete.id, status: 'completed', output: [item] } }
+      assert.equal(live.responseActive, false)
+      for (const response of createdOrder === 'stale first' ? [obsolete, current] : [current, obsolete]) {
+        conn.sendJson({ type: 'response.created', response })
+      }
+      const currentDone = { type: 'response.done', response: { ...current, status: 'failed' } }
+      for (const event of doneOrder === 'stale done first' ? [done, done, currentDone] : [currentDone, done, done]) {
+        conn.sendJson(event)
+      }
+      conn.sendJson({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'tool replay barrier' })
+      await waitUntil(() => transcripts.includes('tool replay barrier'))
+      const rejected = await result(item.call_id).catch(() => null)
+      assert.equal(rejected?.reason, 'read_only_follow_up')
+      assert.equal(rejected?.executed, false)
+      assert.equal(conn.received.filter(m => m.item?.call_id === item.call_id).length, 1)
+      assert.deepEqual(proposals, ['original', 'save'])
+      assert.deepEqual(errors, ['OpenAI Realtime 未能生成回复，请重试'])
+      assert.equal(live.responseActive, false)
+    })
+  }
+}
 
 test('OpenAI ignores an obsolete tool reply without retiring the current request', async (t) => {
   const { conn, click, result, proposals, request: first } = await requestedFollowUp(t)

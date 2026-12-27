@@ -1012,6 +1012,12 @@ export class OpenAiRealtimeSession {
         this.#rememberCancelledResponse(responseId)
         return
       }
+      // The obsolete response can also arrive first. Keep its terminal tool
+      // acknowledgement independent of the new active response.
+      if (this.responseActive && this.#responseSuperseded && this.activeResponseId) {
+        this.#ignoredFollowUpIds.add(this.activeResponseId)
+        this.#rememberCancelledResponse(this.activeResponseId)
+      }
       this.activeResponseId = responseId
       this.#responseSuperseded = staleFollowUp
       // Transcription may finish after response.created. Only the matching
