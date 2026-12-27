@@ -1,4 +1,4 @@
-import { lang } from './language.mjs'
+import { lang, t } from './language.mjs'
 import {
   actionBeat,
   classifyReceipt,
@@ -9,7 +9,7 @@ import {
   sanitizePauseReason,
   stepOutcomeBucket,
 } from '../src/activity.mjs'
-import { formatDuration, mountActivityDrawer, summarizeStepCounts } from './activity.mjs'
+import { byLocale as pickByLocale, formatDuration, mountActivityDrawer, summarizeStepCounts } from './activity.mjs'
 
 const STYLE_ID = 'skydive-progress-bubble-style'
 
@@ -254,12 +254,6 @@ export const PROGRESS_BUBBLE_CSS = `
 }
 `
 
-const pickByLocale = (locale, enText, zhText, esText = enText) => {
-  if (locale === 'zh') return zhText
-  if (locale === 'es') return esText
-  return enText
-}
-
 function sanitizeHistoryList(source) {
   if (!Array.isArray(source)) return []
   return source.map((item, index) => {
@@ -347,7 +341,8 @@ export function normalizeProgressState(input, options = {}) {
   const retryAttempt = Math.max(0, Number(snap.retryAttempt) || (retrying ? Math.max(1, retryCount) : 0))
 
   const budgetObj = snap.budget && typeof snap.budget === 'object' ? snap.budget : null
-  const budgetText = budgetObj?.summary ?? (typeof snap.budget === 'string' ? snap.budget : '') ?? report?.budget ?? ''
+  const budgetSummary = budgetObj?.summary ?? (typeof snap.budget === 'string' ? snap.budget : '') ?? report?.budget ?? ''
+  const budgetText = budgetSummary.replace('无法估算', pickByLocale(locale, 'no estimate', '无法估算', 'sin estimación'))
   const budgetWarned = Boolean(budgetObj?.warned)
   const budgetBlocked = Boolean(budgetObj?.blocked)
 
@@ -355,7 +350,7 @@ export function normalizeProgressState(input, options = {}) {
   const pauseReason = paused
     ? sanitizePauseReason(snap.pauseReason ?? (budgetBlocked ? 'budget' : input.pauseReason ?? input.text ?? 'paused'))
     : null
-  const pauseReasonText = pauseReason ? snap.pauseReasonText || pauseReasonLabel(pauseReason, locale) : ''
+  const pauseReasonText = pauseReason ? pauseReasonLabel(pauseReason, locale) : ''
 
   const nextStep =
     sanitizeNextStep(snap.nextStep ?? input.nextStep) ??
@@ -368,14 +363,18 @@ export function normalizeProgressState(input, options = {}) {
       : phase === 'review'
         ? (kind ? sanitizeActionKind(kind) : 'confirm-review')
         : null)
-  const nextStepText = nextStep ? snap.nextStepText || nextStepLabel(nextStep, locale) : ''
+  const nextStepText = nextStep ? nextStepLabel(nextStep, locale) : ''
+
+  // The session adds the budget to a finished task's text. The card shows it on its own.
+  let text = input.text ?? snap.receipt?.shortText ?? ''
+  if (budgetSummary && text.endsWith(' · ' + budgetSummary)) text = text.slice(0, -budgetSummary.length - 3)
 
   const receipt =
     snap.receipt && typeof snap.receipt === 'object' && input.text === undefined && input.answer === undefined
       ? snap.receipt
       : classifyReceipt({
           phase,
-          text: input.text ?? snap.receipt?.shortText ?? '',
+          text,
           actions: stepCount,
           timeline: history,
           followUp: Boolean(input.followUp),
@@ -386,15 +385,11 @@ export function normalizeProgressState(input, options = {}) {
           dryRun: Boolean(input.dryRun),
           recovery: input.recovery ?? null,
           lang: locale,
+          ...(locale === lang && { translate: t }),
         })
 
-  const beat =
-    snap.beat ||
-    actionBeat(phase, kind, {
-      retrying,
-      retryAttempt,
-      lang: locale,
-    })
+  // The session does not know the interface language, so its codes are labeled here.
+  const beat = actionBeat(phase, kind, { retrying, retryAttempt, lang: locale })
 
   const actionText = active
     ? beat
@@ -723,7 +718,7 @@ export function mountProgressBubble(root, callbacks = {}) {
     nextStepEl.hidden = !next.nextStepText
     nextStepEl.textContent = next.nextStepText
       ? pickByLocale(locale, 'Next: ', '下一步：', 'Siguiente: ') +
-        next.nextStepText.replace(/^下一步：|^Next:\s*|^Siguiente:\s*/, '')
+        next.nextStepText.replace(/^下一步：|^Next:\s*|^Siguiente:\s*|^Próxima etapa:\s*/, '')
       : ''
 
     const showUnverifiedNote = next.receipt.unverified && (next.phase === 'done' || next.paused)
