@@ -133,6 +133,28 @@ class WordDocumentToolTests(unittest.TestCase):
         self.assertFalse(out.exists())
         self.assertEqual(_sha256(source), original)
 
+    def test_inspect_handles_deep_nested_inline_xml_without_recursion(self) -> None:
+        base = self.tmp_dir / "nested-base.docx"
+        word.run("report", [], base, {"title": "Fixture"})
+        parts = _zip_parts(base)
+        depth = 1200
+        parts["word/document.xml"] = (
+            f'<w:document xmlns:w="{word.W_NS}"><w:body><w:p>'
+            + "<w:sdt><w:sdtContent>" * depth
+            + "<w:r><w:t>Nested text</w:t></w:r>"
+            + "</w:sdtContent></w:sdt>" * depth
+            + "</w:p><w:sectPr/></w:body></w:document>"
+        ).encode()
+        source = self.tmp_dir / "nested.docx"
+        with zipfile.ZipFile(source, "w") as archive:
+            for name, contents in parts.items():
+                archive.writestr(name, contents)
+        original = _sha256(source)
+        paragraph = word.run("inspect", [source], None, {})["preview"]["paragraphs"][0]
+        self.assertEqual(paragraph["text"], "Nested text")
+        self.assertFalse(paragraph["plainEditable"])
+        self.assertEqual(_sha256(source), original)
+
     def test_report_onto_template_includes_subtitle_before_metadata_and_summary(self) -> None:
         source = self.tmp_dir / "template.docx"
         word.run("report", [], source, {"title": "Template", "headerText": "Keep header"})

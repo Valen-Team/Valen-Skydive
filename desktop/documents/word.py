@@ -421,18 +421,16 @@ def _p_text(p: ET.Element) -> str:
     parts: list[str] = []
     separators = {w("tab"): "\t", w("br"): "\n", w("cr"): "\n"}
 
-    def collect(node: ET.Element) -> None:
+    stack = [(p, None)]
+    while stack:
+        node, parent_tag = stack.pop()
         if node.tag == W_T:
             parts.append(node.text or "")
-            return
-        for child in node:
-            # Only inline run elements are visible separators, not tab stops in w:pPr.
-            if node.tag == W_R and child.tag in separators:
-                parts.append(separators[child.tag])
-            else:
-                collect(child)
-
-    collect(p)
+        elif parent_tag == W_R and node.tag in separators:
+            # A tab stop in w:pPr is not a visible separator.
+            parts.append(separators[node.tag])
+        else:
+            stack.extend((child, node.tag) for child in reversed(node))
     return "".join(parts)
 
 
