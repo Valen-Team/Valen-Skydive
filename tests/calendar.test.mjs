@@ -1559,3 +1559,59 @@ test('an empty clock or rejected date cannot be saved by clicking again before r
   assert.equal(saved.length, 1)
   assert.deepEqual([saved[0].startDate, saved[0].endDate, saved[0].startTime], ['2026-05-10', '2026-05-10', '10:30'])
 })
+
+test('editing the title preserves the UTC end of a duration across the autumn overlap', async () => {
+  const { text, now, timeZone } = dstFixtures.fallBackCross
+  const session = createCalendarSession({ platform: 'linux', provider: { available: false }, timeZone, now: () => new Date(now) })
+  const before = await session.request({ action: 'extract', text })
+  const edited = await session.request({ action: 'update', patch: { title: 'Updated backup' } })
+  assert.equal(before.draft.endIso, '2026-11-01T06:30:00.000Z')
+  assert.equal(edited.draft.endIso, before.draft.endIso)
+  assert.equal(edited.draft.startIso, before.draft.startIso)
+  assert.match(edited.ics, /DTEND:20261101T063000Z/)
+  const earlier = await session.request({ action: 'update', patch: { endDstDisambiguation: 'earlier' } })
+  assert.equal(earlier.draft.endIso, '2026-11-01T05:30:00.000Z')
+  assert.equal(earlier.draft.startIso, before.draft.startIso)
+})
+
+test('repeated end times expose independent offset choices without changing the start', () => {
+  for (const [timeZone, startDate, startTime, endTime, difference] of [
+    ['America/New_York', '2026-11-01', '01:00', '01:30', 60],
+    ['Europe/Berlin', '2026-10-25', '01:30', '02:30', 60],
+    ['Australia/Lord_Howe', '2026-04-05', '01:00', '01:45', 30],
+  ]) {
+    const first = normalizeCalendarDraft({ title: 'Fixture', timeZone, startDate, startTime, endTime })
+    assert.ok(first.warnings.some(w => w.code === 'dst-ambiguous' && /End time/.test(w.message)), timeZone)
+    const second = normalizeCalendarDraft({ ...first, endDstDisambiguation: 'later' })
+    assert.deepEqual(second.errors, [])
+    assert.equal(second.startIso, first.startIso)
+    assert.equal(Date.parse(second.endIso) - Date.parse(first.endIso), difference * 60000)
+    assert.deepEqual(second.endDstAlternatives.map(a => a.iso), [first.endIso, second.endIso])
+  }
+})
+
+test('exact and spring-forward end times do not acquire autumn offset choices', () => {
+  const exact = normalizeCalendarDraft({
+    title: 'Fixture', timeZone: 'America/Sao_Paulo', startDate: '2026-11-01', startTime: '00:30', endTime: '01:30',
+  })
+  assert.equal(exact.endIso, '2026-11-01T04:30:00.000Z')
+  assert.equal(exact.endDstAlternatives, undefined)
+  const gap = normalizeCalendarDraft({
+    title: 'Fixture', timeZone: 'America/New_York', startDate: '2026-03-08', startTime: '01:00', endTime: '02:30',
+  })
+  assert.equal(gap.endTime, '03:30')
+  assert.ok(gap.warnings.some(w => w.code === 'dst-gap'))
+  assert.equal(gap.endDstAlternatives, undefined)
+})
+
+test('calendar preview can select the other end offset and save that occurrence', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async t => {
+  const { page, field, saved, save } = await mountPreviewInChromium(t, { selection: dstFixtures.fallBackCross.text })
+  assert.equal(await field('endDstDisambiguation').inputValue({ timeout: 3000 }), 'later')
+  assert.equal(await field('dstDisambiguation').count(), 0)
+  await field('endDstDisambiguation').selectOption('earlier')
+  await save.click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="notice"]')?.textContent)
+  assert.equal(saved[0].endIso, '2026-11-01T05:30:00.000Z')
+})

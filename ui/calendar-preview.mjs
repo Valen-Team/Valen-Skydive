@@ -561,17 +561,22 @@ export function mountCalendarPreview(root, callbacks = {}) {
     onEdit(tzInput, 'timeZone', draft.timeZone || '')
     addField(grid, t.timeZone, tzInput)
 
-    if (draft.dstStatus === 'ambiguous' && draft.dstAlternatives?.length >= 2) {
-      const dstSel = el('select', { 'data-field': 'dstDisambiguation', disabled: formLocked() })
-      for (const alt of draft.dstAlternatives) {
-        const label = `${alt.choice === 'earlier' ? t.dstEarlier : t.dstLater} (${alt.offsetLabel})`
-        const opt = el('option', { value: alt.choice }, label)
-        if (draft.dstDisambiguation === alt.choice) opt.selected = true
+    function addDstChoice(field, alternatives, label) {
+      if (!alternatives?.length) return
+      const dstSel = el('select', { 'data-field': field, disabled: formLocked() })
+      for (const alt of alternatives) {
+        const text = `${alt.choice === 'earlier' ? t.dstEarlier : t.dstLater} (${alt.offsetLabel})`
+        const opt = el('option', { value: alt.choice }, text)
+        if (draft[field] === alt.choice) opt.selected = true
         dstSel.appendChild(opt)
       }
-      on(dstSel, 'change', () => { void patchDraft({ dstDisambiguation: dstSel.value }) })
-      addField(grid, t.dstChoice, dstSel)
+      on(dstSel, 'change', () => { void patchDraft({ [field]: dstSel.value }) })
+      addField(grid, `${label}: ${t.dstChoice}`, dstSel)
     }
+    if (draft.dstStatus === 'ambiguous') {
+      addDstChoice('dstDisambiguation', draft.dstAlternatives, draft.kind === 'reminder' ? t.dueTime : t.startTime)
+    }
+    addDstChoice('endDstDisambiguation', draft.endDstAlternatives, t.endTime)
 
     const locInput = el('input', { type: 'text', value: draft.location || '', disabled: formLocked(), 'data-field': 'location' })
     onEdit(locInput, 'location', draft.location || '')
