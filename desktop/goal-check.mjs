@@ -19,10 +19,16 @@ const leavesUnsaved =
   /\b(?:unsaved|without saving|do not save|don['’]t save|skip (?:the )?sav(?:e|ing))\b|(?:不(?:要|用|必)?|(?:^|先|请|暂时|[，。；,;\s])别|无需|取消)保存|保持未保存/i
 // Only explicit save instructions qualify. In particular, Spanish "guarda"
 // can mean "keep"; its object (or a named Save control) matters.
-const localSaveIntent =
-  /(?:^|[\s,;])(?:salve|salva|salvar|guarda|guarde|guardar)\s+(?:(?:o|a|os|as|el|la|los|las|este|esse|esta|essa|estos|estas)\s+)?(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b|(?:^|[\s,;])(?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*(?:salvar|guardar)\b/i
+const localSaveAction =
+  /^(?:(?:salve|salva|salvar|guarda|guarde|guardar)\s+(?:(?:o|a|os|as|el|la|los|las|este|esse|esta|essa|estos|estas)\s+)?(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b|(?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*(?:salvar|guardar)\b)/i
+function localSaveIntent(text) {
+  // A procedural clause can request a save. "Explain how to save the
+  // draft" merely mentions that action and must not create a requirement.
+  return text.split(/[.!?;,]|\s+(?:e|y|então|luego|depois|después)\s+/i).some((clause) =>
+    localSaveAction.test(clause.trim().replace(/^(?:por favor|favor de|quero|quiero|deseo)\s+/i, '')))
+}
 const localUnsavedIntent =
-  /\b(?:não\s+(?:(?:quero|desejo|pretendo)\s+)?(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:quiero|deseo)\s+)?(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
+  /\b(?:não\s+(?:(?:quero|desejo|pretendo|precisa(?:mos)?|preciso|é necessário|é preciso)\s+)?(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:quiero|deseo|necesito|hace falta|es necesario)\s+)?(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
 const saveControl = /^(?:save\b|salvar\b|guardar\b|保存)/i
 const savedStatus = /\bsaved\b|\breceipt (?:#|[A-Z]+-)?\d+\b|已保存|保存成功/i
 // Match a positive status line, not an incidental adjective inside a
@@ -63,7 +69,7 @@ export function requiresSave(goal) {
         (_, action, ...labels) => action + labels.slice(0, 4).find(Boolean))
     const local = maskQuotedSpans(text).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
     if (leavesUnsaved.test(request) || localUnsavedIntent.test(local)) return false
-    if (asksToSave.test(request) || localSaveIntent.test(local)) return true
+    if (asksToSave.test(request) || localSaveIntent(local)) return true
   }
   return false
 }

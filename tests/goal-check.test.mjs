@@ -478,14 +478,16 @@ test('PT and ES save requests wait for both a save action and a new visible rece
 })
 
 test('save intent follows localized revisions, not quoted text or unrelated phrases', () => {
-  for (const revision of ['Não quero salvar o rascunho.', 'No quiero guardar el borrador.', 'Não salve o rascunho.', 'No guardes el borrador.', 'Sem salvar.', 'Sin guardar.', 'Não clique em salvar.', 'No hagas clic en guardar.']) {
+  for (const revision of [
+    'Não precisa salvar o rascunho.', 'No hace falta guardar el borrador.', 'No es necesario guardar el borrador.',
+    'Não quero salvar o rascunho.', 'No quiero guardar el borrador.', 'Não salve o rascunho.', 'No guardes el borrador.', 'Sem salvar.', 'Sin guardar.', 'Não clique em salvar.', 'No hagas clic en guardar.']) {
     assert.equal(requiresSave({ originalRequest: 'Click Save draft.', revisions: [revision] }), false, revision)
   }
   for (const revision of ['Salve o rascunho.', 'Guarda el borrador.', 'Clique em “Salvar”.', 'Haz clic en «Guardar».']) {
     assert.equal(requiresSave({ originalRequest: 'Do not save.', revisions: [revision] }), true, revision)
   }
   assert.equal(requiresSave({ originalRequest: 'Guarda el borrador.', revisions: ['Escribe “no guardes el borrador”.'] }), true)
-  for (const literal of ['Digite “salve o rascunho”.', 'Escribe «guarda el borrador».', 'Guarda silencio.', 'Mude a cor da guarda.']) {
+  for (const literal of ['Digite “salve o rascunho”.', 'Escribe «guarda el borrador».', 'Guarda silencio.', 'Mude a cor da guarda.', 'O guia explica como salvar o rascunho.', 'Explica cómo guardar el borrador.']) {
     assert.equal(requiresSave(literal), false, literal)
   }
   assert.equal(requiresSave('Fill in the form and save the draft.'), true)
