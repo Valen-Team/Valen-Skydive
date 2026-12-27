@@ -6,6 +6,21 @@ import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
 import { clientCommand, registration } from '../desktop/mcp-clients.mjs'
 import { createMcpServer } from '../desktop/mcp.mjs'
+import { detectAppRuntime } from '../desktop/updater.mjs'
+
+test('installed Mac runtime recognizes the Electron launcher without enabling source-mode MCP registration', () => {
+  const bundle = '/Applications/Open Skydive.app'
+  const runtime = {
+    platform: 'darwin',
+    resourcesPath: bundle + '/Contents/Resources',
+    execPath: bundle + '/Contents/MacOS/Electron',
+  }
+  const root = join(runtime.resourcesPath, 'app')
+  assert.deepEqual(detectAppRuntime(root, false, runtime), { isPackaged: true, macBundle: bundle })
+  assert.equal(detectAppRuntime(root, false, { ...runtime, defaultApp: true }).isPackaged, false)
+  assert.equal(detectAppRuntime('/src', false, runtime).isPackaged, false)
+  assert.deepEqual(detectAppRuntime(root, true, { platform: 'win32' }), { isPackaged: true, macBundle: null })
+})
 
 test('a mounted AppImage registers its stable launcher', () => {
   const env = { APPDIR: '/tmp/mount', APPIMAGE: '/apps/Open Skydive.AppImage' }

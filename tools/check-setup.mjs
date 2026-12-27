@@ -9,11 +9,15 @@ const profile = await mkdtemp(join(tmpdir(), 'open-skydive-connect-'))
 const exe = process.env.SKYDIVE_TEST_EXECUTABLE
 const flags = [
   '--user-data-dir=' + profile,
+  '--lang=en-US',
   '--disable-gpu',
   '--disable-dev-shm-usage',
   '--use-fake-device-for-media-stream',
 ]
-// Tests never need access to a real macOS Keychain.
+// Tests exercise the connection flow in English; localized copy has separate tests.
+const localeEnv = process.platform === 'linux' ? { LANG: 'C', LC_ALL: 'C', LANGUAGE: 'en_US:en' } : {}
+// Tests never need access to a real macOS Keychain or Linux secret service.
+if (process.platform === 'linux') flags.push('--password-store=basic')
 if (process.platform === 'darwin') flags.push('--use-mock-keychain')
 if (process.env.SKYDIVE_TEST_NO_SANDBOX === '1') flags.push('--no-sandbox')
 const CLEAN_ENV = {
@@ -51,10 +55,28 @@ const CLEAN_ENV = {
   TYPESAFE_API_KEY: '',
   JEV_API_KEY: '',
 }
+async function assertRememberToggle(page, expectedCapability) {
+  const connection = (await page.evaluate(() => window.sky.call('boot'))).connection
+  if (expectedCapability !== undefined) assert.equal(connection.canPersist, expectedCapability)
+  const persist = page.locator('#persist')
+  assert.equal(await persist.isEnabled(), connection.canPersist)
+  assert.equal(await persist.isChecked(), false)
+  // Changing the remember choice must not invalidate the explicitly confirmed endpoint.
+  if (connection.canPersist) {
+    await persist.check()
+    assert(await page.locator('#testConnection').isEnabled())
+    assert(await page.locator('#saveConnection').isEnabled())
+    await persist.uncheck()
+  }
+  assert(await page.locator('#testConnection').isEnabled())
+  assert(await page.locator('#saveConnection').isEnabled())
+  return connection
+}
+
 let app
 try {
   const launch = (env = {}) => _electron.launch({
-    env: { ...process.env, ...CLEAN_ENV, ...env },
+    env: { ...process.env, ...localeEnv, ...CLEAN_ENV, ...env },
     executablePath: exe || createRequire(import.meta.url)('electron'),
     args: exe ? flags : [...flags, '.'],
     timeout: 30000,
@@ -67,6 +89,7 @@ try {
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
   await p.waitForSelector('body[data-ready=yes]')
+  assert.equal(await p.locator('html').getAttribute('lang'), 'en')
   assert(await $('launch').isVisible())
   const mac = process.platform === 'darwin'
   if (mac) {
@@ -482,10 +505,17 @@ try {
     assert(await $('testConnection').isEnabled())
     assert(await $('saveConnection').isEnabled())
     await $('modelId').fill('custom-vision-2')
-    await $('persist').check()
-    assert(await $('testConnection').isEnabled())
-    assert(await $('saveConnection').isEnabled())
-    await $('persist').uncheck()
+    const connection = await assertRememberToggle(p, process.platform === 'linux' ? false : undefined)
+    if (!connection.canPersist) {
+      // A disabled checkbox is not the only guard: direct IPC must refuse persistence too.
+      const denied = await p.evaluate(() => window.sky.call('saveConnection', {
+        provider: 'proxy', baseUrl: 'https://custom.invalid/v1', model: 'custom-vision-2',
+        protocol: 'responses', token: 'sk-proxy-first-key', persist: true,
+      }))
+      assert.match(denied.error, /Secure storage is unavailable/i)
+      assert.deepEqual((await boot()).connection, connection)
+      assert(!(await readdir(profile)).includes('connection.json'))
+    }
     await $('apiKey').fill('sk-proxy-second-key')
     assert(await $('testConnection').isDisabled())
     assert(await $('saveConnection').isDisabled())
@@ -741,6 +771,45 @@ try {
   await cloud.locator('#launchSettings').click()
   await cloud.locator('#settings').waitFor()
   assert.match(await cloud.locator('#notice').innerText(), /Ollama Cloud/)
+  if (process.platform === 'linux') {
+    // The basic backend above verifies the unavailable path. Simulate only the
+    // capabilities of a secure backend for the enabled toggle, never real encryption.
+    await app.evaluate(({ safeStorage }) => {
+      const names = ['isEncryptionAvailable', 'getSelectedStorageBackend', 'encryptString', 'decryptString']
+      globalThis.testStorageMethods = Object.fromEntries(names.map((name) => [name, safeStorage[name]]))
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+      globalThis.testStorageCalls = 0
+      safeStorage.encryptString = safeStorage.decryptString = () => {
+        globalThis.testStorageCalls++
+        throw Error('Setup flow must not access a real keyring or persist credentials')
+      }
+    })
+    try {
+      cloud.setDefaultTimeout(6500)
+      await cloud.reload()
+      await cloud.waitForSelector('body[data-ready=yes]')
+      assert.equal(await cloud.locator('html').getAttribute('lang'), 'en')
+      await cloud.locator('#launchSettings').click()
+      await cloud.locator('#settings').waitFor()
+      if (!(await cloud.locator('#provider').isVisible())) await cloud.locator('#modelHelp summary').click()
+      await cloud.locator('#provider').selectOption('proxy')
+      await cloud.locator('#apiProtocol').selectOption('responses')
+      await cloud.locator('#baseUrl').fill('https://custom.invalid/v1')
+      await cloud.locator('#modelId').fill('custom-vision')
+      await cloud.locator('#apiKey').fill('sk-secure-toggle-fixture')
+      await cloud.locator('#providerKeyDetect').locator('button').last().click()
+      await assertRememberToggle(cloud, true)
+      assert.equal(await app.evaluate(() => globalThis.testStorageCalls), 0)
+      assert(!(await readdir(profile)).includes('connection.json'))
+    } finally {
+      await app.evaluate(({ safeStorage }) => {
+        Object.assign(safeStorage, globalThis.testStorageMethods)
+        delete globalThis.testStorageMethods
+        delete globalThis.testStorageCalls
+      })
+    }
+  }
   console.log('Session-only setup, URL validation, model consent, secret isolation and restore passed')
 } finally {
   await app?.close()

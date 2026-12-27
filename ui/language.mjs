@@ -304,8 +304,8 @@ const translations = {
     'Downloads and imports are verified with SHA-256. Codex saves your sign-in on this device and other apps may use it. “This session only” applies only to the Open Skydive connection.',
   '本机 Codex CLI 会读取现有配置并保存 ChatGPT 登录状态，即使不记住连接也会保留登录。执行任务时会向 OpenAI 发送指令、近期操作和所选屏幕的截图。':
     'The local Codex CLI reads its configuration and saves your ChatGPT sign-in even if you leave Remember unchecked. Tasks send instructions, recent actions and screenshots of the selected display to OpenAI.',
-  '登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？':
-    'Signing in updates the shared Codex account on this device and may affect your terminal and other apps. You stay signed in even if you select “This session only” or cancel the connection switch. Continue signing in?',
+  '登录会更新本机 Codex 的共享账号，可能影响终端和其他应用。如果原有 Codex 配置无法使用，则只登录本应用。即使选择“仅本次”或取消切换，登录状态仍会保留。继续登录吗？':
+    'Signing in updates the shared Codex account on this device and may affect your terminal and other apps. If your Codex config can’t be used here, you sign in to this app only. You stay signed in even if you select “This session only” or cancel the connection switch. Continue signing in?',
   '检测到本机已有 ChatGPT 登录状态，是否沿用？':
     'Existing ChatGPT sign-in detected on this machine. Reuse it?',
   '已确认沿用本机 ChatGPT 登录状态。可先测试兼容性，或确认切换到此连接。':
@@ -506,6 +506,8 @@ const translations = {
   'OpenAI Realtime 模型名称无效': 'Invalid OpenAI Realtime model name.',
   'OpenAI Realtime 音色名称无效': 'Invalid OpenAI Realtime voice name.',
   '请先开启 OpenAI Realtime 实时语音连接': 'Start OpenAI Realtime voice first.',
+  'OpenAI Realtime 未能生成回复，请重试': 'OpenAI Realtime could not reply. Try again.',
+  'OpenAI Realtime 未能生成回复，请检查额度后重试': 'OpenAI Realtime could not reply. Check your API quota and try again.',
   '请先开启实时语音连接': 'Start Live Voice first.',
   '纯本地模式下禁止开启云端画面共享，请切换到视觉模式或开启仅标注模式。':
     'Cloud screen sharing is blocked in local-only mode. Switch to vision mode or enable guide-only mode.',
@@ -1639,6 +1641,8 @@ const spanishTranslations = {
   "Invalid OpenAI Realtime model name.": "Nombre de modelo de OpenAI Realtime no válido.",
   "Invalid OpenAI Realtime voice name.": "Nombre de voz de OpenAI Realtime no válido.",
   "Start OpenAI Realtime voice first.": "Inicia primero la voz de OpenAI Realtime.",
+  "OpenAI Realtime could not reply. Try again.": "OpenAI Realtime no pudo responder. Inténtalo de nuevo.",
+  "OpenAI Realtime could not reply. Check your API quota and try again.": "OpenAI Realtime no pudo responder. Revisa el saldo de tu API e inténtalo de nuevo.",
   "Start Live Voice first.": "Inicia primero la voz en vivo.",
   "Gemini Live Voice": "Voz de Gemini Live",
   "Gemini Live voice status": "Estado de voz de Gemini Live",
@@ -2276,7 +2280,7 @@ const spanishTranslations = {
   "Remember this connection in encrypted system storage (unchecked: session only, preserves saved connection)": "Recordar esta conexión en almacenamiento cifrado del sistema (sin marcar: solo esta sesión, conserva la conexión guardada)",
   "Downloads and imports are verified with SHA-256. Codex saves your sign-in on this device and other apps may use it. “This session only” applies only to the Open Skydive connection.": "Las descargas e importaciones se verifican con SHA-256. Codex guarda tu sesión en este dispositivo y otras apps pueden usarla. “Solo esta sesión” aplica solo a la conexión de Open Skydive.",
   "The local Codex CLI reads its configuration and saves your ChatGPT sign-in even if you leave Remember unchecked. Tasks send instructions, recent actions and screenshots of the selected display to OpenAI.": "El CLI local de Codex lee su configuración y guarda tu sesión de ChatGPT aunque dejes Recordar sin marcar. Las tareas envían instrucciones, acciones recientes y capturas de la pantalla elegida a OpenAI.",
-  "Signing in updates the shared Codex account on this device and may affect your terminal and other apps. You stay signed in even if you select “This session only” or cancel the connection switch. Continue signing in?": "Iniciar sesión actualiza la cuenta compartida de Codex en este dispositivo y puede afectar tu terminal y otras apps. La sesión seguirá abierta aunque elijas “Solo esta sesión” o canceles el cambio. ¿Continuar?",
+  "Signing in updates the shared Codex account on this device and may affect your terminal and other apps. If your Codex config can’t be used here, you sign in to this app only. You stay signed in even if you select “This session only” or cancel the connection switch. Continue signing in?": "Iniciar sesión actualiza la cuenta compartida de Codex en este dispositivo y puede afectar tu terminal y otras apps. Si tu configuración de Codex no se puede usar aquí, solo inicias sesión en esta app. La sesión seguirá abierta aunque elijas “Solo esta sesión” o canceles el cambio. ¿Continuar?",
   "Existing ChatGPT sign-in detected on this machine. Reuse it?": "Se detectó una sesión existente de ChatGPT en este equipo. ¿Reutilizarla?",
   "Confirmed reusing existing ChatGPT sign-in. Run a compatibility test or confirm to switch.": "Se confirmó el uso de la sesión existente de ChatGPT. Ejecuta una prueba de compatibilidad o confirma para cambiar.",
   "Signed in with ChatGPT. Run a compatibility test if desired, then confirm to switch or save.": "Sesión iniciada con ChatGPT. Ejecuta una prueba de compatibilidad si lo deseas y luego confirma para cambiar o guardar.",

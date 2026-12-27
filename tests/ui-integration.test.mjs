@@ -160,6 +160,14 @@ test(
       await page.waitForSelector('body[data-ready=yes]', { timeout: 5000 })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
 
+      // The setup trial uses the real local planner and draws only on the practice canvas.
+      await page.locator('#config').click()
+      await page.locator('#setupJourneyBox summary').click()
+      await page.locator('[data-action="offline-trial"]').click()
+      await page.waitForSelector('#setupJourneyHost [data-step-tab="trial"][data-status="completed"]', { state: 'attached', timeout: 4000 })
+      assert.equal(await page.locator('#settings').isHidden(), true)
+      assert.ok(await page.locator('#ink > *').count())
+
       // Offline practice demo still works
       await page.locator('#runDemo').click()
       await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done', null, {
@@ -368,6 +376,7 @@ test(
             if (op === 'appPolicyApps') return [{ stableKey: 'mac:com.bank', platform: 'darwin', displayName: 'BankApp', bundleId: 'com.bank' }]
             if (op === 'preferences') return { global: ['保持简洁'], apps: {}, activeApp: 'Notes', canUndo: false, skipOnce: false, binding: { app: 'Notes', notes: [], globalNotes: ['保持简洁'], recipient: 'OpenAI' } }
             if (op === 'listUpdateSources') return [{ id: 'github', label: 'GitHub', active: true }]
+            if (op === 'importOfflineUpdate') return { currentVersion: '0.6.5', phase: 'idle', canImportOffline: true }
             if (op === 'getModelEffortState') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: 'auto', effective: 'low', complexity: 'simple', model: 'gpt-5' }
             if (op === 'setModelEffort') return { supported: true, options: ['auto', 'low', 'medium', 'high'], requested: data.requested, effective: data.requested, complexity: 'complex', model: 'gpt-5' }
             if (op === 'documentTools') return { runtime: { available: true, enabled: true }, files: [], preview: null }
@@ -388,6 +397,15 @@ test(
 
       // Close launch welcome to interact with main dock
       await page.locator('#launchPractice').click()
+
+      const offlineUpdate = page.locator('#importOfflineUpdateBtn')
+      assert.equal(await offlineUpdate.getAttribute('hidden'), '')
+      await page.evaluate(() => window.__emit('updateStatus', {
+        currentVersion: '0.6.5', phase: 'idle', canImportOffline: true,
+      }))
+      assert.equal(await offlineUpdate.getAttribute('hidden'), null)
+      await offlineUpdate.evaluate(button => button.click())
+      assert.equal(await page.evaluate(() => window.__calls.filter(c => c.op === 'importOfflineUpdate' && c.data === undefined).length), 1)
 
       // Open the existing isolated runner from the canvas without starting a run.
       await page.locator('#openIsolatedPractice').click()

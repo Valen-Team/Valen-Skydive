@@ -544,24 +544,73 @@ def _check_input_safety(path: Path, *, allow_macros: bool) -> dict[str, Any]:
   return safety
 
 
-def _read_csv_file(path: Path) -> tuple[list[list[str]], str, str, list[str]]:
+def _decode_cp1252(raw: bytes) -> str | None:
+  """Strict cp1252, unless the file is evidently damaged UTF-8."""
+  lenient = raw.decode('utf-8', errors='replace')
+  damaged = lenient.count('\ufffd')
+  if sum(not ch.isascii() for ch in lenient) - damaged > damaged:
+    return None
+  try:
+    return raw.decode('cp1252')
+  except UnicodeDecodeError:
+    return None
+
+
+def _read_csv_file(path: Path, requested_encoding: str | None = None) -> tuple[list[list[str]], str, str, list[str]]:
   raw = path.read_bytes()
   warnings: list[str] = []
-  encoding = 'utf-8-sig'
+  encoding = ''
   text: str | None = None
-  for enc in ('utf-8-sig', 'gb18030'):
+  if requested_encoding is not None:
+    allowed = {'utf-8': 'utf-8-sig', 'utf-8-sig': 'utf-8-sig', 'gb18030': 'gb18030',
+               'gbk': 'gbk', 'cp1252': 'cp1252', 'windows-1252': 'cp1252'}
+    encoding = allowed.get(str(requested_encoding).lower().strip(), '')
+    if not encoding:
+      raise DocumentToolError('INVALID_OPTIONS', 'options.encoding 仅支持 UTF-8、GB18030、GBK 或 Windows-1252')
     try:
-      text = raw.decode(enc)
-      encoding = enc
-      break
+      text = raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+      raise DocumentToolError('INVALID_INPUT', f'{path.name} 无法按指定编码 {encoding} 无损解码') from exc
+  elif raw.startswith(b'\xef\xbb\xbf'):
+    # The BOM explicitly identifies UTF-8, even if some subsequent bytes are damaged.
+    # Never reinterpret the rest of that file as Chinese or Western legacy text.
+    try:
+      text, encoding = raw.decode('utf-8-sig'), 'utf-8-sig'
     except UnicodeDecodeError:
-      continue
-  if text is None:
-    text = raw.decode('utf-8', errors='replace')
-    encoding = 'utf-8-replace'
-    warnings.append(f'{path.name} 编码无法无损识别，已回退为 UTF-8 替换解码')
-  elif encoding == 'gb18030':
-    warnings.append(f'{path.name} 检测为 GB18030 编码，已按中文兼容编码读取')
+      text, encoding = raw.decode('utf-8-sig', errors='replace'), 'utf-8-replace'
+      warnings.append(f'{path.name} 包含 UTF-8 BOM 但存在无效字节，已使用 UTF-8 替换解码；请修复源文件后再使用结果')
+  else:
+    for enc in ('utf-8-sig', 'gb18030'):
+      try:
+        text = raw.decode(enc)
+        encoding = enc
+        break
+      except UnicodeDecodeError:
+        continue
+    if encoding == 'gb18030':
+      # A valid byte sequence may represent unrelated text in both encodings.
+      # Preserve the existing GB18030 default, but expose the ambiguity.
+      try:
+        western = raw.decode('cp1252')
+      except UnicodeDecodeError:
+        western = None
+      if western is not None and western != text:
+        warnings.append(
+          f'{path.name} 编码无法确定：GB18030 与 Windows-1252 均可解码；暂按 GB18030 读取。'
+          '请确认编码后通过 options.encoding 指定，再使用输出结果。'
+        )
+    elif text is None:
+      decoded = _decode_cp1252(raw)
+      if decoded is not None:
+        text, encoding = decoded, 'cp1252'
+    if text is None:
+      text = raw.decode('utf-8', errors='replace')
+      encoding = 'utf-8-replace'
+      warnings.append(f'{path.name} 编码无法无损识别，已回退为 UTF-8 替换解码')
+    elif encoding == 'gb18030':
+      warnings.append(f'{path.name} 已按 GB18030 中文兼容编码读取')
+    elif encoding == 'cp1252':
+      warnings.append(f'{path.name} 已按 Windows-1252（西欧）编码读取')
 
   delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
   sample = text[:4096]
@@ -572,7 +621,7 @@ def _read_csv_file(path: Path) -> tuple[list[list[str]], str, str, list[str]]:
     except csv.Error:
       delimiter = ','
 
-  rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+  rows = list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter))
   return rows, encoding, delimiter, warnings
 
 
@@ -1391,7 +1440,7 @@ def _op_inspect(inputs: list[Path], output: Path | None, options: dict[str, Any]
   offset = max(0, int(options.get('offset', 0)))
 
   if ext in CSV_EXTENSIONS:
-    rows, encoding, delimiter, warnings = _read_csv_file(src)
+    rows, encoding, delimiter, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     header_row = int(options.get('headerRow', 1)) if has_header else 0
     if has_header and header_row >= 1 and len(rows) >= header_row:
@@ -1492,7 +1541,7 @@ def _load_table_for_readonly(src: Path, options: dict[str, Any]) -> tuple[str, s
   """Load (sheet_name, range_str, headers, body_rows, warnings) from CSV or XLSX for read-only stats/quotes."""
   ext = src.suffix.lower()
   if ext in CSV_EXTENSIONS:
-    rows, _, _, warnings = _read_csv_file(src)
+    rows, _, _, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     header_row = int(options.get('headerRow', 1)) if has_header else 0
     if has_header and header_row >= 1 and len(rows) >= header_row:
@@ -1656,7 +1705,7 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
   nulls_last = str(options.get('nulls', 'last')).strip().lower() != 'first'
 
   if ext in CSV_EXTENSIONS:
-    rows, _, delimiter, warnings = _read_csv_file(src)
+    rows, _, delimiter, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     header_row = int(options.get('headerRow', 1)) if has_header else 0
     prefix = rows[:header_row] if (has_header and header_row >= 1) else []
@@ -1819,7 +1868,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
     )
 
   if ext in CSV_EXTENSIONS:
-    rows, _, delimiter, warnings = _read_csv_file(src)
+    rows, _, delimiter, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     header_row = int(options.get('headerRow', 1)) if has_header else 0
     prefix = rows[:header_row] if (has_header and header_row >= 1) else []
@@ -1970,7 +2019,7 @@ def _op_highlight(inputs: list[Path], output: Path | None, options: dict[str, An
     raise DocumentToolError('INVALID_OPTIONS', 'highlight 操作需要指定 column 与 rule（或 rules 列表）')
 
   if ext in CSV_EXTENSIONS:
-    rows, _, delimiter, warnings = _read_csv_file(src)
+    rows, _, delimiter, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     header_row = int(options.get('headerRow', 1)) if has_header else 0
     headers = [h.strip() or _index_to_col(i + 1) for i, h in enumerate(rows[header_row - 1])] if (has_header and header_row >= 1 and rows) else [
@@ -2191,7 +2240,7 @@ def _op_fill(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
   if ext in CSV_EXTENSIONS:
     if output.suffix.lower() != '.xlsx':
       raise DocumentToolError('UNSUPPORTED_FEATURE', '公式填充需要 .xlsx 输出格式，请将输出扩展名设为 .xlsx')
-    rows, _, _, warnings = _read_csv_file(src)
+    rows, _, _, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     headers = rows[0] if (has_header and rows) else []
     body = rows[1:] if (has_header and rows) else rows
@@ -2405,7 +2454,7 @@ def _op_write(inputs: list[Path], output: Path | None, options: dict[str, Any]) 
   src = inputs[0]
   ext = src.suffix.lower()
   if ext in CSV_EXTENSIONS:
-    rows, _, delimiter, warnings = _read_csv_file(src)
+    rows, _, delimiter, warnings = _read_csv_file(src, options.get('encoding'))
     has_header = options.get('hasHeader', True) is not False
     headers = rows[0] if (has_header and rows) else []
     body = rows[1:] if (has_header and rows) else rows

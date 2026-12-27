@@ -17,7 +17,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { dirname, join, posix, resolve, sep, win32 } from 'node:path'
+import { basename, dirname, join, posix, resolve, sep, win32 } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFileCb)
@@ -127,14 +127,37 @@ function macCodexCandidates(home) {
   return candidates
 }
 
+// npm installs a .cmd shim on Windows. Run the native executable it wraps
+// directly so app-server arguments never pass through a shell.
+function windowsCodexCandidates(env, arch, exists) {
+  const dirs = (readWindowsEnv(env, 'PATH') || '').split(';')
+  const appData = readWindowsEnv(env, 'APPDATA')
+  if (appData) dirs.push(win32.join(appData, 'npm'))
+  const candidates = []
+  const local = readWindowsEnv(env, 'LOCALAPPDATA')
+  if (local) candidates.push(win32.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'))
+  const target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+  const native = 'codex-win32-' + arch
+  for (const dir of new Set(dirs.map((p) => p.trim().replace(/^"(.*)"$/, '$1')))) {
+    if (!/^[a-z]:[\\/]/i.test(dir) || !exists(win32.join(dir, 'codex.cmd'))) continue
+    const pkg = win32.join(dir, 'node_modules', '@openai', 'codex')
+    for (const root of [win32.join(pkg, 'node_modules', '@openai', native), win32.join(pkg, '..', native), pkg]) {
+      candidates.push(win32.join(root, 'vendor', target, 'bin', 'codex.exe'))
+    }
+  }
+  return candidates
+}
+
 // Strict discovery order:
 // 1. SKYDIVE_CODEX_PATH
 // 2. App private dir: join(userData, 'bin', platform === 'win32' ? 'codex.exe' : 'codex')
-// 3. System PATH (plus standard POSIX install locations)
+// 3. System PATH (plus standard install locations)
 export function resolveCodexCandidates({
   userDataDir = '',
   env = process.env,
   platform = process.platform,
+  arch = process.arch,
+  exists = existsSync,
 } = {}) {
   const candidates = []
   const explicit = typeof env?.SKYDIVE_CODEX_PATH === 'string' ? env.SKYDIVE_CODEX_PATH.trim() : ''
@@ -145,6 +168,7 @@ export function resolveCodexCandidates({
   const privateBin = privateCodexPath(effectiveUserData, platform)
   if (privateBin) candidates.push(privateBin)
   candidates.push(platform === 'win32' ? 'codex.exe' : 'codex')
+  if (platform === 'win32') candidates.push(...windowsCodexCandidates(env, arch, exists))
   if (platform === 'darwin') candidates.push(...macCodexCandidates(env?.HOME))
   else if (platform === 'linux') candidates.push('/usr/local/bin/codex', '/usr/bin/codex')
   return [...new Set(candidates)]
@@ -158,7 +182,7 @@ export function resolveCodexBinary({
   exists = existsSync,
 } = {}) {
   if (typeof binary === 'string' && binary.trim()) return binary.trim()
-  const candidates = resolveCodexCandidates({ userDataDir, env, platform })
+  const candidates = resolveCodexCandidates({ userDataDir, env, platform, exists })
   for (const candidate of candidates) {
     if (candidate.includes('/') || candidate.includes('\\')) {
       if (exists(candidate)) return candidate
@@ -455,9 +479,14 @@ function ensurePrivateBinDir(userDataDir, platform) {
   return binDir
 }
 
-function findExtractedBinary(extractDir, binaryName) {
+export function codexCliVersion(stdout) {
+  return /^codex(?:-cli)?[ \t]+(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/i.exec(String(stdout).trim())?.[1] || ''
+}
+
+function findExtractedBinary(extractDir, entrypoint) {
   const rootReal = realpathSync(extractDir)
-  const found = []
+  const target = join(extractDir, entrypoint)
+  let found = false
   const walk = (dir) => {
     for (const entry of readdirSync(dir)) {
       const full = join(dir, entry)
@@ -474,20 +503,11 @@ function findExtractedBinary(extractDir, binaryName) {
       if (real !== rootReal && !real.startsWith(rootReal + sep)) {
         throw bootstrapError('unsafeArchive', '组件包解压路径越界，已拒绝安装')
       }
-      found.push({ path: full, name: entry })
+      if (full === target) found = true
     }
   }
   walk(extractDir)
-  const lowerTarget = binaryName.toLowerCase()
-  const exact = found.find((f) => f.name.toLowerCase() === lowerTarget)
-  if (exact) return exact.path
-  const prefixed = found.find((f) =>
-    lowerTarget.endsWith('.exe')
-      ? /^codex(?:-[a-z0-9._-]+)?\.exe$/i.test(f.name)
-      : /^codex(?:-[a-z0-9._-]+)?$/i.test(f.name) && !/\.(?:txt|md|json|sig|sha256|zst|gz|zip)$/i.test(f.name),
-  )
-  if (prefixed) return prefixed.path
-  if (found.length === 1) return found[0].path
+  if (found) return target
   throw bootstrapError('extractFailed', '组件包中未找到可执行的 Codex 程序')
 }
 
@@ -543,7 +563,9 @@ async function extractAndInstall({
   }
   signal?.throwIfAborted()
 
-  const extractedBin = findExtractedBinary(extractDir, binaryName)
+  // Pinned releases name the root CLI after the archive. The Windows ZIP
+  // also contains bin/codex-exec-server.exe, which has its own --version.
+  const extractedBin = findExtractedBinary(extractDir, basename(archivePath, '.' + archiveType))
   if (platform !== 'win32') chmodSync(extractedBin, 0o700)
 
   onProgress?.({ phase: 'checking', percent: 100 })
@@ -555,13 +577,12 @@ async function extractAndInstall({
       env: cliEnvironment(env),
       signal,
     })
-    const line = String(stdout || '').trim().split(/\r?\n/)[0] || ''
-    version = line.replace(/^codex(?:-cli)?\s+/i, '').trim() || line
+    version = codexCliVersion(stdout)
   } catch (err) {
     if (signal?.aborted || err?.name === 'AbortError') throw bootstrapError('cancelled', '已取消准备登录组件')
     throw bootstrapError('selfCheckFailed', '登录组件可执行性自检失败，未替换现有文件')
   }
-  if (!version) throw bootstrapError('selfCheckFailed', '登录组件版本自检输出为空')
+  if (!version) throw bootstrapError('selfCheckFailed', '登录组件未返回有效的 Codex CLI 版本')
 
   signal?.throwIfAborted()
   const targetPath = join(binDir, binaryName)

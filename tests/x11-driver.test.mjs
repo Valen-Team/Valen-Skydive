@@ -2,7 +2,7 @@
 // including on Linux. No test connects to an X display, reads keys or moves a cursor.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openX11 } from '../desktop/x11.mjs'
+import { openX11, panelOwnsX11Focus } from '../desktop/x11.mjs'
 import { keys } from '../src/actions.mjs'
 
 function fixture() {
@@ -160,6 +160,45 @@ test('X11 validates window handles and refuses shortcuts without foreground focu
   await assert.rejects(driver.type('hello', new AbortController().signal), /取消输入/)
   driver.activate(99)
   assert.equal(driver.foreground(), 99)
+})
+
+test('X11 panel ancestry must be proven before treating a native focus as external', () => {
+  const root = 2, panel = 77
+  const parents = new Map([[77, 76], [75, 76], [76, root], [78, 77], [79, 78], [42, root], [88, 89], [89, 88]])
+  const owns = (id, bar = panel) => panelOwnsX11Focus(id, bar, root, (xid) => parents.get(xid))
+  for (const id of [77, 78, 79]) assert.equal(owns(id), true)
+  assert.equal(owns(42), false)
+  for (const id of [0, 1, root, 75, 76, 99, 88]) assert.equal(owns(id), null)
+  assert.equal(owns(42, 1234), null)
+})
+
+test('X11 focus state uses the native panel handle and refuses unknown ownership', () => {
+  const { env, driver, api } = fixture()
+  const panel = Buffer.alloc(8)
+  panel.writeUInt32LE(77)
+  api.focusWithin = (id, ancestor) => {
+    assert.equal(ancestor, 77)
+    if ([77, 78].includes(id)) return true // panel and panel child
+    if (id === 42) return false // unrelated window, even in the same process
+    return null // root, destroyed window or unresolved parent
+  }
+  env.active = 77
+  assert.deepEqual(driver.focusState(panel), { panel: true, external: null })
+  env.active = 78
+  assert.deepEqual(driver.focusState(panel), { panel: true, external: null })
+  env.active = 42
+  assert.deepEqual(driver.focusState(panel), { panel: false, external: 42 })
+  for (const id of [0, 1, 99]) {
+    env.active = id
+    assert.deepEqual(driver.focusState(panel), { panel: false, external: null })
+  }
+  env.active = 42
+  for (const handle of [Buffer.alloc(3), Buffer.alloc(8), Buffer.from([1, 0, 0, 0]), null]) {
+    assert.deepEqual(driver.focusState(handle), { panel: false, external: null })
+  }
+  assert.deepEqual(driver.focusState(Buffer.from([77, 0, 0, 0])), { panel: false, external: 42 })
+  driver.close()
+  assert.deepEqual(driver.focusState(panel), { panel: false, external: null })
 })
 
 test('X11 shortcuts enforce the allowlist and block input when physical modifiers or Esc are held', () => {

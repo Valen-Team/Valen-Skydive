@@ -304,7 +304,9 @@ export class Control {
     try {
       this.assertUnlocked()
       this.sample = this.driver.sample()
-      this.target = this.capabilities.focusTracking ? this.driver.foreground() : null
+      this.target = this.capabilities.focusTracking
+        ? (this.os === 'linux' && this.hasNativeFocusState() ? this.focusState().external : this.driver.foreground())
+        : null
     } catch (e) {
       this.driver.close()
       throw e
@@ -342,9 +344,14 @@ export class Control {
     this.driver.move(pos, dragging)
   }
 
+  hasNativeFocusState() {
+    return this.capabilities.focusTracking
+      && (this.os === 'win32' || (this.os === 'linux' && this.capabilities.backend === 'native'))
+      && typeof this.driver.focusState === 'function' && typeof this.panel.getNativeWindowHandle === 'function'
+  }
+
   focusState() {
-    if (this.os === 'win32' && this.driver.focusState && this.panel.getNativeWindowHandle)
-      return this.driver.focusState(this.panel.getNativeWindowHandle())
+    if (this.hasNativeFocusState()) return this.driver.focusState(this.panel.getNativeWindowHandle())
     const panel = this.panel.isFocused()
     return { panel, external: panel || !this.capabilities.focusTracking ? null : this.driver.foreground() }
   }
@@ -639,7 +646,7 @@ export class Control {
       await delay(25, signal)
       const { panel, external } = this.focusState()
       if (!panel && external === target) return
-      if (this.os === 'win32' && external && external !== target) break
+      if ((this.os === 'win32' || (this.os === 'linux' && this.hasNativeFocusState())) && external && external !== target) break
     }
     throw Error('无法确认目标窗口，已取消输入')
   }

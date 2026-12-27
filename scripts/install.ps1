@@ -90,8 +90,8 @@ function Install-OpenSkydive {
     }
     if ($null -ne $manifestRaw) {
       $winAsset = $null
-      if ($manifestRaw.PSObject.Properties['assets'] -and $null -ne $manifestRaw.assets -and $manifestRaw.assets.PSObject.Properties['win32-x64-exe']) {
-        $winAsset = $manifestRaw.assets.'win32-x64-exe'
+      if ($manifestRaw.PSObject.Properties['assets'] -and $null -ne $manifestRaw.assets -and $manifestRaw.assets.PSObject.Properties['win32-x64-installer']) {
+        $winAsset = $manifestRaw.assets.'win32-x64-installer'
       }
       if ($null -ne $winAsset) {
         if ([string]$manifestRaw.version -notmatch '^\d+\.\d+\.\d+$') {

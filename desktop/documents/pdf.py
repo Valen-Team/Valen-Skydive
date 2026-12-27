@@ -1817,7 +1817,8 @@ def _write_reportlab_pdf(
             RLTTFont(font_tag, str(font_info['path']), subfontIndex=font_info['subfontIndex'])
         )
 
-    c = canvas.Canvas(str(target_path), pagesize=(page_w, page_h))
+    # Avoid ReportLab's default unembedded Helvetica in each page preamble.
+    c = canvas.Canvas(str(target_path), pagesize=(page_w, page_h), initialFontName=font_tag)
     if doc['title']:
         c.setTitle(doc['title'])
     if doc['author']:
@@ -2450,8 +2451,16 @@ def _op_export(inputs: list[Path], output: Path, options: dict[str, Any]) -> dic
     if backend_pref not in ('auto', 'reportlab', 'builtin'):
         raise DocumentToolError('INVALID_OPTIONS', f'不支持的导出后端：{backend_pref}')
 
+    # ReportLab's TrueType writer subsets fonts. For No Subsetting fonts,
+    # the built-in writer can embed the complete SFNT without violating fsType.
+    if font_info['noSubset'] and backend_pref == 'reportlab':
+        raise DocumentToolError(
+            'FONT_NOT_EMBEDDABLE',
+            '字体许可禁止子集化，请使用 builtin 后端完整嵌入。',
+            {'font': font_info['postScriptName'], 'fsType': font_info['fsType']},
+        )
     use_reportlab = False
-    if backend_pref in ('auto', 'reportlab'):
+    if backend_pref in ('auto', 'reportlab') and not font_info['noSubset']:
         try:
             import reportlab  # type: ignore  # noqa: F401
             use_reportlab = True
@@ -2482,14 +2491,20 @@ def _op_export(inputs: list[Path], output: Path, options: dict[str, Any]) -> dic
 
         extracted_pages: list[str] = []
         embedded_fonts: list[dict[str, Any]] = []
+        unembedded_fonts: set[str] = set()
         for idx in range(reopened_info['pageCount']):
             p = reader.pages[idx]
             p_fonts = _inspect_page_fonts(p)
             embedded_fonts.extend(f for f in p_fonts if f['embedded'])
+            unembedded_fonts.update(f['name'] for f in p_fonts if not f['embedded'])
             extracted_pages.append(_extract_page_text(p, tmp_path, idx, bool(p_fonts)))
 
-        if not embedded_fonts:
-            raise DocumentToolError('FONT_NOT_EMBEDDABLE', '导出重开校验失败：输出 PDF 未包含嵌入字体')
+        if not embedded_fonts or unembedded_fonts:
+            raise DocumentToolError(
+                'FONT_NOT_EMBEDDABLE',
+                '导出重开校验失败：输出 PDF 的字体未全部嵌入',
+                {'unembeddedFonts': sorted(unembedded_fonts)},
+            )
 
         joined_norm = _norm_anchor(''.join(extracted_pages))
         missing_set = set(font_info.get('missingChars') or [])

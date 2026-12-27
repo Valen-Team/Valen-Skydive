@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -515,6 +516,177 @@ class SheetToolTests(unittest.TestCase):
       with self.assertRaises(DocumentToolError) as ctx:
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
+
+  def test_csv_encoding_reads_western_chinese_and_utf8(self):
+    western = [
+      'Nome;Ação de inscrição\nJoão;Não\n', 'João\n', 'Nome;Obs\nJoão;•\n', 'Fruta\nMaçã\n', 'maçãs;ações\n',
+      'Descrição,Preço\nMaçã,€ 5\n', 'Índice;N.º\n1;2\n', 'Año;Niño\nJosé;Sí\n', '¿Él?;Ñandú\n', 'Café;é\n',
+    ]
+    chinese = [
+      '姓名,单价\n张伟,5\n', '男\n女\n', '是,否\n', 'A股,T恤\n', 'U盘,X光片\n', 'A座B\n', '卡拉OK\n',
+      '王喆,朱镕基\n', '镕\n', '序号,备注\n1,无\n', '供应商,运费\n', 'ID,Name\n1,A率B\n', 'a噜b\n', 'a镕b\n', '请aa\n', 'AA览\n', 'AA玢\n', 'a玢b\n', 'a珲b\n',
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_dir = Path(tmp)
+      src = tmp_dir / 'data.csv'
+      cases = [(t, 'cp1252', 'cp1252') for t in western]
+      cases += [(t, enc, 'gb18030') for t in chinese for enc in ('gbk', 'gb18030')]
+      cases += [(t, enc, 'utf-8-sig') for t in (western[0], chinese[0]) for enc in ('utf-8', 'utf-8-sig')]
+      for text, written_as, expected in cases:
+        with self.subTest(text=text, written_as=written_as):
+          src.write_bytes(text.encode(written_as))
+          # Windows-1252 may be byte-for-byte valid GB18030; specify known encoding.
+          requested = 'cp1252' if written_as == 'cp1252' else None
+          rows, encoding, _, _ = sheet._read_csv_file(src, requested)
+          self.assertEqual(encoding, expected)
+          self.assertEqual(rows, [re.split('[;,]', line) for line in text.splitlines()])
+
+      src.write_bytes('Nome;Cidade\nJoão;São Paulo\n'.encode('cp1252'))
+      copy_path = tmp_dir / 'copy.csv'
+      sheet.run('sort', [src], copy_path, {'column': 'Nome', 'encoding': 'cp1252'})
+      self.assertIn('João;São Paulo', copy_path.read_text(encoding='utf-8'))
+
+      # The Euro byte before a space is not valid GB18030, so auto-reading is safe.
+      src.write_bytes('Descrição,Preço\nMaçã,€ 5\n'.encode('cp1252'))
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'cp1252')
+      self.assertEqual(result['preview']['rows'], [['Maçã', '€ 5']])
+      auto_copy = tmp_dir / 'auto-copy.csv'
+      sheet.run('sort', [src], auto_copy, {'column': 'Preço'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['Descrição,Preço', 'Maçã,€ 5'])
+
+  def test_dual_valid_csv_keeps_chinese_and_allows_explicit_western(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      original = b'ID,Material\n1,USB\xe9_\n'
+      src.write_bytes(original)
+
+      result = sheet.run('inspect', [src], None, {})
+      self.assertEqual(result['preview']['encoding'], 'gb18030')
+      self.assertEqual(result['preview']['rows'], [['1', 'USB開']])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      auto_copy = Path(tmp) / 'auto.csv'
+      result = sheet.run('sort', [src], auto_copy, {'column': 'ID'})
+      self.assertEqual(auto_copy.read_text(encoding='utf-8').splitlines(), ['ID,Material', '1,USB開'])
+      self.assertTrue(any('Windows-1252' in warning for warning in result['warnings']))
+
+      for encoding, expected in (('gb18030', 'USB開'), ('cp1252', 'USBé_')):
+        with self.subTest(encoding=encoding):
+          dest = Path(tmp) / f'{encoding}.csv'
+          result = sheet.run('sort', [src], dest, {'column': 'ID', 'encoding': encoding})
+          self.assertEqual(result['preview']['firstRows'], [['1', expected]])
+          self.assertEqual(dest.read_text(encoding='utf-8').splitlines(), ['ID,Material', f'1,{expected}'])
+      self.assertEqual(src.read_bytes(), original)
+
+  def test_csv_explicit_encoding_applies_to_readonly_and_rejects_invalid_input(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      src.write_bytes('ID;Material\n1;USBé_\n'.encode('cp1252'))
+      result = sheet.run('filter', [src], None, {
+        'encoding': 'windows-1252',
+        'filters': [{'column': 'Material', 'op': 'eq', 'value': 'USBé_'}],
+      })
+      self.assertEqual(result['preview']['rows'], [['1', 'USBé_']])
+      for encoding, code in (('utf-8', 'INVALID_INPUT'), ('unknown', 'INVALID_OPTIONS')):
+        with self.subTest(encoding=encoding):
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': encoding})
+          self.assertEqual(ctx.exception.code, code)
+
+  def test_ambiguous_csv_encoding_keeps_gb18030_and_warns(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      # Bytes that are also valid Windows-1252 capitals: "AÇÃ" and "AÇÃO".
+      for data, expected in ((b'A\xc7\xc3\n', 'A敲'), (b'A\xc7\xc3O\n', 'A敲O')):
+        src.write_bytes(data)
+        rows, encoding, _, warnings = sheet._read_csv_file(src)
+        self.assertEqual((rows, encoding), ([[expected]], 'gb18030'))
+        self.assertTrue(any('Windows-1252' in w for w in warnings), warnings)
+
+      # A damaged UTF-8 file must not be reread as Windows-1252.
+      src.write_bytes('姓名,张伟\n'.encode('utf-8') + b'\xff\n')
+      rows, encoding, _, _ = sheet._read_csv_file(src)
+      self.assertEqual((rows[0], encoding), (['姓名', '张伟'], 'utf-8-replace'))
+
+  def test_csv_runner_propagates_explicit_encoding_and_reopens_staged_outputs(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      base = Path(tmp)
+      src = base / 'data.csv'
+      original = 'Vendor;Unit price;Shipping;Lead time\nUSBé_;5;1;1 day\nOther;10;1;2 days\n'.encode('cp1252')
+      src.write_bytes(original)
+      rule = {'column': 'Vendor', 'op': 'eq', 'value': 'USBé_'}
+      cases = [
+        ('inspect', None, {}, lambda p: p['rows'][0][0]),
+        ('summarize', None, {'groupBy': 'Vendor'}, lambda p: next(iter(p['groups']))),
+        ('filter', None, {'filters': [rule]}, lambda p: p['rows'][0][0]),
+        ('sort', '.csv', {'column': 'Unit price'}, None),
+        ('filter', '.csv', {'filters': [rule]}, None),
+        ('highlight', '.csv', {'rules': [{**rule, 'label': 'marked'}]}, None),
+        ('fill', '.xlsx', {'range': 'E2:E3', 'formula': '=B{row}+C{row}'}, None),
+        ('write', '.csv', {'appendRows': [['Added', '9', '1', '2 days']]}, None),
+        ('quotes', None, {'quantity': 1}, lambda p: p['winner']['vendor']),
+        ('quotes', '.xlsx', {'quantity': 1}, None),
+        ('fill', '.csv', {'rule': 'quotes', 'quantity': 1}, None),
+      ]
+      for i, (operation, suffix, options, check) in enumerate(cases):
+        with self.subTest(operation=operation, suffix=suffix):
+          dest = base / f'out-{i}{suffix}' if suffix else None
+          payload = {
+            'module': 'sheet', 'operation': operation, 'inputs': [str(src)],
+            'output': str(dest) if dest else None, 'options': {'encoding': 'cp1252', **options},
+            'tempDir': str(base), 'readOnly': dest is None, 'reopenInspect': True,
+          }
+          proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                                input=json.dumps(payload), text=True, capture_output=True, check=True)
+          result = json.loads(proc.stdout)
+          self.assertTrue(result['ok'])
+          if dest is not None:
+            output = result['outputs'][0]
+            self.assertTrue(output['verified'])
+            self.assertTrue(output['reopened']['checked'])
+            preview = output['reopened']['preview']
+            self.assertEqual(preview['rows'][0][0], 'USBé_')
+            if suffix == '.csv':
+              self.assertEqual(output['formatCheck'], 'utf8-ok')
+              self.assertEqual(preview['encoding'], 'utf-8-sig')
+          else:
+            self.assertEqual(check(result['result']['preview']), 'USBé_')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_damaged_utf8_bom_is_not_reinterpreted_as_other_encoding(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for i, (invalid, expected) in enumerate(((b'\xff', 'Jose\ufffd'), (b'\xe9_', 'Jose\ufffd_'))):
+        with self.subTest(invalid=invalid):
+          original = b'\xef\xbb\xbfName,Value\nJose' + invalid + b',9\n'
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {})
+          self.assertEqual(result['preview']['encoding'], 'utf-8-replace')
+          self.assertEqual(result['preview']['headers'], ['Name', 'Value'])
+          self.assertEqual(result['preview']['rows'], [[expected, '9']])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+
+          staged = Path(tmp) / f'sorted-{i}.csv'
+          result = sheet.run('sort', [src], staged, {'column': 'Name'})
+          self.assertEqual(staged.read_text(encoding='utf-8').splitlines(), ['Name,Value', f'{expected},9'])
+          self.assertTrue(any('UTF-8' in warning for warning in result['warnings']))
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run('inspect', [src], None, {'encoding': 'utf-8'})
+          self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+          self.assertEqual(src.read_bytes(), original)
+
+  def test_cp1252_csv_handles_cr_records_and_quoted_newlines(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'data.csv'
+      for sep in ('\r', '\r\n', '\n'):
+        with self.subTest(sep=repr(sep)):
+          original = f'Nome;Nota{sep}João;"a; ""é""{sep}b"{sep}'.encode('cp1252')
+          src.write_bytes(original)
+          result = sheet.run('inspect', [src], None, {'encoding': 'windows-1252'})
+          self.assertEqual(result['preview']['delimiter'], ';')
+          self.assertEqual(result['preview']['rows'], [['João', f'a; "é"{sep}b']])
+          self.assertEqual(src.read_bytes(), original)
 
   def test_decimal_comma_is_decided_per_column(self):
     with tempfile.TemporaryDirectory() as tmp:

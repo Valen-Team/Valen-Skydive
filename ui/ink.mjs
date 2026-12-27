@@ -14,12 +14,39 @@ function item(tag, attributes) {
   return node
 }
 
+// Beside the thing the text is about: on the first side that is on screen and free, never on top of it.
+// What is in `soon` is avoided too, unless nothing else is left.
+export function besideSpot(subject, size, view, taken = [], soon = []) {
+  const gap = 12, edge = 4
+  const { x, y, width, height } = subject
+  const middle = [x - size.width / 2, y - size.height / 2]
+  const fit = ([left, top]) => [
+    Math.max(edge, Math.min(left, view.width - size.width - edge)),
+    Math.max(edge, Math.min(top, view.height - size.height - edge)),
+  ]
+  const overlaps = (left, top, b) =>
+    left < b.x + b.width && left + size.width > b.x && top < b.y + b.height && top + size.height > b.y
+  const own = { x: x - width / 2, y: y - height / 2, width, height }
+  const spots = [
+    [x + width / 2 + gap, middle[1]],
+    [x - width / 2 - gap - size.width, middle[1]],
+    [middle[0], y + height / 2 + gap],
+    [middle[0], y - height / 2 - gap - size.height],
+  ].map(fit)
+  for (const avoid of [[own, ...taken, ...soon], [own, ...taken], [own]]) {
+    const spot = spots.find((s) => !avoid.some((b) => overlaps(...s, b)))
+    if (spot) return spot
+  }
+  return spots[0]
+}
+
 export function ink(layer, a, lifetime = 12000) {
   if (a.name === 'clear') return layer.replaceChildren()
   if (a.name === 'clearPreview') return layer.querySelectorAll('.preview').forEach((el) => el.remove())
+  if (a.name === 'clearLive') return layer.querySelectorAll('.live').forEach((el) => el.remove())
   const color = palette[a.color] ?? palette.blue
   const box = document.createElement('div')
-  box.className = 'annotation' + (a.preview ? ' preview' : '')
+  box.className = 'annotation' + (a.preview ? ' preview' : '') + (a.live ? ' live' : '')
   const svg = item('svg', { viewBox: '0 0 1000 1000', preserveAspectRatio: 'none', fill: 'none' })
   const style = {
     stroke: color,
@@ -48,10 +75,11 @@ export function ink(layer, a, lifetime = 12000) {
   box.append(svg)
   if (a.label) {
     const label = document.createElement('span')
-    label.textContent = t(a.label)
+    label.textContent = a.literal ? a.label : t(a.label)
     const mid = x ?? a.points[0][0],
       top = y ?? a.points[0][1]
     label.style.background = color
+    label.style.borderColor = color
     if (a.color === 'white') label.style.color = '#111'
     label.style.left = mid / 10 + '%'
     label.style.top = (a.shape === 'label' ? top : top - (h || 0) / 2) / 10 + '%'
@@ -86,7 +114,24 @@ export function ink(layer, a, lifetime = 12000) {
     oldest.remove()
   }
   layer.append(box)
-  if (a.label) {
+  if (a.beside) {
+    const label = box.querySelector('span')
+    const view = { width: layer.clientWidth, height: layer.clientHeight }
+    const px = (r) => ({
+      x: (r.x / 1000) * view.width, y: (r.y / 1000) * view.height,
+      width: (r.width / 1000) * view.width, height: (r.height / 1000) * view.height,
+    })
+    label.style.left = label.style.top = '0'
+    const others = [...layer.querySelectorAll('.annotation span')].filter((el) => el !== label).map((el) => el.getBoundingClientRect())
+    // The top middle belongs to the caption.
+    const caption = { x: view.width / 2 - 180, y: 0, width: 360, height: 80 }
+    const [left, top] = besideSpot(px(a), { width: label.offsetWidth, height: label.offsetHeight }, view,
+      [caption, ...others, ...(a.avoid ? [px(a.avoid)] : [])],
+      // The panel grows when it shows the answer.
+      a.avoid ? [{ ...px(a.avoid), y: 0, height: view.height }] : [])
+    label.style.left = left + 'px'
+    label.style.top = top + 'px'
+  } else if (a.label) {
     const label = box.querySelector('span')
     const left = label.offsetLeft - label.offsetWidth / 2
     label.style.left = Math.max(4, Math.min(left, layer.clientWidth - label.offsetWidth - 4)) + 'px'

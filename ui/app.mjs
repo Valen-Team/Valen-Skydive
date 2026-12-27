@@ -6,7 +6,7 @@ import { downloadPoster } from './poster-file.mjs'
 import { en, lang, pick, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { visibleOnly } from '../src/actions.mjs'
 import { sanitizeLivePaused } from '../src/live-paused.mjs'
-import { defaults, Session } from '../src/session.mjs'
+import { defaults, openPractice, Session } from '../src/session.mjs'
 import {
   assertWorkflowScope,
   canvasStateChanged,
@@ -31,6 +31,7 @@ import {
   askPolicyPreference,
   axDisclosure,
   axSlotSupported,
+  codexConnectionError,
   codexPrepareErrorMessage,
   confirmCodexLogin,
   createLaunch,
@@ -162,6 +163,7 @@ let acting,
   launch,
   desktopFromLaunch = false,
   probeVersion = 0,
+  installVoice,
   voiceState = 'idle',
   voiceProgress = '',
   voiceError = '',
@@ -2228,6 +2230,7 @@ function event(op, data) {
       if (voiceState === 'loading') {
         voiceProgress = data
         showVoiceProgress()
+        setupJourneyUi?.update({ download: { ...data, progress: voicePercent(), resumable: true } })
       }
       break
     case 'codexProgress':
@@ -2798,14 +2801,24 @@ function refreshSpeechPrefs() {
   }
 }
 
+function voicePercent() {
+  return voiceProgress.total ? Math.min(99, Math.floor(100 * voiceProgress.received / voiceProgress.total)) : 0
+}
+
 function showVoiceProgress() {
   $('launchVoiceState').textContent = $('voiceNote').textContent = voiceProgress
-    ? t('已下载') + ' ' + voiceProgress
+    ? t('已下载') + ` ${(voiceProgress.received / 1048576).toFixed(1)} MB` + (voiceProgress.total ? ` ${voicePercent()}%` : '')
     : t('正在后台下载语音包…')
 }
 
 function refreshVoice() {
   refreshSpeechPrefs()
+  if (setupJourneyUi && setupJourneyUi.controller.getState().download.componentId !== speechPack) {
+    setupJourneyUi.update({
+      sources: [], selectedSourceId: 'direct',
+      download: { componentId: speechPack, phase: 'idle', received: 0, total: 0, progress: 0, resumable: false },
+    })
+  }
   const isQwen3 = speechPack === 'qwen3'
   const isMulti = speechPack === 'multilingual'
   caps.speechPack = speechPack
@@ -2818,12 +2831,13 @@ function refreshVoice() {
     ? pick('Offline speech · Ready', '离线语音 · 已就绪', 'Voz sin conexión · Lista')
     : t('离线语音')
   $('downloadVoice').hidden = $('importVoice').hidden = caps.voice || !caps.canInstallVoice
-  $('downloadVoice').disabled = $('importVoice').disabled = busy
+  $('downloadVoice').disabled = voiceState === 'importing'
+  $('importVoice').disabled = busy
   $('launchSpeechLang').disabled = $('launchSpeechPack').disabled = busy
   $('speechLanguage').disabled = $('speechPack').disabled = busy
   if ($('speechHotwords')) $('speechHotwords').disabled = busy
   if ($('launchSpeechHotwords')) $('launchSpeechHotwords').disabled = busy
-  $('downloadVoice').textContent = t(voiceState === 'loading' ? '正在下载…' : voiceState === 'failed' ? '重新下载' : '下载语音包')
+  $('downloadVoice').textContent = t(voiceState === 'loading' ? '取消' : voiceState === 'failed' ? '重新下载' : '下载语音包')
   const note = $('voiceNote')
   note.dataset.error = failed ? 'yes' : 'no'
   note.hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
@@ -2863,6 +2877,7 @@ function refreshQwenMode() {
 }
 
 function refreshModels() {
+  setupJourneyUi?.update({ model: { configured: Boolean(caps.defaultVisionSlot) } })
   const primary = $('mode').querySelector('[value=vision]')
   $('mode').querySelector('[value=alternate]')?.remove()
   primary.disabled = !caps.vision
@@ -3383,6 +3398,7 @@ function syncShortcutsPayload(payload) {
   if (typeof payload.hotkey === 'string') caps.hotkey = payload.hotkey
   if (typeof payload.voiceHotkey === 'string') caps.voiceHotkey = payload.voiceHotkey
   if (payload.shortcutConflicts) caps.shortcutConflicts = payload.shortcutConflicts
+  setupJourneyUi?.update({ hotkey: caps.hotkey, shortcutConflicts: caps.shortcutConflicts })
   refreshShortcuts()
   refreshTray()
   refreshHelpHints()
@@ -3483,6 +3499,7 @@ function refreshUpdate(next = updateState) {
   const autoBox = $('autoUpdateBox')
   const note = $('updateNote')
   const badge = $('updateBadge')
+  $('importOfflineUpdateBtn').hidden = !native || !next?.canImportOffline
   if (!native || !next) {
     box.hidden = autoBox.hidden = note.hidden = badge.hidden = true
     return
@@ -3491,6 +3508,7 @@ function refreshUpdate(next = updateState) {
   $('autoUpdate').checked = next.autoCheck !== false
   $('updateLabel').textContent = pick('Updates · v', '软件更新 · v', 'Actualizaciones · v') + next.currentVersion
   const busy = next.phase === 'checking' || next.phase === 'downloading'
+  $('importOfflineUpdateBtn').disabled = busy
   $('checkUpdate').disabled = busy
   $('checkUpdate').textContent = t(next.phase === 'checking' ? '正在检查…' : '检查更新')
   if ($('cancelUpdateBtn')) $('cancelUpdateBtn').hidden = !busy
@@ -3524,6 +3542,13 @@ function refreshUpdate(next = updateState) {
       `正在下载并校验 v${next.latestVersion}…`,
       `Descargando v${next.latestVersion} y verificando SHA-256…`,
     ) + pct
+    note.hidden = false
+  } else if (next.requiresAuthorization && (next.canDownload || next.phase === 'ready')) {
+    note.textContent = pick(
+      `Installing v${next.latestVersion} requires administrator authorization. Open Skydive will restart after installation.`,
+      `安装 v${next.latestVersion} 需要管理员授权，安装完成后将重启 Open Skydive。`,
+      `Para instalar v${next.latestVersion} se requiere autorización de administrador. Open Skydive se reiniciará tras la instalación.`,
+    )
     note.hidden = false
   } else if (next.phase === 'ready') {
     note.textContent = pick(
@@ -3915,7 +3940,8 @@ if (native) {
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       } else if (!info?.isolated || !info.loggedIn) {
         statusText.dataset.error = 'yes'
-        statusText.textContent = probeMessage(info?.code || 'network', 'codex')
+        statusText.textContent = codexConnectionError(info)
+        $('codexPrepBox').hidden = info.check !== 'app-server' || info.binarySource === 'env'
       } else {
         settingsCodexReady = true
         const plan = info.planType ? ` (${info.planType})` : ''
@@ -4036,7 +4062,7 @@ if (native) {
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       } else {
         statusText.dataset.error = 'yes'
-        statusText.textContent = probeMessage(outcome?.code || 'codexUnauthenticated', 'codex')
+        statusText.textContent = codexConnectionError(outcome)
         $('codexLogin').textContent = t('登录 ChatGPT 账号')
       }
     } catch (e) {
@@ -4794,36 +4820,44 @@ if (native) {
   }
   navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices)
   refreshMicDevices()
-  async function installVoice(mode) {
+  installVoice = async (mode, { sourceId, resume } = {}) => {
     if (voiceState === 'loading' || voiceState === 'importing') return
     const offline = mode === 'offline' || (mode === 'watch' && caps.voiceImporting)
     voiceProgress = mode === 'watch' ? caps.voiceDownload : ''
     voiceError = ''
     $('launchMirrorOption').hidden = $('mirrorOption').hidden = true
     voiceState = offline ? 'importing' : 'loading'
+    const previous = setupJourneyUi?.controller.getState().download
+    setupJourneyUi?.update({ download: { phase: offline ? 'importing' : 'downloading', sourceId: sourceId || 'direct' } })
     refreshVoice()
     if (settingsOpen) $('voiceNote').scrollIntoView({ block: 'nearest' })
     try {
-      const info = await call(mode === 'offline' ? 'importVoice' : 'installVoice', { mode, pack: speechPack })
+      const info = await call(offline && mode !== 'watch' ? 'importVoice' : 'installVoice', { mode, pack: speechPack, sourceId, resume })
       if (info.canceled) {
         voiceState = 'idle'
-        return
+        setupJourneyUi?.update({ download: offline ? previous : { phase: 'paused' } })
+        return info
       }
       caps.voice = info.voice
       if (info.speechPacks) caps.speechPacks = info.speechPacks
       caps.voiceSource = info.voiceSource ?? caps.voiceSource
       voiceState = info.voice ? 'ready' : 'failed'
       $('launchMirrorOption').hidden = $('mirrorOption').hidden = !info.offerMirrors
+      setupJourneyUi?.update({ download: info.voice ? { phase: 'ready', progress: 100, resumable: false } : { phase: 'failed' } })
+      return info.voice ? info : { ...info, error: t('下载失败，请检查网络或镜像后重试') }
     } catch (error) {
       voiceError = error.message
       voiceState = offline ? 'importFailed' : 'failed'
+      setupJourneyUi?.update({ download: offline ? previous : { phase: 'failed' } })
+      return { voice: false, error: t(voiceError) }
     } finally {
       refreshVoice()
       refresh()
     }
   }
   $('launchImportVoice').onclick = $('importVoice').onclick = () => installVoice('offline')
-  $('launchVoice').onclick = $('downloadVoice').onclick = () => installVoice()
+  $('launchVoice').onclick = $('downloadVoice').onclick = () =>
+    voiceState === 'loading' ? call('cancelVoiceInstall', { pack: speechPack }).catch(report) : installVoice()
   $('launchMirrorRetry').onclick = $('mirrorRetry').onclick = () => installVoice('mirrors')
   if (caps.voiceDownload != null || caps.voiceImporting) void installVoice('watch')
 }
@@ -5806,6 +5840,11 @@ function openCalendarDraftPreview() {
   )
 }
 
+function setupJourneyCall(op, data) {
+  if (op === 'importVoice' || op === 'installVoice') return installVoice(op === 'importVoice' ? 'offline' : data.mode, data)
+  return call(op, data)
+}
+
 function initIntegratedWidgets() {
   // 1. Settings 4-tab navigation (General / Permissions / Models / Extensions)
   const tabBar = $('settingsTabs')
@@ -6327,32 +6366,26 @@ function initIntegratedWidgets() {
   // 15. Setup journey, update sources, offline update, diagnostics
   if ($('setupJourneyHost')) {
     const setupCallbacks = native
-      ? createSkyCallbacks((op, data) => call(op, data))
+      ? createSkyCallbacks(setupJourneyCall)
       : {
-          startOfflineTrial: () => {
-            closeSettings()
-            $('runDemo')?.click()
-            return Promise.resolve({ ok: true })
-          },
-          openPractice: () => {
-            closeSettings()
-            return Promise.resolve({ ok: true })
-          },
-          exportDiagnostics: () => Promise.resolve({ saved: false, summary: 'Offline browser practice mode' }),
+          startOfflineTrial: () => openPractice(local, (settings) => call('configure', settings), true),
+          openPractice: () => openPractice(local, (settings) => call('configure', settings), false),
         }
     setupJourneyUi = mountSetupJourney($('setupJourneyHost'), {
       ...setupCallbacks,
       initialState: {
-        lang: en ? 'en' : 'zh',
+        lang,
+        model: { configured: Boolean(caps.defaultVisionSlot) },
         platform: caps.platform || 'web',
         offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
         hotkey: caps.hotkey,
         shortcutConflicts: caps.shortcutConflicts,
         updater: updateState,
       },
-      openPractice: () => {
+      onPractice: () => {
         closeSettings()
-        if (native) call('openPractice').catch(() => {})
+        launch?.show(false)
+        field.focus({ preventScroll: true })
       },
       connectModel: () => {
         if (native && launch) {
@@ -6389,7 +6422,7 @@ function initIntegratedWidgets() {
   }
   if ($('importOfflineUpdateBtn')) {
     $('importOfflineUpdateBtn').onclick = () => {
-      if (native) call('importOfflineUpdate', {}).then(refreshUpdate).catch(report)
+      if (native) call('importOfflineUpdate').then(refreshUpdate).catch(report)
     }
   }
   if ($('acknowledgeUpgradeBtn')) {

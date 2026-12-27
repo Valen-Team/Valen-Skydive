@@ -172,6 +172,7 @@ const sources = {
     'session.mjs',
     'shortcuts.mjs',
     'task-progress.mjs',
+    'terms.mjs',
     'viewport.mjs',
     'voice-test.mjs',
     'workflows.mjs',

@@ -446,7 +446,7 @@ jobs:
           test -n "$VERIFIED_WINDOWS_SHA256"
           npm run build:demo
           node tools/release-manifest.mjs out --version "$version" --repo "$GITHUB_REPOSITORY" \
-            --require-sidecars --expected-sha256 "win32-x64-exe=${VERIFIED_WINDOWS_SHA256}"
+            --require-sidecars --expected-sha256 "win32-x64-installer=${VERIFIED_WINDOWS_SHA256}"
           (cd out && sha256sum -c SHA256SUMS.txt)
       - name: Upload assets to GitHub Release
         env:
