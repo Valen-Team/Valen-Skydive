@@ -107,12 +107,23 @@ test('incomplete coordinated requests cannot release the gate', () => {
     'Abra a agenda e selecione a primeira das', 'Abre la agenda y haz clic sobre',
     'Abra a agenda e clique em um dos e feche a janela',
     'Abre la agenda y haz clic sobre y cierra la ventana',
+    'Abre la agenda y haz clic', 'Abre la agenda y hacé clic',
+    'Abre la agenda y haga un clic', 'Abre la agenda y haz un clic y cierra la ventana',
+    'Abra a agenda e dê um clic',
+    'Abra a agenda e role', 'Abre la agenda y desplaza',
+    'Abra a agenda e então clique', 'Abre la agenda y luego haz clic',
+    'Digite "bom dia" e feche', 'Pesquise "pão" e feche',
+    'Escribe "buenos días" y haz clic',
   ]) assert.equal(readOnlyAfterInterruption(text), true, text)
 })
 
 test('complete coordinates, quoted labels and literal values remain eligible for review', () => {
   for (const text of [
     'Abra a agenda e clique em Salvar', 'Abre la agenda y haz clic en Guardar',
+    'Abre la carpeta "agenda y haz clic"', 'Escribe agenda y haz clic',
+    'Digite "bom dia e feche"', 'Pesquise "pão e feche"',
+    'Escribe "buenos días y haz clic"', 'Digite "bom dia" e clique em Salvar',
+    'Abre la agenda y luego haz clic en Guardar', 'Abra a agenda e então role para baixo',
     'Clique em "Salvar e Fechar"', 'Abra a pasta pão e mel', 'Abre la carpeta pan y vino',
     'Digite aguarde', 'Escribe un momento', 'Pesquise de jeito nenhum',
     'Clique em "Não"', 'Clique em "Aguarde"', 'Clique em "De jeito nenhum"',

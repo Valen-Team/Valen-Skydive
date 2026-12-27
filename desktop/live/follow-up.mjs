@@ -33,16 +33,25 @@ const ptEsValue = /^(?:pesquis(?:a|e|ar)|procur(?:a|e|ar)|busc(?:a|á|ar)|busque
 const withdrawalTailPtEs = /(?:^| )(?:de jeito nenhum|de ninguna manera|aguard[ae]|pera ?aí|un momento)$/iu
 const questionTailPtEs = / (?:o que aconteceu|qu[eé] (?:pas[óo]|hiciste|opci[oó]n elegiste)|(?<! que )voc[eê] (?:abriu|clicou|fechou|tem certeza)|qual (?:é )?a próxima etapa|quanto tempo leva|cu[aá]nto tiempo tarda|est[aá]s segur[oa])$/iu
 
+// Recognize an operation prefix even if the recognizer stopped before a
+// required preposition. The actual clause still has to supply its own target.
+function startsPtEsOperation(text) {
+  return [' label', ' en label', ' para label', ' a label'].some((suffix) => goalPtEs.test(text + suffix))
+}
+
 // ASR may join two operations without punctuation. Split only when the
 // next words start a known operation, not when the target contains "e/y".
-// A text or search value can itself contain a conjunction.
+// Treat unquoted text/search values as literal; a complete quoted value
+// ends at its quote mask, so a following operation is a separate clause.
 function localizedClauses(command) {
   return command.split(', ').flatMap((part) => {
-    const [first, ...rest] = part.split(/ (e|y) /iu)
+    const [first, ...rest] = part.split(/ ((?:e|y)(?: (?:então|luego))?) /iu)
     const clauses = [first]
     for (let i = 0; i < rest.length; i += 2) {
       const next = rest[i + 1]
-      if (!ptEsValue.test(clauses.at(-1)) && goalPtEs.test(next + ' label')) clauses.push(next)
+      const previous = clauses.at(-1)
+      const quotedValue = goalPtEs.exec(previous)?.[1] === '""'
+      if ((!ptEsValue.test(previous) || quotedValue) && startsPtEsOperation(next)) clauses.push(next)
       else clauses[clauses.length - 1] += ' ' + rest[i] + ' ' + next
     }
     return clauses
@@ -58,7 +67,7 @@ export function isIndefiniteTarget(label) {
   return indefiniteTargets.has(label.toLowerCase())
 }
 
-function explicitRequest(command) {
+function explicitRequest(command, quoteMaskedCommand = command) {
   if (unfinished(command) || /(?<![\p{L}\d])(?:the|a|an|and|to|for|or)$|切换到$/iu.test(command)) return false
   // For a text field the value itself can be a complete sentence. In a
   // report, the aspect marker follows the verb before the value.
@@ -86,7 +95,8 @@ function explicitRequest(command) {
     return verb === 'take' ? target === 'screenshot' : ['folder', 'file', 'document'].includes(target)
   }
   // Every clause must be a complete request, not just the first.
-  if (goalPtEs.test(command)) return localizedClauses(command).every((clause) => {
+  if (goalPtEs.test(command)) return localizedClauses(quoteMaskedCommand).every((maskedClause) => {
+    const clause = clickPreposition(maskedClause.replaceAll('""', 'label'))
     const target = goalPtEs.exec(clause)?.[1].trim()
     return !!target && !unfinished(clause) && !danglingPtEs.test(target.split(' ').at(-1)) && !notRequestPtEs.test(clause) &&
       !spokenQuestion(clause, 0) &&
@@ -154,6 +164,10 @@ function maskControlLabel(clause) {
   return expectsLabel(masked.split(' ', 1)[0]) ? masked.replaceAll('""', 'label') : masked
 }
 
+function clickPreposition(command) {
+  return command.replace(/(^|, )((?:cli(?:que|ca|car)|to(?:que|ca|car)) )no (?=\S)/gi, '$1$2em ')
+}
+
 function classifySpeech(text, paused, { final = false } = {}) {
   // Canonically equivalent speech must have the same authorization result.
   text = text.normalize('NFC')
@@ -195,10 +209,13 @@ function classifySpeech(text, paused, { final = false } = {}) {
   // Keep ordinary, free-form voice goals on their existing review path.
   if (!paused && !questionKind(text)) return 'request'
   const selection = clauses.length === 2 ? selectionRequest(normalized) : null
-  const goal = (selection ?? intent).replaceAll('""', 'label')
+  const quoteMaskedGoal = selection ?? intent
+  const goal = quoteMaskedGoal.replaceAll('""', 'label')
   // Parse both sides of "instead of" before considering the replacement.
   // The provider still receives the entire request including constraints.
-  const [requestPart, restriction, ...extra] = goal.split(/ instead\b/i)
+  const [maskedRequestPart, maskedRestriction, ...extra] = quoteMaskedGoal.split(/ instead\b/i)
+  const requestPart = maskedRequestPart.replaceAll('""', 'label')
+  const restriction = maskedRestriction?.replaceAll('""', 'label')
   if (extra.length || (restriction && (!/^ of \S/i.test(restriction) || vetoSpeech(restriction)))) return
   // Keep 换用 inside labels like 点击切换用户 and dictated text literal.
   const command = requestPart.replace(/^(?:换为|改用|换用)|换成|改成|改为/, '切换到')
@@ -208,8 +225,8 @@ function classifySpeech(text, paused, { final = false } = {}) {
     return
   }
   // "Clique no botão" is "click on the button", not a refusal.
-  const spoken = command.replace(/(^|, )((?:cli(?:que|ca|car)|to(?:que|ca|car)) )no (?=\S)/gi, '$1$2em ')
-  if (vetoSpeech(spoken) || !explicitRequest(spoken)) return
+  const spoken = clickPreposition(command)
+  if (vetoSpeech(spoken) || !explicitRequest(spoken, maskedRequestPart)) return
   return selection || goal !== command ? 'correction' : 'request'
 }
 

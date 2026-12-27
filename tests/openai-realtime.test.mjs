@@ -897,6 +897,8 @@ for (const text of [
   'Abra a agenda, clique em um dos',
   'Abra a agenda e selecione a primeira das',
   'Abre la agenda y haz clic sobre',
+  'Abre la agenda y haz clic',
+  'Digite "bom dia" e feche',
   'Abre la agenda qué opción elegiste',
 ]) {
   test(`OpenAI keeps ambiguous speech and questions after interruption read-only — ${text}`, async (t) => {
