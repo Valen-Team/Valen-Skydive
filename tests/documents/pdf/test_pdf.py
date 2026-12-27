@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -153,6 +154,102 @@ class TestPdfDocumentModule(unittest.TestCase):
         if shutil.which('pdffonts'):
             fonts_out = subprocess.check_output(['pdffonts', str(out)]).decode('utf-8')
             self.assertIn('yes', fonts_out)
+
+    def test_reportlab_export_embeds_every_font_on_every_page(self) -> None:
+        try:
+            import reportlab
+        except ImportError:
+            self.skipTest('ReportLab backend not installed')
+        font = Path(reportlab.__file__).parent / 'fonts' / 'Vera.ttf'
+        self.assertTrue(font.is_file(), 'ReportLab should ship its Vera TrueType font')
+        out = self.tmp / 'reportlab.pdf'
+        result = pdf_mod.run('export', [], out, {
+            'title': 'Font embedding test',
+            'sections': [{'paragraphs': ['Latin text with accents: café. ' * 20] * 8}],
+            'language': 'en',
+            'pageSize': [300, 300],
+            'includePageNumbers': False,
+            'fontPath': str(font),
+            'backend': 'reportlab',
+        })
+        self.assertGreater(result['preview']['pageCount'], 1)
+        inspected = pdf_mod.run('inspect', [out], None, {})['preview']
+        self.assertTrue(inspected['allFontsEmbedded'], inspected['fonts'])
+        self.assertTrue(all(f['hasToUnicode'] for f in inspected['fonts']))
+        for page in range(1, inspected['pageCount'] + 1):
+            text = pdf_mod.run('extract', [out], None, {'pages': str(page)})['preview']['text']
+            self.assertIn('café', text)
+
+    def test_export_rejects_unembedded_font_in_reopened_output(self) -> None:
+        try:
+            import reportlab
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            from reportlab.pdfgen.canvas import Canvas
+        except ImportError:
+            self.skipTest('ReportLab backend not installed')
+        font = Path(reportlab.__file__).parent / 'fonts' / 'Vera.ttf'
+
+        def write_with_unembedded_font(path, doc, pages, page_w, page_h, font_info):
+            # Render a genuine PDF with both unembedded Helvetica and embedded Vera.
+            pdfmetrics.registerFont(TTFont('EmbeddingGateVera', str(font)))
+            canvas = Canvas(str(path), pagesize=(page_w, page_h))
+            canvas.setFont('Helvetica', 10)
+            canvas.drawString(30, page_h - 30, doc['title'])
+            canvas.setFont('EmbeddingGateVera', 10)
+            canvas.drawString(30, page_h - 50, doc['blocks'][0]['text'])
+            canvas.save()
+            return {'backend': 'reportlab', 'subsetted': True}
+
+        out = self.tmp / 'unembedded.pdf'
+        with mock.patch.object(pdf_mod, '_write_reportlab_pdf', side_effect=write_with_unembedded_font):
+            with self.assertRaises(pdf_mod.DocumentToolError) as ctx:
+                pdf_mod.run('export', [], out, {
+                    'title': 'Embedding gate',
+                    'text': 'At least one font is not embedded.',
+                    'language': 'en',
+                    'includePageNumbers': False,
+                    'fontPath': str(font),
+                    'backend': 'reportlab',
+                })
+        self.assertEqual(ctx.exception.code, 'FONT_NOT_EMBEDDABLE')
+        self.assertFalse(out.exists())
+
+    def test_export_does_not_subset_a_font_with_no_subset_permission(self) -> None:
+        try:
+            import reportlab
+        except ImportError:
+            self.skipTest('ReportLab backend not installed')
+        vera = Path(reportlab.__file__).parent / 'fonts' / 'Vera.ttf'
+        info = pdf_mod.inspect_local_font(vera)
+        # A temporary fixture adds a restriction to the local test font; it is not shipped.
+        raw = bytearray(vera.read_bytes())
+        struct.pack_into('>H', raw, info['tables'][b'OS/2'][0] + 8, info['fsType'] | 0x0100)
+        font = self.tmp / 'no-subset.ttf'
+        font.write_bytes(raw)
+        self.assertTrue(pdf_mod.inspect_local_font(font)['noSubset'])
+        options = {
+            'title': 'Font license check',
+            'text': 'The full font must be embedded.',
+            'language': 'en',
+            'includePageNumbers': False,
+            'fontPath': str(font),
+        }
+        out = self.tmp / 'full.pdf'
+        result = pdf_mod.run('export', [], out, options)
+        self.assertEqual(result['preview']['backend'], 'builtin')
+        self.assertFalse(result['preview']['font']['subsetted'])
+        pdf_lib, _ = pdf_mod._load_pdf_lib()
+        reader = pdf_lib.PdfReader(str(out))
+        font_ref = next(iter(reader.pages[0]['/Resources']['/Font'].values())).get_object()
+        descriptor = font_ref['/DescendantFonts'][0].get_object()['/FontDescriptor']
+        self.assertEqual(descriptor['/FontFile2'].get_data(), font.read_bytes())
+
+        restricted_out = self.tmp / 'unsupported-backend.pdf'
+        with self.assertRaises(pdf_mod.DocumentToolError) as ctx:
+            pdf_mod.run('export', [], restricted_out, {**options, 'backend': 'reportlab'})
+        self.assertEqual(ctx.exception.code, 'FONT_NOT_EMBEDDABLE')
+        self.assertFalse(restricted_out.exists())
 
     def test_export_multipage_wrapping_and_no_fonttools_fallback(self) -> None:
         long_paragraphs = [
