@@ -885,6 +885,36 @@ test('reads Portuguese and Spanish dates and times', () => {
   }
 })
 
+test('minutes in a localized clock do not become the event duration', () => {
+  for (const clock of ['14h30', '14h30min', '14h e 30min', '14h y 30min']) {
+    for (const [phrase, endTime] of [
+      [`Reunião amanhã às ${clock}`, '15:30'],
+      [`Reunião amanhã às ${clock} por 45 min`, '15:15'],
+      [`Cita mañana a las ${clock}`, '15:30'],
+      [`Cita mañana a las ${clock} por 45 min`, '15:15'],
+    ]) {
+      const draft = extractAt(phrase)
+      assert.deepEqual([draft.startTime, draft.endTime], ['14:30', endTime], phrase)
+    }
+  }
+  assert.equal(extractAt('Reunião amanhã às 14h de 30min').endTime, '14:30')
+  assert.equal(extractAt('Meeting Jan 5 at 2pm, 45 min').endTime, '14:45')
+})
+
+test('a yearless February 29 resolves to the next actual leap day', () => {
+  for (const [text, now, date] of [
+    ['Meeting Feb 29', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Consulta 29 de fevereiro às 14h', '2026-12-26T23:00:00Z', '2028-02-29'],
+    ['Cita 29 de febrero a las 14h', '2096-03-01T23:00:00Z', '2104-02-29'],
+    ['Meeting Feb 29', '2028-02-29T12:00:00Z', '2028-02-29'],
+  ]) {
+    const draft = extractAt(text, now)
+    assert.equal(draft.startDate, date, text)
+    assert.equal(hasWarning(draft, 'date-year-inferred'), !now.startsWith(date.slice(0, 4)), text)
+  }
+  assert.ok(hasWarning(extractAt('Meeting Feb 29, 2027'), 'date-inferred-today'))
+})
+
 test('does not read ordinary words, durations or an unsigned numeric date as Portuguese or Spanish', () => {
   for (const text of [
     'Escolher a segunda opção',

@@ -364,6 +364,14 @@ function parseHtmlBlocks(html) {
 }
 
 function extractDurationMinutes(text) {
+  // A localized clock such as 14h30min supplies a start time, not a duration.
+  if (PT_ES_SIGNAL.test(text)) {
+    const clockRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu')
+    text = text.replace(clockRe, (match, hour, hMinutes, colonMinutes, period, offset, source) => {
+      const isDuration = !period && PT_ES_DURATION_PREFIX.test(source.slice(0, offset))
+      return hMinutes && ptEsClock(hour, hMinutes, colonMinutes, period) && !isDuration ? ' ' : match
+    })
+  }
   let m
   if ((m = /(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:minute|minutes|min|mins)\b/i.exec(text))) {
     return Math.round(Number(m[1]))
@@ -445,7 +453,8 @@ function resolveDates({ month, day, year }, { month: endMonth, day: endDay, year
   const wraps = endMonth < month ? 1 : 0
   const thisYear = parseDateString(nowDateStr).year
   const startYear = year ?? (endYear != null ? endYear - wraps : null)
-  const candidates = startYear != null ? [startYear] : [thisYear - 1, thisYear, thisYear + 1]
+  // February 29 may be up to eight years away, across a non-leap century year.
+  const candidates = startYear != null ? [startYear] : Array.from({ length: 10 }, (_, i) => thisYear - 1 + i)
   for (const y of candidates) {
     const startDate = formatDateParts({ year: y, month, day })
     const endDate = formatDateParts({ year: endYear ?? y + wraps, month: endMonth, day: endDay })
@@ -465,8 +474,8 @@ function datedResult(start, end, matched, nowDateStr, { range = false, zh = fals
     warnings.push({
       code: 'date-year-inferred',
       message: zh
-        ? `日期「${matched}」未注明年份且今年已过，已按 ${res.startDate} 解析，请确认`
-        : `Date "${matched}" has no year and already passed; using ${res.startDate}. Please confirm`,
+        ? `日期「${matched}」未注明年份，已按 ${res.startDate} 解析，请确认`
+        : `Date "${matched}" has no year; using ${res.startDate}. Please confirm`,
       choices: [res.startDate, thisYear].filter(parseDateString),
     })
   }
@@ -668,6 +677,8 @@ function applyEnglishMeridiem(hour, mer, explicitTwoDigit) {
 // 15h, 14h30, 14h30min, 14h y 30, 15:00, "3 da tarde". A bare number is not a time.
 const PT_ES_CLOCK = String.raw`(\d{1,2})(?:h(?:(?:\s+[ey]\s+(?=(?:15|30|45)(?!\s+\p{L}{4,})))?(\d{2})(?:min|m)?)?(?![\p{L}\p{N}])|:(\d{2})h?)?(?!\s*[ap]\.?m(?![\p{L}]))(?:\s+(?:da|de la)\s+(manhã|mañana|tarde|noite|noche|madrugada))?`
 
+const PT_ES_DURATION_PREFIX = /(?<!\p{L})(?:de|por|durante|em|en|dura)\s+$/iu
+
 function ptEsClock(hourRaw, hMinutes, colonMinutes, period) {
   let hour = Number(hourRaw)
   const minute = Number(hMinutes ?? colonMinutes ?? 0)
@@ -710,7 +721,7 @@ function extractPtEsTimes(text, durationMinutes) {
     // Colon times without a period are left to the generic rule below.
     if (!period && !hNotation) continue
     // "reunião de 2h" is a duration.
-    if (!period && /(?<!\p{L})(?:de|por|durante|em|en|dura)\s+$/iu.test(text.slice(0, m.index))) continue
+    if (!period && PT_ES_DURATION_PREFIX.test(text.slice(0, m.index))) continue
     const start = ptEsClock(hourRaw, hMinutes, colonMinutes, period)
     if (!start) continue
     return {
