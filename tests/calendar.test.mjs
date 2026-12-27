@@ -969,3 +969,85 @@ test('explicit years on both localized range endpoints and multi-day end dates a
     assert.deepEqual(draft.errors, [], text)
   }
 })
+
+test('localized explicit durations keep spelled-out units, decimal commas and hour-minute totals', () => {
+  for (const [text, endTime] of [
+    ['Reunião amanhã às 14h por 2 horas', '16:00'],
+    ['Reunião amanhã às 14h por 1,5 horas', '15:30'],
+    ['Reunião amanhã às 14h durante 1 hora e 30 minutos', '15:30'],
+    ['Reunião amanhã às 14h por 1 hora e 5 minutos', '15:05'],
+    ['Reunião amanhã às 14h por 2 horas e 30 participantes', '16:00'],
+    ['Reunião amanhã às 14h por 45 minutos', '14:45'],
+    ['Reunião amanhã durante 2 horas às 14h', '16:00'],
+    ['Cita mañana a las 14h por 2 horas', '16:00'],
+    ['Cita mañana a las 14h durante 1,5 horas', '15:30'],
+    ['Cita mañana a las 14h durante 1 hora y 30 minutos', '15:30'],
+    ['Cita mañana durante 45 minutos a las 14h', '14:45'],
+    ['Reunião amanhã às 14 horas', '15:00'],
+    ['Meeting tomorrow at 2pm for 2 hours', '16:00'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.startTime, draft.endTime, draft.errors], ['14:00', endTime, []], text)
+  }
+})
+
+test('invalid localized clock or range endpoints do not silently become a valid event', () => {
+  for (const [text, startTime, endTime] of [
+    ['Reunião amanhã às 14h99', '14:99', null],
+    ['Reunião amanhã das 14h às 25h', '14:00', '25:00'],
+    ['Cita mañana de 14h a 25h', '14:00', '25:00'],
+    ['Reunião amanhã das 25h às 14h', '25:00', '14:00'],
+    ['Cita mañana a las 14:99', '14:99', null],
+    ['Reunião amanhã às 25 horas', '25:00', null],
+    ['Reunião amanhã das 14h às 14h99', '14:00', '14:99'],
+  ]) {
+    const draft = extractAt(text)
+    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, startTime, endTime], text)
+    assert.ok(draft.errors.length, text)
+  }
+  const overnight = extractAt('Reunião amanhã das 22h às 1h')
+  assert.deepEqual([overnight.startTime, overnight.endTime, overnight.errors], ['22:00', '01:00', []])
+})
+
+test('unresolvable localized date ranges retain invalid endpoints for correction rather than collapsing', () => {
+  for (const [text, startSuffix, endSuffix] of [
+    ['Férias de 28 de fevereiro a 31 de fevereiro', '-02-28', '-02-31'],
+    ['Viaje de 31 de febrero a 2 de marzo', '-02-31', '-03-02'],
+    ['Férias de 31 de dezembro de 2027 a 2 de janeiro de 2027', '-12-31', '-01-02'],
+  ]) {
+    const draft = extractAt(text)
+    assert.ok(draft.startDate.endsWith(startSuffix), text)
+    assert.ok(draft.endDate.endsWith(endSuffix), text)
+    assert.ok(draft.errors.length, text)
+  }
+})
+
+test('an invalid localized calendar range cannot be saved until its invalid field is repaired', async () => {
+  const provider = createMockProvider()
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'darwin', provider, now: () => new Date('2026-12-26T23:00:00Z'), timeZone: 'America/Sao_Paulo',
+    saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: '/tmp/fixture.ics' } },
+  })
+  for (const [text, repair] of [
+    ['Reunião amanhã das 14h às 25h', { endTime: '16:00' }],
+    ['Reunião amanhã às 14h99', { startTime: '14:30' }],
+    ['Férias de 28 de fevereiro a 31 de fevereiro', { endDate: '2027-03-01' }],
+  ]) {
+    let state = await session.request({ action: 'extract', text })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    state = await session.request({ action: 'update', patch: { title: 'Revised fixture title' } })
+    assert.ok(state.draft.errors.length, text)
+    await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: state.revision, approved: true }),
+      (err) => err.code === 'VALIDATION_ERROR')
+    state = await session.request({ action: 'update', patch: { [Object.keys(repair)[0]]: '' } })
+    assert.ok(state.draft.errors.length, text)
+    assert.equal(state.ics, '', text)
+    state = await session.request({ action: 'update', patch: repair })
+    assert.deepEqual(state.draft.errors, [], text)
+    assert.ok(state.ics.length, text)
+  }
+  assert.deepEqual(saved, [])
+  assert.deepEqual(provider.created, [])
+})

@@ -367,8 +367,10 @@ function extractDurationMinutes(text) {
   // A localized clock such as 14h30min supplies a start time, not a duration.
   if (PT_ES_SIGNAL.test(text)) {
     // Keep the hour component when the text explicitly names an event duration.
-    const duration = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d{1,2})\s*h(?:([0-5]\d)(?:\s*(?:min(?:utos?)?|m))?|\s+(?:[ey]\s+)?([0-5]\d)\s*(?:min(?:utos?)?|m))?(?![\p{L}\p{N}])/iu.exec(text)
-    if (duration) return Number(duration[1]) * 60 + Number(duration[2] ?? duration[3] ?? 0)
+    const duration = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d{1,2}(?:[,.]\d{1,2})?)\s*(?:horas?(?:\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?|h(?:([0-5]\d)(?:\s*(?:min(?:utos?)?|m))?|\s+(?:[ey]\s+)?(\d{1,2})\s*(?:min(?:utos?)?|m))?)(?![\p{L}\p{N}])/iu.exec(text)
+    if (duration) return Math.round(Number(duration[1].replace(',', '.')) * 60 + Number(duration[2] ?? duration[3] ?? duration[4] ?? 0))
+    const minutes = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(\d+(?:[,.]\d{1,2})?)\s*min(?:utos?)?(?![\p{L}\p{N}])/iu.exec(text)
+    if (minutes) return Math.round(Number(minutes[1].replace(',', '.')))
     const clockRe = new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu')
     text = text.replace(clockRe, (match, hour, hMinutes, colonMinutes, period, offset, source) => {
       const isDuration = !period && PT_ES_DURATION_PREFIX.test(source.slice(0, offset))
@@ -527,12 +529,24 @@ function extractDates(text, nowDateStr) {
   m = wordRe(`${PT_ES_DAY}(?: de (${PT_ES_MONTH})(?: de (\\d{4}))?)?\\s*(?:a|até|al|hasta|-|–|—)\\s*${PT_ES_DAY} de (${PT_ES_MONTH})(?: de (\\d{4}))?`).exec(text)
   if (m) {
     const month = MONTHS_PT_ES[m[5].toLowerCase()]
-    const res = datedResult(
-      { year: num(m[3]), month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) },
-      { year: num(m[6]), month, day: Number(m[4]) },
-      m[0], nowDateStr, { range: true },
-    )
+    const start = { year: num(m[3]), month: m[2] ? MONTHS_PT_ES[m[2].toLowerCase()] : month, day: Number(m[1]) }
+    const end = { year: num(m[6]), month, day: Number(m[4]) }
+    const res = datedResult(start, end, m[0], nowDateStr, { range: true })
     if (res) return res
+    // Do not drop an invalid range endpoint and reinterpret this as a single day.
+    // Keep the invalid calendar fields so the draft cannot be saved until corrected.
+    const wraps = end.month < start.month ? 1 : 0
+    const startOccurrence = resolveDates(start, start, nowDateStr)?.startDate
+    const endOccurrence = resolveDates(end, end, nowDateStr)?.startDate
+    const year = start.year ?? (end.year != null ? end.year - wraps :
+      startOccurrence ? parseDateString(startOccurrence).year :
+        endOccurrence ? parseDateString(endOccurrence).year - wraps : parseDateString(nowDateStr).year)
+    return {
+      startDate: formatDateParts({ ...start, year }),
+      endDate: formatDateParts({ ...end, year: end.year ?? year + wraps }),
+      explicit: true, range: true, matched: m[0],
+      warnings: [{ code: 'date-range-invalid', message: 'The stated date range is invalid; correct its endpoints.' }],
+    }
   }
 
   // 4. Single ISO / slash date: 2026-03-08
@@ -692,6 +706,12 @@ function ptEsClock(hourRaw, hMinutes, colonMinutes, period) {
   return hour <= 23 && minute <= 59 ? { hour, minute } : null
 }
 
+// Keep the raw invalid hour/minute in the draft so normal validation can
+// block Save instead of replacing an explicit clock with a default.
+function ptEsDraftTime(hourRaw, hMinutes, colonMinutes, parsed) {
+  return formatTimeParts(parsed ?? { hour: Number(hourRaw), minute: Number(hMinutes ?? colonMinutes ?? 0) })
+}
+
 function extractPtEsTimes(text, durationMinutes) {
   if (!PT_ES_SIGNAL.test(text)) return null
   const marked = (s) => /h|:|da |de la /i.test(s)
@@ -708,30 +728,28 @@ function extractPtEsTimes(text, durationMinutes) {
     const inherited = !range[5] && Number(range[2]) <= Number(range[7]) ? range[10] : range[5]
     const start = ptEsClock(range[2], range[3], range[4], inherited)
     const end = ptEsClock(range[7], range[8], range[9], range[10])
-    if (start && end) {
-      return {
-        allDay: false,
-        startTime: formatTimeParts(start),
-        endTime: formatTimeParts(end),
-        nextDayEnd: end.hour * 60 + end.minute <= start.hour * 60 + start.minute,
-        matched: range[0],
-        warnings: [],
-      }
+    return {
+      allDay: false,
+      startTime: ptEsDraftTime(range[2], range[3], range[4], start),
+      endTime: ptEsDraftTime(range[7], range[8], range[9], end),
+      nextDayEnd: Boolean(start && end && end.hour * 60 + end.minute <= start.hour * 60 + start.minute),
+      matched: range[0],
+      warnings: [],
     }
   }
 
   for (const m of text.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}:/.,-])${PT_ES_CLOCK}`, 'giu'))) {
     const [matched, hourRaw, hMinutes, colonMinutes, period] = m
     const hNotation = /^\d+h/i.test(matched)
-    // Colon times without a period are left to the generic rule below.
-    if (!period && !hNotation) continue
     // "reunião de 2h" is a duration.
     if (!period && PT_ES_DURATION_PREFIX.test(text.slice(0, m.index))) continue
     const start = ptEsClock(hourRaw, hMinutes, colonMinutes, period)
-    if (!start) continue
+    // Valid colon times without a period use the generic rule below. Invalid
+    // ones must not fall through and be silently treated as all-day.
+    if (!period && !hNotation && !(colonMinutes != null && !start)) continue
     return {
       allDay: false,
-      startTime: formatTimeParts(start),
+      startTime: ptEsDraftTime(hourRaw, hMinutes, colonMinutes, start),
       endTime: null,
       durationMinutes: durationMinutes || 60,
       nextDayEnd: false,
@@ -742,7 +760,7 @@ function extractPtEsTimes(text, durationMinutes) {
   // "às 15", "a las 8 horas". A bare "às 8" could be morning or evening, and "às 15 pessoas" is not a time.
   const at = /(?<!\p{L})(?:às|a las)\s+(\d{1,2})(\s+horas?)?(?=\s*(?:$|[.,;!?)]|(?:de|do|da|no|na|em|en|el|com|con|hoje|hoy|amanhã|mañana)(?!\p{L})))/iu.exec(text)
   const hour = Number(at?.[1])
-  if (at && hour <= 23 && (at[2] || hour > 12)) {
+  if (at && (at[2] || hour > 12)) {
     return {
       allDay: false,
       startTime: formatTimeParts({ hour, minute: 0 }),
@@ -1058,10 +1076,16 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   }
 
   // Event normalization
-  const startDate = parseDateString(input.startDate || '') ? input.startDate : todayStr
-  let endDate = parseDateString(input.endDate || '') ? input.endDate : startDate
+  // Missing fields may default, but explicitly invalid dates must stay
+  // visible to validation (including after unrelated edits to the draft).
+  const startDate = typeof input.startDate === 'string' ? input.startDate : todayStr
+  let endDate = typeof input.endDate === 'string' ? input.endDate : startDate
+  const dpStart = parseDateString(startDate)
+  const dpEnd = parseDateString(endDate)
+  if (!dpStart) errors.push({ code: 'INVALID_START', message: 'Invalid event start date' })
+  if (!dpEnd) errors.push({ code: 'INVALID_END', message: 'Invalid event end date' })
   if (allDay) {
-    if (compareDateStrings(endDate, startDate) < 0) {
+    if (dpStart && dpEnd && compareDateStrings(endDate, startDate) < 0) {
       errors.push({ code: 'INVALID_RANGE', message: 'End date must be on or after start date' })
     }
     const crossesDay = endDate !== startDate
@@ -1093,10 +1117,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     }
   }
 
-  const startTimeRaw = input.startTime || '09:00'
-  const dpStart = parseDateString(startDate)
+  const startTimeRaw = input.startTime ?? '09:00'
   const tpStart = parseTimeString(startTimeRaw)
-  if (!dpStart || !tpStart) {
+  if (dpStart && !tpStart) {
     errors.push({ code: 'INVALID_START', message: 'Invalid event start date or time' })
   }
 
@@ -1126,9 +1149,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     }
   }
 
-  let endTime = input.endTime || null
+  let endTime = input.endTime ?? null
   let resolvedEnd = null
-  if (!endTime && resolvedStart) {
+  if (endTime == null && resolvedStart && dpEnd) {
     const duration = Number.isFinite(Number(input.durationMinutes)) && Number(input.durationMinutes) > 0
       ? Number(input.durationMinutes)
       : 60
@@ -1142,10 +1165,9 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
         message: `Event crosses a DST transition (${computed.dstShiftMinutes > 0 ? '+' : ''}${computed.dstShiftMinutes} min) in ${timeZone}`,
       })
     }
-  } else if (endTime && tzValid) {
-    const dpEnd = parseDateString(endDate)
+  } else if (endTime != null && tzValid && dpEnd) {
     const tpEnd = parseTimeString(endTime)
-    if (!dpEnd || !tpEnd) {
+    if (!tpEnd) {
       errors.push({ code: 'INVALID_END', message: 'Invalid event end date or time' })
     } else {
       resolvedEnd = zonedWallTimeToUtc({ ...dpEnd, ...tpEnd }, timeZone, { disambiguation: dstDisambiguation })
