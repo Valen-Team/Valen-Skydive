@@ -77,7 +77,7 @@ test('detectInstallTarget only allows in-place replacement on writable packaged 
     execPath: 'C:\\Users\\alice\\AppData\\Local\\Programs\\Open Skydive\\Open Skydive.exe',
     access: () => {},
   })
-  assert.equal(winUser.assetKey, 'win32-x64-exe')
+  assert.equal(winUser.assetKey, 'win32-x64-installer')
   assert.equal(winUser.canInstallInPlace, true)
 
   const devRun = detectInstallTarget({
@@ -112,7 +112,7 @@ test('createUpdater verifies SHA-256, supports legacy release fallback, blocks T
           tag: `v${remoteVersion}`,
           releaseUrl: 'https://evil.example/phish',
           assets: {
-            'win32-x64-exe': {
+            'win32-x64-installer': {
               name: `Open-Skydive-${remoteVersion}-windows-x64.exe`,
               url: `${base}/download/v${remoteVersion}/Open-Skydive-${remoteVersion}-windows-x64.exe`,
               sha256: digest,
@@ -159,7 +159,7 @@ test('createUpdater verifies SHA-256, supports legacy release fallback, blocks T
       pid: 4242,
       env: { SKYDIVE_UPDATE_URL: baseUrl },
       installTarget: {
-        assetKey: 'win32-x64-exe',
+        assetKey: 'win32-x64-installer',
         canInstallInPlace: true,
         targetPath: targetExe,
         installRoot: join(dir, 'Programs', 'Open Skydive $1'),
@@ -207,7 +207,7 @@ test('createUpdater verifies SHA-256, supports legacy release fallback, blocks T
       pid: 4242,
       env: { SKYDIVE_UPDATE_URL: baseUrl },
       installTarget: {
-        assetKey: 'win32-x64-exe',
+        assetKey: 'win32-x64-installer',
         canInstallInPlace: true,
         targetPath: targetExe,
         installRoot: dirname(targetExe),
@@ -585,7 +585,7 @@ test('createUpdater rejects unsafe Windows installRoot and blocks concurrent/pos
           version: '0.8.0',
           tag: 'v0.8.0',
           assets: {
-            'win32-x64-exe': {
+            'win32-x64-installer': {
               name: 'Open-Skydive-0.8.0-windows-x64.exe',
               url: `${baseUrl}/download/v0.8.0/Open-Skydive-0.8.0-windows-x64.exe`,
               sha256: digest,
@@ -616,7 +616,7 @@ test('createUpdater rejects unsafe Windows installRoot and blocks concurrent/pos
         env: { SKYDIVE_UPDATE_URL: baseUrl },
         fetchImpl,
         installTarget: {
-          assetKey: 'win32-x64-exe',
+          assetKey: 'win32-x64-installer',
           canInstallInPlace: true,
           targetPath: 'C:\\Custom\\Open Skydive.exe',
           installRoot: badRoot,
@@ -651,7 +651,7 @@ test('createUpdater rejects unsafe Windows installRoot and blocks concurrent/pos
       env: { SKYDIVE_UPDATE_URL: baseUrl },
       fetchImpl,
       installTarget: {
-        assetKey: 'win32-x64-exe',
+        assetKey: 'win32-x64-installer',
         canInstallInPlace: true,
         targetPath: customExe,
         installRoot: customRoot,

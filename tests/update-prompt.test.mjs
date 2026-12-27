@@ -18,7 +18,7 @@ function fixture(t, overrides = {}) {
   const key = overrides.installTarget?.assetKey || 'darwin-arm64-dmg'
   const name = {
     'darwin-arm64-dmg': 'Open-Skydive-0.7.0-mac-arm64.dmg',
-    'win32-x64-exe': 'Open-Skydive-0.7.0-windows-x64.exe',
+    'win32-x64-installer': 'Open-Skydive-0.7.0-windows-x64.exe',
     'linux-x64-tar': 'open-skydive-linux-x64.tar.gz',
     'linux-x64-deb': 'open-skydive_0.7.0_amd64.deb',
   }[key]
@@ -262,7 +262,7 @@ function debTarget(overrides = {}) {
   })
 }
 
-for (const [platform, assetKey] of [['win32', 'win32-x64-exe'], ['linux', 'linux-x64-tar'], ['linux', 'linux-x64-deb']]) {
+for (const [platform, assetKey] of [['win32', 'win32-x64-installer'], ['linux', 'linux-x64-tar'], ['linux', 'linux-x64-deb']]) {
   test(assetKey + ' checks daily without downloading, respects opt-out and defers a busy restart', async t => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
     const installTarget = assetKey === 'linux-x64-deb' ? debTarget() : { assetKey, canInstallInPlace: true }

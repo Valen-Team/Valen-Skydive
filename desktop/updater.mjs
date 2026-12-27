@@ -118,7 +118,7 @@ export function detectInstallTarget({
     const installRoot = dirname(execPath)
     const canInstallInPlace = Boolean(isPackaged && /\.exe$/i.test(execPath) && isWritable(installRoot, access))
     return {
-      assetKey: 'win32-x64-exe',
+      assetKey: 'win32-x64-installer',
       canInstallInPlace,
       targetPath: execPath,
       installRoot,
@@ -164,7 +164,7 @@ export function detectInstallTarget({
 
 function canonicalAssetName(assetKey, version) {
   if (assetKey === 'darwin-arm64-dmg') return `Open-Skydive-${version}-mac-arm64.dmg`
-  if (assetKey === 'win32-x64-exe') return `Open-Skydive-${version}-windows-x64.exe`
+  if (assetKey === 'win32-x64-installer') return `Open-Skydive-${version}-windows-x64.exe`
   if (assetKey === 'linux-x64-deb') return `open-skydive_${version}_amd64.deb`
   if (assetKey === 'linux-x64-tar') return 'open-skydive-linux-x64.tar.gz'
   return null
