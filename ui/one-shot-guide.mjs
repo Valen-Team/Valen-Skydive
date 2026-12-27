@@ -192,6 +192,26 @@ const STYLES = `
 
 export function guideText(language = 'zh') {
   const lower = String(language || 'zh').toLowerCase()
+  if (lower.startsWith('pt')) {
+    return {
+      regionLabel: 'Guia de um passo (somente leitura)',
+      badgeReadOnly: 'Somente leitura · Sem controle',
+      badgeGuiding: 'Em guia · Sem controle',
+      teachNext: 'Destacar próximo passo',
+      suggestWindow: 'O que posso fazer?',
+      fromSelection: 'A partir da seleção',
+      stop: 'Parar',
+      resume: 'Verificar novamente',
+      dismiss: 'Fechar',
+      goalPlaceholder: 'O que quer aprender passo a passo?',
+      goalSubmit: 'Começar',
+      stepPrefix: (n) => `Passo ${n}`,
+      noControlNote: 'Você controla o mouse e o teclado. O controle não será ativado ao concluir.',
+      sourceWindow: 'Área autorizada atual',
+      sourceSelection: 'Texto selecionado atual',
+      noSelectionHint: 'Selecione um texto primeiro',
+    }
+  }
   if (lower.startsWith('es')) {
     return {
       regionLabel: 'Guía de un solo uso (solo lectura)',

@@ -1328,6 +1328,12 @@ export const ptBR = {
   'Narrow to capsule': 'Reduzir para cápsula',
   'Offline browser mode shows a read-only demo. Full actions are available in the desktop app.': 'No modo offline, o navegador mostra uma demonstração somente para leitura. Para usar todos os recursos, abra o aplicativo para computador.',
   'One-shot guide & window suggestions': 'Guia de um passo e sugestões da janela',
+  'Try switching the poster theme': 'Experimente mudar o tema do pôster',
+  'Click Dusk or Forest below the poster. Guide mode highlights without taking control.':
+    'Clique em Pôr do sol ou Floresta abaixo do pôster. O guia destaca sem assumir o controle.',
+  'Switch to Dusk theme': 'Mudar para o tema Pôr do sol',
+  'Circle Favorite button': 'Destacar botão Favorito',
+  'Create calendar draft': 'Criar rascunho de calendário',
   'Open calendar draft preview': 'Abrir prévia do rascunho do evento',
   'Open document tools dialog': 'Abrir ferramentas de documentos',
   'Optional model ID': 'ID do modelo (opcional)',
