@@ -365,9 +365,9 @@ function parseHtmlBlocks(html) {
   return { pageHeading, headerText, fullText, sharedText, blocks }
 }
 
-function extractDurationMinutes(text) {
+function extractDurationMinutes(text, localized = PT_ES_SIGNAL.test(text)) {
   // A localized clock such as 14h30min supplies a start time, not a duration.
-  if (PT_ES_SIGNAL.test(text)) {
+  if (localized) {
     const halfHour = /(?<![\p{L}\p{N}_])(?:por|durante|dura)\s+(?:(?:meia|media)\s+hora|(\d{1,2}|uma|una)\s+horas?\s+(?:e meia|y media)(?!\s+(?:dúzia|docena)))(?![\p{L}\p{N}])/iu.exec(text)
     if (halfHour) {
       const hours = /^(?:uma|una)$/i.test(halfHour[1]) ? 1 : Number(halfHour[1] ?? 0)
@@ -399,6 +399,45 @@ function extractDurationMinutes(text) {
   }
   if (/半(?:个)?小时/.test(text)) return 30
   return null
+}
+
+// When a page specifies an event duration, an article can override it with
+// timing metadata, not an incidental number of minutes in its description.
+function extractArticleDuration(block, sharedDuration) {
+  const withoutOffsets = text => text.replace(
+    /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|hours?|hrs?|minutos?|horas?)\s+(?:early|late|before|after|away|ahead|antes|depois|después)\b/giu,
+    ' ',
+  )
+  const text = withoutOffsets(block.text)
+  if (!sharedDuration) return extractDurationMinutes(text)
+
+  // An explicit quantity inside <time> can be a duration, but minute
+  // components of clocks (such as 14h30min or 14点30分) cannot.
+  const time = withoutOffsets(block.time)
+  const timeDuration = /(?:^|[\s(·,;])(\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时))(?![\p{L}\p{N}])/iu.exec(time)
+  if (timeDuration) {
+    const value = timeDuration[1]
+    const localized = /(?:minutos?|horas?)$/iu.test(value)
+    const duration = extractDurationMinutes(localized ? 'por ' + value : value, localized)
+    if (duration) return duration
+  }
+
+  const explicit = text.split(/\r?\n/).map(line => line.trim()).filter(line =>
+    /^(?:duration|duração|duración|时长|持续时间)\s*[:：]/iu.test(line) ||
+    /^(?:\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|分|小时)\s*)+[.!。]?$/iu.test(line) ||
+    /^(?:por|durante|dura|lasts|lasting)\s+(?:\d|meia|media|uma|una)/iu.test(line) ||
+    /\b(?:lasts|lasting|dura)\s+(?:\d|meia|media|uma|una)/iu.test(line) ||
+    /^\d+(?:[.,]\d+)?\s*[-]\s*(?:minute|hour)\s+(?:workshop|session|class|meeting|event|talk|lecture|training|appointment)\b/iu.test(line)
+  )
+  for (const line of explicit) {
+    const value = line.replace(/^(?:duração|duración)\s*[:：]\s*/iu, 'por ')
+    const localized = PT_ES_SIGNAL.test(block.text) || /\b(?:por|durante|dura|minutos?|horas?)\b/iu.test(value)
+    // A standalone localized quantity is an explicit duration field, too.
+    const source = localized && /^\d/.test(value) ? 'por ' + value : value
+    const duration = extractDurationMinutes(source, localized)
+    if (duration) return duration
+  }
+  return sharedDuration
 }
 
 function detectTimeZoneHint(text, fallbackTz) {
@@ -1249,6 +1288,7 @@ export function extractCalendarDrafts({
     const sharedText = [pageTitle, parsedHtml.sharedText].filter(Boolean).join('\n')
     const sharedTzInfo = detectTimeZoneHint(sharedText, tzBase)
     const sharedDuration = extractDurationMinutes(sharedText)
+    const sharedDate = extractDates(sharedText, formatDateParts(getZonedParts(now, sharedTzInfo.timeZone)))
     const drafts = parsedHtml.blocks.map((block) => {
       const combined = `${block.heading}\n${block.time}\n${block.location}\n${block.text}`
       const localTzInfo = detectTimeZoneHint(combined, sharedTzInfo.timeZone)
@@ -1256,8 +1296,8 @@ export function extractCalendarDrafts({
       const effectiveTz = tzInfo.timeZone
       const nowDateStr = formatDateParts(getZonedParts(now, effectiveTz))
       const blockDate = extractDates(combined, nowDateStr)
-      const useDate = blockDate.matched ? blockDate : extractDates(sharedText, nowDateStr)
-      const blockDuration = extractDurationMinutes(block.text) || sharedDuration
+      const useDate = blockDate.matched || !sharedDate.matched ? blockDate : sharedDate
+      const blockDuration = extractArticleDuration(block, sharedDuration)
       const timeInfo = extractTimes(block.time || block.text, blockDuration, blockDate.matched)
       const endDate = timeInfo.nextDayEnd && useDate.startDate === useDate.endDate
         ? addDaysToDate(useDate.startDate, 1) : useDate.endDate

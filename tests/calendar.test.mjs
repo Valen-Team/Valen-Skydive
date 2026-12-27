@@ -161,6 +161,36 @@ test('calendar articles inherit shared metadata rather than sibling values', () 
   assert.ok(withoutShared.warnings.some(w => w.code === 'date-inferred-today'))
 })
 
+test('a shared relative calendar date resolves once in its own time zone', () => {
+  const [a, b, c] = extractCalendarDrafts({
+    html: '<header>Today America/New_York · 90 minutes</header>'
+      + '<article><h2>A</h2><time>09:30 America/New_York</time></article>'
+      + '<article><h2>B</h2><time>17:00 Europe/Berlin</time></article>'
+      + '<article><h2>C</h2><time>Today 17:00 Europe/Berlin</time></article>',
+    now: new Date('2026-12-29T01:00:00Z'), timeZone: 'UTC',
+  })
+  assert.deepEqual([a.startDate, b.startDate, c.startDate], ['2026-12-28', '2026-12-28', '2026-12-29'])
+  assert.equal(b.startIso, '2026-12-28T16:00:00.000Z')
+  assert.equal(b.endIso, '2026-12-28T17:30:00.000Z')
+})
+
+test('article arrival offsets do not override the shared event duration', () => {
+  const drafts = extractCalendarDrafts({
+    html: '<header>2026-12-30 Europe/Paris · 90-minute workshop</header>'
+      + '<article><h2>Arrivals</h2><time>09:30</time><p>Arrive 15 minutes early</p></article>'
+      + '<article><h2>Unrelated</h2><time>10:30</time><p>Parking is 5 minutes away</p></article>'
+      + '<article><h2>Explicit duration</h2><time>11:30</time><p>Duration: 30 minutes</p></article>'
+      + '<article><h2>Explicit time duration</h2><time>12:30 (120 minutes)</time></article>'
+      + '<article><h2>Simple duration field</h2><time>17:00</time><p>45 minutes.</p></article>'
+      + '<article><h2>Localized duration</h2><time>08:00</time><p>Duração: 30 minutos</p></article>'
+      + '<article><h2>Localized duration B</h2><time>11:00</time><p>Duración: 2 horas</p></article>'
+      + '<article><h2>Clock minutes</h2><time>14点30分</time></article>'
+      + '<article><h2>Chinese duration field</h2><time>15:00</time><p>时长：45分钟</p></article>',
+    now: new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC',
+  })
+  assert.deepEqual(drafts.map(d => (Date.parse(d.endIso) - Date.parse(d.startIso)) / 60000), [90, 90, 30, 120, 45, 30, 120, 90, 45])
+})
+
 test('extracts selected text using page context without overwriting explicit selection', () => {
   const [draft] = extractCalendarDrafts({
     html: scheduleHtml,
