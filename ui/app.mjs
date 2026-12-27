@@ -1,3 +1,4 @@
+import { installCommandPractice } from './command-practice.mjs'
 import { installStudio } from './studio.mjs'
 import { computeComposerState } from './composer-status.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
@@ -2514,6 +2515,7 @@ function fitLaunchPanel() {
 
 localize()
 icons()
+if (!native) installCommandPractice($('practiceCommands'), lang)
 const studio = installStudio({
   onChange() {
     if (native && ttsState.speaking) call('stopTts').catch(() => {})

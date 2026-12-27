@@ -1,0 +1,167 @@
+#commandPractice {
+  width: min(680px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass);
+  border-radius: 18px;
+  padding: clamp(14px, 3vw, 26px);
+  font-size: 14px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+#commandPractice::backdrop {
+  background: rgb(14 30 60 / 42%);
+}
+
+#commandPractice h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
+}
+
+#commandPractice .cp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#commandPractice .cp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+#commandPractice label {
+  font-weight: 600;
+  min-width: 0;
+}
+
+#commandPractice :is(select, textarea, button) {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  border-radius: 9px;
+  font-weight: 500;
+  min-height: 38px;
+  max-width: 100%;
+}
+
+#commandPractice :is(select, textarea) {
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  user-select: text;
+}
+
+#commandPractice textarea {
+  font-size: 16px;
+  line-height: 1.4;
+  resize: vertical;
+  min-height: 68px;
+}
+
+#commandPractice :is(button, input, select, textarea):focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+#commandPractice button:hover {
+  border-color: var(--blue);
+}
+
+#commandPractice button.cp-primary {
+  background: #205de8;
+  color: white;
+  border-color: #205de8;
+  flex-grow: 1;
+}
+
+#commandPractice button.cp-primary:hover {
+  background: #184cc2;
+}
+
+#commandPractice fieldset {
+  margin: 18px 0 14px;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+
+#commandPractice legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+#commandPractice fieldset label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-right: 16px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+#commandPractice input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  margin: 0 6px 0 0;
+  accent-color: var(--blue);
+}
+
+#commandPractice .cp-result {
+  border-left: 3px solid var(--muted);
+  margin-top: 10px;
+  padding-left: 10px;
+  overflow-wrap: anywhere;
+}
+
+#commandPractice [data-route='shortcut'] {
+  border-color: var(--blue);
+}
+
+#commandPractice [data-route='withdrawn'],
+#commandPractice [data-route='invalid'] {
+  border-color: #ca7512;
+}
+
+#commandPractice ol {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+#commandPractice .cp-summary:not(:empty) {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--blue) 8%, var(--surface));
+  border-radius: 10px;
+}
+
+#commandPractice .cp-scope {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+}
+
+@media (max-width: 540px) {
+  #commandPractice .cp-pair {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  #commandPractice .cp-row:not(:first-child) button {
+    flex: 1 1 auto;
+  }
+}
