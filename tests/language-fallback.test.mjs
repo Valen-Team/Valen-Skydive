@@ -41,6 +41,24 @@ for (const language of ['en', 'es-419', 'pt', 'pt-BR']) {
   })
 }
 
+test('English shows runtime errors and fallback messages without Chinese', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { language: 'en-US' } })
+  const { t } = await import(`../ui/language.mjs?fallback-test=${Math.random()}`)
+  if (previous) Object.defineProperty(globalThis, 'navigator', previous)
+  else delete globalThis.navigator
+  assert.equal(t('「城市」超出长度限制（最多 200 字）'), '“城市” is too long (up to 200 characters).')
+  // The value is not a known field name, so the more specific pattern below it applies.
+  assert.equal(t('默认值“城市”包含非法控制字符'), 'The default value for “城市” contains control characters. Remove them.')
+  assert.equal(t('TypeSafe Jev 请求失败 (HTTP 503)'), 'TypeSafe Jev request failed (HTTP 503). Try again later.')
+  assert.equal(
+    t('未开启“允许在本地读取控件”，无法使用控件编号。可用本地命令：向下滚动、向上滚动、圈出 500,500、按键或输入文字。'),
+    '“Allow reading controls locally” is off, so control numbers are unavailable. Local commands still work: "scroll down", "scroll up", "circle 500,500", pressing keys or typing text.',
+  )
+  for (const message of ['DeepSeek 请求超时', '当前应用受隐私策略限制，已阻止操作', '请重新检查更新'])
+    assert.doesNotMatch(t(message), /\p{Script=Han}/u, message)
+})
+
 test('Chinese keeps its own text', () => {
   for (const text of [
     capsuleStrings('zh-CN').idle,

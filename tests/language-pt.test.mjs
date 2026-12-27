@@ -72,6 +72,16 @@ test('pt-BR translates strings that reach pick() already formatted', async () =>
   })
 })
 
+test('pt-BR translates errors built at runtime, including their field names', async () => {
+  await withLanguage({ search: '?lang=pt-BR' }, ({ t }) => {
+    assert.equal(t('第 3 步目标控件不能为空'), 'Preencha “Controle alvo (etapa 3)”.')
+    assert.equal(t('快捷动作名称不能以问号结尾'), '“Nome da ação rápida” não pode terminar com ponto de interrogação.')
+    assert.equal(t('Wayland Portal 请求超时 (Start)'), 'A solicitação ao portal do Wayland expirou (Start). Tente novamente.')
+    assert.equal(t('选区请求失败 (502)'), 'A solicitação da seleção falhou (HTTP 502). Tente novamente.')
+    assert.equal(t('请在共享范围内选择非敏感输入框并取消文字选区'), 'Clique em um campo de texto não sensível dentro da área compartilhada e desfaça a seleção de texto.')
+  })
+})
+
 test('pt-BR shows English for a missing translation and never Chinese', async () => {
   await withLanguage({ search: '?lang=pt-BR' }, ({ t, pick }) => {
     assert.equal(pick('Not translated yet', '尚未翻译', 'Sin traducir'), 'Not translated yet')

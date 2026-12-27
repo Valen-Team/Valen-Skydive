@@ -966,3 +966,27 @@ test('all four locales keep failed actions pending and wait for actual model and
     assert.equal(controller.getState().steps.hotkey.status, 'pending')
   }
 })
+
+test('download and update phases use the interface language and keep their data attributes', () => {
+  for (const [lang, download, update] of [
+    ['en', 'Downloading · 40%', 'v1.0.0 · Update available'],
+    ['zh', '正在下载 · 40%', 'v1.0.0 · 有可用更新'],
+    ['es-419', 'Descargando · 40%', 'v1.0.0 · Actualización disponible'],
+    ['pt-BR', 'Baixando · 40%', 'v1.0.0 · Atualização disponível'],
+  ]) {
+    const { root } = createFakeDom()
+    mountSetupJourney(root, {
+      initialState: {
+        lang,
+        currentStep: 'components',
+        download: { componentId: 'zh-en', phase: 'downloading', total: 10, progress: 40 },
+        updater: { phase: 'available', currentVersion: '1.0.0' },
+      },
+    })
+    const phase = (name) => root.find((node) => node.getAttribute(name))
+    assert.equal(phase('data-download-phase').dataset.downloadPhase, 'downloading')
+    assert.equal(phase('data-download-phase').textContent, download)
+    assert.equal(phase('data-updater-phase').dataset.updaterPhase, 'available')
+    assert.equal(phase('data-updater-phase').textContent, update)
+  }
+})

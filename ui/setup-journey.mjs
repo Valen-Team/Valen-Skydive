@@ -85,6 +85,11 @@ const COPY = {
     configured: '模型已配置',
     shortcutFailure: '无法保存此唤醒键。请使用有效且未占用的组合键。',
     failure: '操作未完成，请重试。',
+    phases: {
+      idle: '未开始', probing: '正在测速', downloading: '正在下载', importing: '正在导入', paused: '已暂停', ready: '已就绪',
+      failed: '失败', checking: '正在检查', available: '有可用更新', 'up-to-date': '已是最新版本', error: '出错',
+      cancelled: '已取消', restarting: '正在重启',
+    },
   },
   en: {
     title: 'Setup & Maintenance',
@@ -145,6 +150,11 @@ const COPY = {
     configured: 'Model configured',
     shortcutFailure: 'Could not save this shortcut. Choose a valid, available key combination.',
     failure: 'Could not finish this action. Try again.',
+    phases: {
+      idle: 'Not started', probing: 'Testing sources', downloading: 'Downloading', importing: 'Importing', paused: 'Paused', ready: 'Ready',
+      failed: 'Failed', checking: 'Checking', available: 'Update available', 'up-to-date': 'Up to date', error: 'Error',
+      cancelled: 'Canceled', restarting: 'Restarting',
+    },
   },
   es: {
     title: 'Configuración y mantenimiento',
@@ -202,6 +212,11 @@ const COPY = {
     configured: 'Modelo configurado',
     shortcutFailure: 'No se pudo guardar el atajo. Elige una combinación válida y disponible.',
     failure: 'No se pudo terminar la acción. Inténtalo de nuevo.',
+    phases: {
+      idle: 'Sin iniciar', probing: 'Probando fuentes', downloading: 'Descargando', importing: 'Importando', paused: 'En pausa', ready: 'Listo',
+      failed: 'Falló', checking: 'Buscando', available: 'Actualización disponible', 'up-to-date': 'Actualizado', error: 'Error',
+      cancelled: 'Cancelado', restarting: 'Reiniciando',
+    },
   },
   pt: {
     title: 'Configuração e manutenção',
@@ -259,6 +274,11 @@ const COPY = {
     configured: 'Modelo configurado',
     shortcutFailure: 'Não foi possível salvar o atalho. Escolha uma combinação válida e disponível.',
     failure: 'Não foi possível concluir a ação. Tente novamente.',
+    phases: {
+      idle: 'Não iniciado', probing: 'Testando fontes', downloading: 'Baixando', importing: 'Importando', paused: 'Pausado', ready: 'Pronto',
+      failed: 'Falhou', checking: 'Verificando', available: 'Atualização disponível', 'up-to-date': 'Atualizado', error: 'Erro',
+      cancelled: 'Cancelado', restarting: 'Reiniciando',
+    },
   },
 }
 
@@ -915,7 +935,7 @@ export function mountSetupJourney(root, callbacks = {}) {
     compCard.appendChild(sourceRow)
     if (dl.phase && dl.phase !== 'idle') {
       const progress = dl.total || dl.phase === 'ready' ? `${dl.progress || 0}%` : `${((dl.received || 0) / 1048576).toFixed(1)} MB`
-      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${dl.phase} · ${progress}`))
+      compCard.appendChild(el(doc, 'div', { 'data-download-phase': dl.phase }, `${copy.phases[dl.phase] ?? dl.phase} · ${progress}`))
     }
     const compActions = el(doc, 'div', { className: 'sd-journey__actions' })
     const probeBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'probe-sources', disabled: snap.offline || busy || !callbacks.probeSources }, copy.probeSources)
@@ -973,7 +993,7 @@ export function mountSetupJourney(root, callbacks = {}) {
 
     const updCard = el(doc, 'div', { className: 'sd-journey__card', 'data-section': 'updater' })
     const upd = snap.updater || {}
-    updCard.appendChild(el(doc, 'div', { 'data-updater-phase': upd.phase || 'idle' }, `v${upd.currentVersion || '0.0.0'} · ${upd.phase || 'idle'}${upd.progress != null ? ` (${upd.progress}%)` : ''}`))
+    updCard.appendChild(el(doc, 'div', { 'data-updater-phase': upd.phase || 'idle' }, `v${upd.currentVersion || '0.0.0'} · ${copy.phases[upd.phase || 'idle'] ?? upd.phase}${upd.progress != null ? ` (${upd.progress}%)` : ''}`))
     const updActions = el(doc, 'div', { className: 'sd-journey__actions' })
     const checkUpdBtn = el(doc, 'button', { type: 'button', className: 'sd-journey__btn', 'data-action': 'check-update', disabled: snap.offline }, copy.checkUpdate)
     checkUpdBtn.addEventListener('click', () => runAction(async () => {
