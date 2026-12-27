@@ -224,7 +224,9 @@ function win32FilenameBudget(dir, { platform = process.platform, reservedUnits =
   if (platform !== 'win32') return Infinity
   const dirText = String(dir || '')
   const sepLen = dirText.length > 0 && !/[\\/]$/.test(dirText) ? 1 : 0
-  return Math.max(1, WINDOWS_MAX_PATH - dirText.length - sepLen - reservedUnits)
+  const remaining = WINDOWS_MAX_PATH - dirText.length - sepLen - reservedUnits
+  if (remaining < 1) throw new DocumentServiceError('PATH_TOO_LONG', 'Windows 路径过长，请选择更短的目录')
+  return remaining
 }
 
 function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = false, maxUnits: customMaxUnits = 120 } = {}) {
@@ -240,16 +242,17 @@ function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = 
     // An unrecognized extension must not become a recognized one when trimmed
     // or truncated. Keep it when possible, otherwise use a neutral suffix.
     const ext = replaceUnsafe(originalExt).trim() === originalExt &&
-      originalExt.length < maxUnits && Buffer.byteLength(originalExt) < maxBytes
+      originalExt.length < 120 && Buffer.byteLength(originalExt) < maxBytes
       ? originalExt : '.file'
     const stem = cleaned.endsWith(originalExt)
       ? basename(cleaned, originalExt) : cleanPart(basename(rawName, originalExt))
-    const stemMaxUnits = Math.max(0, maxUnits - ext.length)
+    if (ext.length >= maxUnits) throw new DocumentServiceError('PATH_TOO_LONG', 'Windows 路径过长，无法保留文件扩展名')
+    const stemMaxUnits = maxUnits - ext.length
     const stemMaxBytes = Math.max(0, maxBytes - Buffer.byteLength(ext))
     const truncatedStem = truncateFileSegment(stem || fallback, stemMaxUnits, stemMaxBytes)
-    return (truncatedStem || (stemMaxUnits > 0 ? 'f' : '')) + ext
+    return (truncatedStem || 'f') + ext
   }
-  return truncateFileSegment(cleaned, maxUnits, maxBytes)
+  return truncateFileSegment(cleaned, maxUnits, maxBytes) || 'f'
 }
 
 function readJsonIfExists(filePath) {
@@ -767,12 +770,11 @@ export function suggestCopyPath(sourcePath, { suffix = 'copy', ext, exists = exi
   const targetExt = typeof ext === 'string' && ext.startsWith('.') ? ext : currentExt
   const stem = basename(resolved, currentExt) || 'document'
   const cleanSuffix = sanitizeFileSegment(suffix, 'copy')
-  const maxNameUnits = win32FilenameBudget(dir, { platform })
   const candidateForTag = (tag) => {
     const tail = `-${tag}${targetExt}`
-    const maxStemUnits = Number.isFinite(maxNameUnits) ? Math.max(0, maxNameUnits - tail.length) : Infinity
+    const maxStemUnits = win32FilenameBudget(dir, { platform, reservedUnits: tail.length })
     const copyStem = truncateFileSegment(stem, maxStemUnits, Math.max(0, 255 - Buffer.byteLength(tail)))
-    return join(dir, `${copyStem}${tail}`)
+    return join(dir, `${copyStem || 'f'}${tail}`)
   }
   for (let index = 1; index <= 999; index++) {
     const tag = index === 1 ? cleanSuffix : `${cleanSuffix}-${index}`
@@ -780,6 +782,16 @@ export function suggestCopyPath(sourcePath, { suffix = 'copy', ext, exists = exi
     if (!exists(candidate)) return candidate
   }
   return candidateForTag(`${cleanSuffix}-${randomUUID().slice(0, 8)}`)
+}
+
+// A preview can still be saved in a shorter directory chosen by the user.
+function previewCopyPath(source, options) {
+  try {
+    return suggestCopyPath(source, options)
+  } catch (error) {
+    if (error.code !== 'PATH_TOO_LONG') throw error
+    return null
+  }
 }
 
 async function fingerprintFile(filePath, signal) {
@@ -1293,7 +1305,7 @@ export function createDocumentToolsService({
         formatCheck: item.formatCheck || 'verified',
         reopened: item.reopened || null,
         suggestedPath: primarySource
-          ? suggestCopyPath(primarySource, {
+          ? previewCopyPath(primarySource, {
               suffix: runnerResponse.outputs.length > 1 ? `part-${idx + 1}` : operation,
               ext: extname(item.name) || defaultExt,
               platform,

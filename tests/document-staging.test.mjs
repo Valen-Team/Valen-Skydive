@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -138,4 +138,36 @@ test('document service keeps staged paths within Windows MAX_PATH under a deep r
   if (process.platform === 'win32') {
     assert.ok(sorted.outputs[0].suggestedPath.length <= 255)
   }
+})
+
+test('Windows copy paths reserve the full extension and collision suffix before probing a file', () => {
+  const base = join(tmpdir(), 'stage')
+  const source = length => join(base, 'a'.repeat(length - base.length - 1), 'x.xlsx')
+  const options = { suffix: 'filter', platform: 'win32', exists: () => false }
+  assert.equal(suggestCopyPath(source(241), options).length, 255)
+  assert.throws(() => suggestCopyPath(source(248), options), { code: 'PATH_TOO_LONG' })
+  let probes = 0
+  assert.throws(() => suggestCopyPath(source(241), { ...options, exists: () => ++probes }), { code: 'PATH_TOO_LONG' })
+  assert.equal(probes, 1)
+})
+
+test('an over-budget Windows suggestion still allows saving a preview elsewhere', async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'skydive-copy-')))
+  const service = createDocumentToolsService({ home: join(dir, 'runtime'), platform: 'win32', pythonPath: python })
+  t.after(() => {
+    service.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const deep = join(dir, 'a'.repeat(248 - dir.length))
+  mkdirSync(deep)
+  const source = join(deep, 'x.csv')
+  writeFileSync(source, 'Amount,Code\n2,B\n1,A\n')
+  const { added: [file] } = await service.registerFiles([source])
+  const { runId, revision, outputs } = await service.runCommand({
+    module: 'sheet', operation: 'sort', handles: [file.handle], options: { column: 'Amount' },
+  })
+  assert.equal(outputs[0].suggestedPath, null)
+  const destination = join(dir, 'sorted.csv')
+  await service.commitPreview({ runId, revision, destination })
+  assert.equal(readFileSync(destination, 'utf8').replaceAll('\r\n', '\n'), 'Amount,Code\n1,A\n2,B\n')
 })
