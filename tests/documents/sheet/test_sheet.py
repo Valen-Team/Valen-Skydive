@@ -861,6 +861,24 @@ class SheetToolTests(unittest.TestCase):
       res = run('V\n9.5\n5\n', 'filter', {'filters': [{'column': 'V', 'op': 'eq', 'value': '9,50'}]})
       self.assertEqual(res['preview']['matchedRows'], 1)
 
+  def test_ambiguous_filter_threshold_requires_a_number_or_column_style(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'prices.csv'
+      src.write_text('Price\n100\n2000\n', encoding='utf-8')
+
+      def matching(op, value, **options):
+        rule = {'column': 'Price', 'op': op, 'value': value}
+        return sheet.run('filter', [src], None, {'filters': [rule], **options})['preview']['rows']
+
+      for op, value in [('gt', '1.500'), ('eq', '1,500'), ('between', [0, '1.500'])]:
+        with self.subTest(op=op), self.assertRaises(DocumentToolError) as ctx:
+          matching(op, value)
+        self.assertEqual(ctx.exception.code, 'INVALID_OPTIONS')
+        self.assertIn('numberStyles', str(ctx.exception))
+      self.assertEqual(matching('gt', 1500), [['2000']])
+      self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'comma'}), [['2000']])
+      self.assertEqual(matching('gt', '1.500', numberStyles={'1': 'dot'}), [['100'], ['2000']])
+
   def test_filter_preserves_decimal_evidence_for_staged_csv_and_xlsx(self):
     with tempfile.TemporaryDirectory() as tmp:
       base = Path(tmp)

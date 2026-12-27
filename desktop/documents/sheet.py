@@ -401,11 +401,11 @@ def _parse_number(value: Any, style: str | None = None) -> float | None:
   return num if math.isfinite(num) else None
 
 
-def _parse_target(value: Any, style: str | None) -> float | None:
+def _parse_target(value: Any, style: str | None, name: str = '比较值') -> float | None:
   """Parse a caller-supplied number: its own format wins, the column only settles ambiguous ones."""
   seen = _decimal_evidence(value)
-  if len(seen) > 1:
-    return None
+  if style in (None, 'mixed') and _ambiguous_number(value):
+    raise DocumentToolError('INVALID_OPTIONS', f'{name} 的小数格式不明确，请使用 JSON 数字或通过 options.numberStyles 确认列格式')
   return _parse_number(value, 'comma' if 'comma' in seen or (not seen and style == 'comma') else None)
 
 
@@ -1160,7 +1160,7 @@ def _match_condition(value: Any, spec: dict[str, Any], col_ctx: dict[str, Any] |
   lhs_cf = lhs_text.casefold()
   if op in {'eq', 'ne'}:
     lhs_num = _parse_number(value, style)
-    rhs_num = _parse_target(target, style)
+    rhs_num = _parse_target(target, style) if lhs_num is not None else None
     if lhs_num is not None and rhs_num is not None:
       eq = math.isclose(lhs_num, rhs_num, rel_tol=1e-9, abs_tol=1e-9)
     else:
@@ -1329,18 +1329,11 @@ def _evaluate_quotes_records(
     return num
 
   def option_number(raw: Any, name: str, style: str | None) -> float | None:
-    if style in (None, 'mixed') and _ambiguous_number(raw):
-      raise DocumentToolError('INVALID_OPTIONS', f'选项 {name} 的小数格式不明确，请使用 JSON 数字或无歧义格式')
-    num = _parse_target(raw, style)
+    num = _parse_target(raw, style, f'选项 {name}')
     if num is None and raw is not None and str(raw).strip():
       raise DocumentToolError('INVALID_OPTIONS', f'选项 {name} 无法解析为数值: {sanitize_text(raw, 80)}')
     return num
 
-  if not use_row_qty and isinstance(raw_qty, str) and not _decimal_evidence(raw_qty):
-    dot_qty = _parse_number(raw_qty)
-    comma_qty = _parse_number(raw_qty, 'comma')
-    if dot_qty is not None and comma_qty is not None and dot_qty != comma_qty:
-      raise DocumentToolError('INVALID_OPTIONS', '选项 quantity 的小数格式不明确，请使用 JSON 数字或无歧义格式')
   default_qty = option_number(raw_qty, 'quantity', styles['quantity'] if use_row_qty else None)
   raw_lead_time = options.get('maxLeadTime', options.get('maxDays'))
   max_lead_time = _parse_lead_time_days(raw_lead_time)
