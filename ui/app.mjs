@@ -1004,6 +1004,7 @@ function incrementalOptions(model, desktop) {
   $('prelocate').checked = false
   refreshPreset()
   $('speedLabel').textContent = t(supported ? '速度' : '鼠标速度')
+  $('pointerSpeedBox').hidden = !native || !desktop || !supported
   if ($('incrementalBox').hidden) {
     $('incremental').checked = false
     return
@@ -1430,6 +1431,7 @@ function showSettings(desktop = cfg.desktop) {
   const vision = !!profile && !profile.textOnly
   $('brain').value = vision ? cfg.brain || 'single' : preferredBrain()
   $('speed').value = cfg.speed
+  $('pointerSpeed').value = cfg.pointerSpeed ?? ''
   $('instructions').value = cfg.instructions ?? ''
   $('guide').checked = cfg.guide
   $('localOcr').checked = !!cfg.localOcr
@@ -4942,6 +4944,7 @@ $('apply').onclick = async () => {
         : 'primary',
       brain,
       speed: $('speed').value,
+      pointerSpeed: $('pointerSpeedBox').hidden ? null : $('pointerSpeed').value || null,
       instructions: $('instructions').value,
       guide: $('guide').checked,
       askPolicy,

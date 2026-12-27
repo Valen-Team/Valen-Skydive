@@ -1109,9 +1109,10 @@ export class Control {
         }
         this.moveSynthetic(p, dragging)
       }
-      const direct = cfg.speed === 'fast' && a.name !== 'drag'
+      const pointerSpeed = ['slow', 'normal', 'fast'].includes(cfg.pointerSpeed) ? cfg.pointerSpeed : cfg.speed
+      const direct = pointerSpeed === 'fast' && a.name !== 'drag'
       if (direct) emit(end)
-      else await tween(this.sample, end, cfg.speed, signal, emit)
+      else await tween(this.sample, end, pointerSpeed, signal, emit)
       await delay(direct ? 18 : 36, signal)
       this.observe()
       signal.throwIfAborted()

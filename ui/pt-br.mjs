@@ -682,6 +682,7 @@ export const ptBR = {
   'Click interrupted. Please issue a new command.': 'Clique interrompido. Dê um novo comando.',
   'This model is unavailable. Check your settings.': 'Este modelo está indisponível. Verifique suas configurações.',
   'Pointer speed': 'Velocidade do ponteiro',
+  'Follow speed setting': 'Seguir a velocidade geral',
   'Slow': 'Lenta',
   'Normal': 'Normal',
   'Fast': 'Rápida',
