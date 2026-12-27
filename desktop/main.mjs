@@ -5093,7 +5093,7 @@ function register() {
             }
           }
           if (prefAction === 'add') preferences.add({ scope, app: targetApp || active?.app, note })
-          else if (prefAction === 'edit') preferences.update({ scope, app: targetApp || active?.app, index, note })
+          else if (prefAction === 'edit') preferences.update({ scope, app: targetApp || active?.app, index, note, expectedNotes: data.expectedNotes })
           else if (prefAction === 'remove') preferences.remove({ scope, app: targetApp || active?.app, index })
           else if (prefAction === 'clear') preferences.clear({ scope, app: targetApp || active?.app })
           else if (prefAction === 'undo') preferences.undo()

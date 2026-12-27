@@ -273,7 +273,7 @@ export function mountPreferences(root, callbacks = {}) {
 
   let currentState = {}
   let activeTab = 'app'
-  let editing = null // { scope, index, value }
+  let editing = null
   let proposalDraft = { id: null, note: '', scope: 'global' }
   let errorMessage = ''
   let disposed = false
@@ -537,6 +537,12 @@ export function mountPreferences(root, callbacks = {}) {
 
     const scope = effectiveTab === 'app' && vm.appName ? 'app' : 'global'
     const items = scope === 'app' ? vm.appNotes : vm.globalNotes
+    const app = scope === 'app' ? vm.appName : null
+    // Rows have no stable IDs: equal text at the same index can be a different row.
+    if (editing && (editing.scope !== scope || editing.app !== app ||
+        editing.notes.length !== items.length || !editing.notes.every((n, i) => n === items[i]))) {
+      editing = null
+    }
 
     const list = makeEl('ul', 'sd-prefs-list')
     list.dataset.role = 'prefs-list'
@@ -559,22 +565,25 @@ export function mountPreferences(root, callbacks = {}) {
           const input = makeEl('input', 'sd-prefs-input')
           input.type = 'text'
           input.maxLength = MAX_NOTE_LEN
-          input.value = editing.value
+          const draft = editing
+          input.value = draft.value
           input.dataset.role = 'edit-input'
           input.addEventListener('input', (event) => {
-            editing.value = event.target.value
+            draft.value = event.target.value
           })
           const saveEdit = () => {
-            const check = validateNoteText(editing.value)
+            if (editing !== draft) return
+            const check = validateNoteText(draft.value)
             if (!check.ok) {
               setError(check.message)
               return
             }
             const nextNote = check.text
             editing = null
-            invoke(callbacks.onEdit, { scope, app: scope === 'app' ? vm.appName : null, index, note: nextNote })
+            invoke(callbacks.onEdit, { scope, app, index, note: nextNote, expectedNotes: draft.notes })
           }
           const cancelEdit = () => {
+            if (editing !== draft) return
             editing = null
             render()
           }
@@ -604,7 +613,7 @@ export function mountPreferences(root, callbacks = {}) {
           editBtn.dataset.action = 'edit'
           editBtn.disabled = pending
           editBtn.addEventListener('click', () => {
-            editing = { scope, index, value: note }
+            editing = { scope, app, index, value: note, notes: items.slice() }
             render()
           })
           const removeBtn = makeEl('button', 'sd-prefs-btn sd-prefs-btn-danger', tr('Delete', '删除'))

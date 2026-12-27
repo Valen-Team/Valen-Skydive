@@ -187,8 +187,15 @@ export function appPreferences(directory) {
     return list(app)
   }
 
-  function update({ scope = 'app', app, index, note } = {}) {
+  function update({ scope = 'app', app, index, note, expectedNotes } = {}) {
     const current = cloneState(load())
+    if (expectedNotes !== undefined) {
+      const notes = scope === 'global' ? current.global : current.apps.get(app) ?? []
+      if (!Array.isArray(expectedNotes) || expectedNotes.length !== notes.length ||
+          !notes.every((value, i) => value === expectedNotes[i])) {
+        throw Error('偏好已更改，请重新编辑')
+      }
+    }
     const check = validateNoteText(note)
     if (!check.ok) throw Error(check.message)
     if (scope === 'global') {
