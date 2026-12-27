@@ -22,13 +22,15 @@ const leavesUnsaved =
 const localSaveIntent =
   /(?:^|[\s,;])(?:salve|salva|salvar|guarda|guarde|guardar)\s+(?:(?:o|a|os|as|el|la|los|las|este|esse|esta|essa|estos|estas)\s+)?(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b|(?:^|[\s,;])(?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*(?:salvar|guardar)\b/i
 const localUnsavedIntent =
-  /\b(?:não\s+(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
+  /\b(?:não\s+(?:(?:quero|desejo|pretendo)\s+)?(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:quiero|deseo)\s+)?(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
 const saveControl = /^(?:save\b|salvar\b|guardar\b|保存)/i
 const savedStatus = /\bsaved\b|\breceipt (?:#|[A-Z]+-)?\d+\b|已保存|保存成功/i
+// Match a positive status line, not an incidental adjective inside a
+// sentence ("El borrador no está guardado correctamente" isn't a receipt).
 const localSavedStatus =
-  /^(?:salv[oa]s?|guardad[oa]s?)[.!]?$|\b(?:salv[oa]s?\s+com\s+sucesso|guardad[oa]s?\s+correctamente)\b|\b(?:rascunho|alterações|mudanças|arquivo|documento|borrador|cambios|archivo)\b(?:\s+[\w#-]+){0,2}\s+(?:salv[oa]s?|guardad[oa]s?)\b/i
+  /^(?:(?:(?:o|a|os|as|el|la|los|las)\s+)?(?:rascunhos?|alterações|mudanças|arquivos?|documentos?|borrador(?:es)?|cambios|archivos?)\s+(?:#?(?:[a-z]+-)?\d+\s+)?(?:(?:foi|foram|fue|fueron|está|están|estão)\s+)?)?(?:salv[oa]s?|guardad[oa]s?)(?:\s+(?:com sucesso|correctamente|con éxito))?[.!]?$/i
 const unsavedStatus =
-  /\b(?:not|never)\s+saved\b|\b(?:não|no)\s+(?:(?:foi|foram|se\s+ha|fue)\s+)?(?:salv[oa]s?|guardad[oa]s?)\b|\b(?:sem salvar|sin guardar)\b|未保存|保存失败/i
+  /\b(?:not|never)\s+saved\b|\b(?:não|no)\s+(?:(?:foi|foram|está|están|estão|se\s+ha|fue|fueron)\s+)?(?:salv[oa]s?|guardad[oa]s?)\b|\b(?:sem salvar|sin guardar)\b|未保存|保存失败/i
 const saveReceipts = new WeakMap()
 const goalQuestion = {
   name: 'goal_status',
@@ -56,7 +58,10 @@ export function requiresSave(goal) {
   const requests = typeof goal === 'string' ? [goal] : [goal.originalRequest, ...(goal.revisions ?? [])]
   for (const request of requests.toReversed()) {
     if (typeof request !== 'string') continue
-    const local = maskQuotedSpans(request.normalize('NFC')).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
+    const text = request.normalize('NFC')
+      .replace(/((?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*)(?:"(salvar|guardar)"|“(salvar|guardar)”|«(salvar|guardar)»|'(salvar|guardar)')/gi,
+        (_, action, ...labels) => action + labels.slice(0, 4).find(Boolean))
+    const local = maskQuotedSpans(text).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
     if (leavesUnsaved.test(request) || localUnsavedIntent.test(local)) return false
     if (asksToSave.test(request) || localSaveIntent.test(local)) return true
   }
@@ -67,7 +72,8 @@ function awaitingSave({ goal, history, activity }, rows) {
   if (!requiresSave(goal)) return false
 
   const before = activity && saveReceipts.get(activity)
-  const receipts = new Set(rows.flat()
+  const fields = rows.flat().map((text) => text.normalize('NFC').trim())
+  const receipts = new Set(fields
     .filter((text) => (savedStatus.test(text) || localSavedStatus.test(text)) && !unsavedStatus.test(text))
     .map((text) => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')))
   if (activity) saveReceipts.set(activity, receipts)
@@ -78,7 +84,7 @@ function awaitingSave({ goal, history, activity }, rows) {
   const saved =
     last?.key === 'primary+s' ||
     (last?.name === 'click' && saveControl.test((last[ocrTarget] || last[observedLabel])?.trim()))
-  return !saved || !before || rows.flat().some((text) => unsavedStatus.test(text)) ||
+  return !saved || !before || fields.some((text) => unsavedStatus.test(text)) ||
     ![...receipts].some((text) => !before.has(text))
 }
 

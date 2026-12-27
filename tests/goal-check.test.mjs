@@ -466,6 +466,11 @@ test('PT and ES save requests wait for both a save action and a new visible rece
     assert.deepEqual(await observe([], [label, oldReceipt, pending], async () => wait), wait)
     assert.deepEqual(await observe([save], [label, oldReceipt], async () => wait), wait)
     assert.deepEqual(await observe([save], [label, oldReceipt, pending], async () => wait), wait)
+    const negativeStatus = label.startsWith('Salvar')
+      ? 'O rascunho não está salvo com sucesso'
+      : 'El borrador no está guardado correctamente'
+    assert.deepEqual(await observe([save], [negativeStatus], async () => wait), wait)
+    assert.deepEqual(await observe([save], [receipt.replace('142', '141'), negativeStatus.normalize('NFD')], async () => wait), wait)
     assert.equal(checks, 0, goal)
     assert.equal((await observe([save], [receipt], async () => { throw Error('no plan') }))[0].name, 'done')
     assert.equal(checks, 1)
@@ -473,10 +478,10 @@ test('PT and ES save requests wait for both a save action and a new visible rece
 })
 
 test('save intent follows localized revisions, not quoted text or unrelated phrases', () => {
-  for (const revision of ['Não salve o rascunho.', 'No guardes el borrador.', 'Sem salvar.', 'Sin guardar.', 'Não clique em salvar.', 'No hagas clic en guardar.']) {
+  for (const revision of ['Não quero salvar o rascunho.', 'No quiero guardar el borrador.', 'Não salve o rascunho.', 'No guardes el borrador.', 'Sem salvar.', 'Sin guardar.', 'Não clique em salvar.', 'No hagas clic en guardar.']) {
     assert.equal(requiresSave({ originalRequest: 'Click Save draft.', revisions: [revision] }), false, revision)
   }
-  for (const revision of ['Salve o rascunho.', 'Guarda el borrador.']) {
+  for (const revision of ['Salve o rascunho.', 'Guarda el borrador.', 'Clique em “Salvar”.', 'Haz clic en «Guardar».']) {
     assert.equal(requiresSave({ originalRequest: 'Do not save.', revisions: [revision] }), true, revision)
   }
   assert.equal(requiresSave({ originalRequest: 'Guarda el borrador.', revisions: ['Escribe “no guardes el borrador”.'] }), true)
