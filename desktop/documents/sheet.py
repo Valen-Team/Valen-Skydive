@@ -1171,7 +1171,7 @@ def _evaluate_quotes_records(
     if unit_price is None:
       raise DocumentToolError('INVALID_INPUT', f'第 {row_idx + 2} 行供应商 "{vendor}" 的单价无法解析为数值')
 
-    row_qty = optional_number(row, 'quantity', row_idx, '数量')
+    row_qty = optional_number(row, 'quantity', row_idx, '数量') if use_row_qty or default_qty is None else None
     qty = row_qty if (use_row_qty and row_qty is not None) else (default_qty if default_qty is not None else (row_qty if row_qty is not None else 1.0))
 
     shipping = 0.0

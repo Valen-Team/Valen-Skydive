@@ -597,6 +597,20 @@ class SheetToolTests(unittest.TestCase):
       self.assertTrue(any('a combinar' in w for w in res['warnings']), res['warnings'])
       self.assertEqual(run('Vendor;Unit price;Shipping\nA;10;-\n', 'quotes')['warnings'], [])
 
+  def test_quotes_fixed_quantity_ignores_invalid_row_quantity(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / 'quotes.csv'
+      src.write_text('Vendor;Unit price;Quantity\nA;10;box of 6\nB;12;box of 2\n', encoding='utf-8')
+
+      result = sheet.run('quotes', [src], None, {'quantity': 3, 'useRowQuantity': False})
+      winner = result['preview']['winner']
+      self.assertEqual((winner['vendor'], winner['quantity'], winner['total']), ('A', 3, 30))
+      self.assertEqual(result['warnings'], [])
+
+      with self.assertRaises(DocumentToolError) as ctx:
+        sheet.run('quotes', [src], None, {'quantity': 3, 'useRowQuantity': True})
+      self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+
   def test_caller_numbers_keep_their_own_format(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'data.csv'
