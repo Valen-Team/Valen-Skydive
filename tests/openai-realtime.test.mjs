@@ -2236,10 +2236,14 @@ test('cancelling generation after a playback stop preserves a pending action rev
   conn.sendJson({ type: 'response.output_audio.delta', response_id: 'parallel-audio',
     item_id: 'audio', delta: Buffer.alloc(4800).toString('base64') })
   await waitUntil(() => chunks.length === 1)
-  assert.equal(live.notifyPlaybackStopped(chunks[0]), true)
+  assert.equal(live.notifyPlaybackStopped(chunks[0], target => [{
+    itemId: target.itemId, contentIndex: target.contentIndex, playedMs: 50,
+  }]), true)
   conn.sendJson({ type: 'response.cancelled', response_id: 'parallel-audio' })
   await waitUntil(() => !live.responseActive)
   assert.equal(live.speaking, false)
+  const truncate = await conn.waitForMessage(m => m.type === 'conversation.item.truncate')
+  assert.deepEqual(truncate, { type: 'conversation.item.truncate', item_id: 'audio', content_index: 0, audio_end_ms: 50 })
   assert.equal(live.isCallCurrent(proposal), true)
   assert.equal(proposal.abortController.signal.aborted, false)
   assert.equal(findToolOutput(conn, 'original'), null)

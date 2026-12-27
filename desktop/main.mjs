@@ -3217,9 +3217,17 @@ async function startLive(options = {}) {
             id: 'openai-realtime-audio',
             stop: (reason) => {
               const playback = { sessionId, turnId, playbackSeq }
-              if (openaiRealtime !== live || !live.notifyPlaybackStopped(playback)) return false
-              send('liveAudioStop', { reason, ...playback })
-              return true
+              if (openaiRealtime !== live) return false
+              return live.notifyPlaybackStopped(playback, async (target) => {
+                try {
+                  // The renderer owns the playback clock. Read it while
+                  // stopping this specific queue, before clearing its state.
+                  return await request('stopLiveAudio', target, AbortSignal.timeout(500))
+                } finally {
+                  // Also stop on timeout/failure, but never stop a newer queue.
+                  if (openaiRealtime === live) send('liveAudioStop', { reason, ...playback })
+                }
+              })
             },
           })
           send('liveAudioChunk', chunk)

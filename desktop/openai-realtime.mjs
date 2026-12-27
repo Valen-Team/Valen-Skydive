@@ -366,6 +366,8 @@ export class OpenAiRealtimeSession {
   #readOnlyResponse = false
   #annotated = false
   #stoppedPlaybackTurnId = ''
+  #stoppedPlayback = null
+  #audioPartSamples = new Map()
   #responseSuperseded = false
 
   status() {
@@ -492,6 +494,9 @@ export class OpenAiRealtimeSession {
     this.speaking = false
     this.playbackEndAt = 0
     this.playbackTurnId = ''
+    this.#stoppedPlayback = null
+    this.#audioPartSamples.clear()
+    this.#stoppedPlaybackTurnId = ''
     this.turnGenerationComplete = false
     this.responseActive = false
     this.activeResponseId = null
@@ -782,13 +787,93 @@ export class OpenAiRealtimeSession {
     return true
   }
 
-  notifyPlaybackStopped(playback) {
+  notifyPlaybackStopped(playback, stopRenderer) {
     if (!this.#ownsPlayback(playback)) return false
-    // Nothing more from this turn will be played. The response itself can
-    // still be generating and must remain interruptible until it finishes.
+    // Capture every queued audio part before finishing playback clears the queue.
+    // Keep generation interruptible: a local output stop does not cancel
+    // pending calls or the response itself.
     this.#stoppedPlaybackTurnId = playback.turnId
+    const stopped = this.#stoppedPlayback = {
+      sessionId: playback.sessionId,
+      turnId: playback.turnId,
+      playbackSeq: playback.playbackSeq,
+      parts: new Map([...this.#audioPartSamples].map(([key, part]) => [key, {
+        ...part,
+        queuedSamples: part.samples,
+        complete: this.turnGenerationComplete || (part.responseId && part.responseId !== this.activeResponseId),
+        playedMs: null,
+        sent: false,
+      }])),
+    }
+    if (stopRenderer) {
+      try {
+        const elapsed = stopRenderer({
+          sessionId: stopped.sessionId, turnId: stopped.turnId,
+          playbackSeq: stopped.playbackSeq, itemId: this.activeAudioItemId || '',
+          contentIndex: this.activeAudioContentIndex ?? 0, allParts: true,
+        })
+        Promise.resolve(elapsed).then((receipt) => this.#applyStoppedReceipt(stopped, receipt), () => {})
+      } catch {} // No renderer clock: do not invent a duration.
+    }
     if (this.turnGenerationComplete) this.#finishPlayback()
     return true
+  }
+
+  #currentStoppedPlayback() {
+    const stopped = this.#stoppedPlayback
+    return stopped?.sessionId === this.sessionId && stopped.turnId === this.playbackTurnId &&
+      stopped.playbackSeq === this.playbackSeq ? stopped : null
+  }
+
+  #applyStoppedReceipt(stopped, receipt) {
+    if (this.closed || !this.ready || stopped.sessionId !== this.sessionId) return
+    // A scalar (including zero) carries no per-part identity. Only accept
+    // the scoped renderer snapshot requested by notifyPlaybackStopped.
+    if (!Array.isArray(receipt)) return
+    const byPart = new Map()
+    for (const reading of receipt) {
+      if (!reading || !Number.isFinite(reading.playedMs) || reading.playedMs < 0) continue
+      const key = JSON.stringify([reading.itemId, reading.contentIndex])
+      byPart.set(key, byPart.has(key) ? null : reading.playedMs)
+    }
+    for (const [key, part] of stopped.parts) {
+      const measured = byPart.get(key)
+      if (part.queuedSamples > 0 && Number.isFinite(measured)) {
+        const duration = Math.floor(part.queuedSamples * 1000 / OPENAI_REALTIME_SAMPLE_RATE)
+        part.playedMs = Math.min(duration, Math.floor(measured))
+      }
+    }
+    this.#truncateStoppedPlayback(stopped)
+  }
+
+  #truncateStoppedPlayback(stopped) {
+    if (this.closed || !this.ready || stopped.sessionId !== this.sessionId) return
+    for (const part of stopped.parts.values()) {
+      if (part.sent || !part.complete || !part.itemId || part.playedMs == null) continue
+      // The renderer may reply after another response starts. Only target
+      // captured items, never a later playback that reuses an item ID.
+      if (part.itemId === this.activeAudioItemId && stopped.playbackSeq !== this.playbackSeq) {
+        part.sent = true
+        continue
+      }
+      part.sent = true
+      const duration = Math.floor(part.samples * 1000 / OPENAI_REALTIME_SAMPLE_RATE)
+      if (part.playedMs >= duration) continue
+      this.#sendJson({
+        type: 'conversation.item.truncate',
+        item_id: part.itemId,
+        content_index: part.contentIndex,
+        audio_end_ms: part.playedMs,
+      })
+    }
+  }
+
+  #completeStoppedResponse(responseId, stopped = this.#stoppedPlayback) {
+    if (!stopped || stopped.sessionId !== this.sessionId) return
+    for (const part of stopped.parts.values()) {
+      if (!responseId || part.responseId === responseId) part.complete = true
+    }
+    this.#truncateStoppedPlayback(stopped)
   }
 
   #finishPlayback() {
@@ -796,18 +881,20 @@ export class OpenAiRealtimeSession {
     this.speaking = false
     this.activeAudioItemId = null
     this.audioBufferedSamples = 0
+    this.#audioPartSamples.clear()
     this.#emitState()
   }
 
-  stopAudio(reason = 'manual', playback) {
+  stopAudio(reason = 'manual', playback, stopRenderer = true) {
     this.playbackEndAt = 0
     this.turnGenerationComplete = false
     this.activeAudioItemId = null
     this.activeAudioContentIndex = 0
     this.audioBufferedSamples = 0
+    this.#audioPartSamples.clear()
     const wasSpeaking = this.speaking
     this.speaking = false
-    const played = this.handlers.onStopAudio?.(reason, playback)
+    const played = stopRenderer ? this.handlers.onStopAudio?.(reason, playback) : undefined
     if (wasSpeaking) this.#emitState()
     return played
   }
@@ -818,14 +905,15 @@ export class OpenAiRealtimeSession {
     this.#followUpRequestId = null
     const hadResponse = this.responseActive || Boolean(this.activeResponseId)
     const activeResponseId = this.activeResponseId
-    const audioItemId = this.activeAudioItemId
+    const stoppedPlayback = this.#currentStoppedPlayback()
+    const audioItemId = stoppedPlayback ? null : this.activeAudioItemId
     const audioContentIndex = this.activeAudioContentIndex ?? 0
     const sessionId = this.sessionId
     const duration = (this.audioBufferedSamples * 1000) / OPENAI_REALTIME_SAMPLE_RATE
     const queued = Math.max(0, this.playbackEndAt - this.now())
     const played = Number.isFinite(options?.playedMs) ? options.playedMs : null
     const playback = audioItemId && played == null
-      ? { sessionId, turnId: this.playbackTurnId, itemId: audioItemId }
+      ? { sessionId, turnId: this.playbackTurnId, itemId: audioItemId, contentIndex: audioContentIndex }
       : undefined
 
     if (activeResponseId) this.#rememberCancelledResponse(activeResponseId)
@@ -835,8 +923,13 @@ export class OpenAiRealtimeSession {
 
     const active = this.pendingCalls.values().next().value
     this.liveGoal?.pause(active?.frameContext ?? this.frameContext, this.speaking, active)
-    const stopped = this.stopAudio(reason, playback)
+    // An output stop has already requested the real renderer clock. A
+    // second stop would erase that clock and yield a fabricated zero.
+    const stopped = this.stopAudio(reason, playback, !stoppedPlayback)
     if (hadResponse && reason !== 'server_vad_barge_in') this.#sendJson({ type: 'response.cancel' })
+    if (stoppedPlayback) {
+      this.#completeStoppedResponse(activeResponseId, stoppedPlayback)
+    }
     this.#advanceTurn()
     this.cancelPendingCalls(reason)
     this.#emitState()
@@ -1104,6 +1197,7 @@ export class OpenAiRealtimeSession {
       if (responseId) this.#rememberCancelledResponse(responseId)
       this.#ignoredFollowUpIds.delete(responseId)
       if (this.responseActive && (!responseId || responseId === this.activeResponseId)) {
+        this.#completeStoppedResponse(responseId || this.activeResponseId)
         this.responseActive = false
         this.activeResponseId = null
         // Cancellation can arrive before or after a renderer drain or an
@@ -1130,7 +1224,6 @@ export class OpenAiRealtimeSession {
     const data = typeof event.delta === 'string' ? event.delta : ''
     if (!data) return
     const activeTurn = this.turnId
-    if (this.#stoppedPlaybackTurnId === activeTurn) return
     // A delayed delta from a finished response cannot claim a new turn's queue.
     if (event.response_id && this.#seenResponseIds.has(event.response_id) && event.response_id !== this.activeResponseId) return
     const byteLen = Buffer.from(data, 'base64').length
@@ -1140,14 +1233,31 @@ export class OpenAiRealtimeSession {
     const now = this.now()
     const itemId = typeof event.item_id === 'string' && event.item_id ? event.item_id : this.activeAudioItemId
     const contentIndex = Number.isInteger(event.content_index) ? event.content_index : 0
-    if (itemId && itemId !== this.activeAudioItemId) {
-      this.activeAudioItemId = itemId
-      this.activeAudioContentIndex = contentIndex
-      this.audioBufferedSamples = sampleCount
-    } else {
-      this.activeAudioContentIndex = contentIndex
-      this.audioBufferedSamples += sampleCount
+    const key = JSON.stringify([itemId, contentIndex])
+    const responseId = event.response_id || this.activeResponseId
+    if (this.#stoppedPlaybackTurnId === activeTurn) {
+      // Further deltas from the stopped turn are never rendered. Extend the
+      // server-side duration of an already captured part. A new item has a
+      // known zero played duration because none of it was queued.
+      const stopped = this.#stoppedPlayback
+      // Only a delta bound to the currently generating response establishes
+      // new muted audio. An unbound or obsolete packet proves nothing.
+      if (stopped?.sessionId === sessionId && itemId && responseId && responseId === this.activeResponseId) {
+        const part = stopped.parts.get(key)
+        if (part && !part.sent && part.responseId === responseId) part.samples += sampleCount
+        else if (!part) stopped.parts.set(key, {
+          itemId, contentIndex, responseId, samples: sampleCount,
+          queuedSamples: 0, playedMs: 0, complete: false, sent: false,
+        })
+      }
+      return
     }
+    if (this.playbackTurnId !== activeTurn) this.#audioPartSamples.clear()
+    const samples = (this.#audioPartSamples.get(key)?.samples ?? 0) + sampleCount
+    this.#audioPartSamples.set(key, { itemId, contentIndex, responseId, samples })
+    this.activeAudioItemId = itemId
+    this.activeAudioContentIndex = contentIndex
+    this.audioBufferedSamples = samples
     this.turnGenerationComplete = false
     this.playbackTurnId = activeTurn
     this.playbackDrained = !this.handlers.onAudioChunk
@@ -1164,6 +1274,7 @@ export class OpenAiRealtimeSession {
       sessionId,
       turnId: activeTurn,
       playbackSeq: this.playbackSeq,
+      contentIndex,
       ...(itemId ? { itemId } : {}),
     })
   }
@@ -1201,6 +1312,7 @@ export class OpenAiRealtimeSession {
     }
     this.responseActive = false
     this.activeResponseId = null
+    this.#completeStoppedResponse(response.id)
     // A superseded response must not present its failure as the current reply.
     if (response.status === 'failed' && !superseded) {
       const error = response.status_details?.error

@@ -345,12 +345,17 @@ for (const when of [
   'during generation', 'after generation', 'before server cancellation',
   'after server cancellation', 'before barge-in',
   'drain before server cancellation', 'drain after server cancellation',
+  'delayed stop receipt', 'missing stop receipt', 'unscoped scalar receipt', 'fully played tail',
+  'separate content parts', 'interleaved content parts',
 ]) {
   test(`openai output stop ${when} retires the queue without blocking the next turn`, async (t) => {
     const audio = new AudioCoordinator()
     const chunks = [], receipts = []
     const player = new LiveAudioPlayer(FakeAudioContext, { onIdle: receipt => receipts.push(receipt) })
     let liveState = {}, blockedAudioTurn = '', handlers
+    const stopReceipt = Promise.withResolvers()
+    const truncations = () => live.socket.sent.filter(message => message.type === 'conversation.item.truncate')
+    let measuredMs
     const send = (event, data) => {
       ;({ liveState, blockedAudioTurn } = dispatchPlayback(event, data, liveState, player, blockedAudioTurn,
         () => assert.fail('Unexpected fallback receipt')))
@@ -362,7 +367,11 @@ for (const when of [
     })
     handlers = openaiPlaybackHandlers(audio, send, live, async (method, playback) => {
       assert.equal(method, 'stopLiveAudio')
-      return player.stopPlayback(playback)
+      if (when === 'missing stop receipt') throw Error('Renderer unavailable')
+      measuredMs = player.stopPlayback(playback)
+      if (when === 'unscoped scalar receipt') return 0
+      if (when === 'delayed stop receipt') return stopReceipt.promise
+      return measuredMs
     })
     t.after(() => { live.close(); player.close() })
     const ready = live.connect()
@@ -371,7 +380,7 @@ for (const when of [
     await socket.deliver({ type: 'session.updated' })
     await ready
     const start = id => socket.deliver({ type: 'response.created', response: { id } })
-    const chunk = id => socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: id, delta: pcm })
+    const chunk = (id, contentIndex = 2) => socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: 'audio-' + id, content_index: contentIndex, delta: pcm })
     const done = id => socket.deliver({ type: 'response.done', response: { id, status: 'completed', output: [] } })
     const cancel = () => socket.deliver({ type: 'response.cancelled', response_id: 'a' })
     const naturalDrain = () => {
@@ -379,10 +388,12 @@ for (const when of [
       return live.notifyPlaybackEnded(receipts.at(-1))
     }
 
+    const multipart = when.endsWith('content parts')
     await start('a')
-    await chunk('a')
+    await chunk('a', multipart ? 0 : 2)
     const stale = audio.outputOwner
-    await chunk('a')
+    await chunk('a', multipart ? 1 : 2)
+    if (when === 'interleaved content parts') await chunk('a', 0)
     assert.equal(player.playing, true)
     if (when.startsWith('drain')) {
       if (when === 'drain before server cancellation') {
@@ -395,12 +406,16 @@ for (const when of [
       }
       assert.equal(receipts.length, 1)
     } else {
-      if (when === 'after generation') await done('a')
+      if (when === 'after generation' || when === 'fully played tail' || multipart) await done('a')
       if (when === 'after server cancellation') await cancel()
+      // Hear half of the 200 ms queue, except in the natural drain race.
+      player.context.currentTime = when === 'separate content parts' ? 0.125 :
+        when === 'interleaved content parts' ? 0.225 : when === 'fully played tail' ? 0.2 : 0.1
       assert.equal(audio.stopOutput('review'), true)
+      await tick()
       assert.equal(player.playing, false)
       assert.equal(audio.outputOwner, null)
-      if (when !== 'after generation' && when !== 'after server cancellation') {
+      if (when !== 'after generation' && when !== 'after server cancellation' && when !== 'fully played tail' && !multipart) {
         assert.equal(live.responseActive, true)
         assert.equal(live.speaking, true, 'Generation remains interruptible')
         assert.equal(live.notifyPlaybackEnded(chunks.at(-1)), false)
@@ -412,10 +427,26 @@ for (const when of [
       }
       assert.deepEqual(receipts, [], 'Stopping a queue is not a natural drain')
     }
+    await tick()
+    const shouldTruncate = !when.startsWith('drain') && when !== 'missing stop receipt' &&
+      when !== 'unscoped scalar receipt' && when !== 'fully played tail'
+    const expected = {
+      type: 'conversation.item.truncate', item_id: 'audio-a',
+      content_index: when === 'separate content parts' ? 1 : when === 'interleaved content parts' ? 0 : 2,
+      audio_end_ms: when === 'separate content parts' ? 25 : when === 'interleaved content parts' ? 125 : 100,
+    }
+    if (when === 'delayed stop receipt') assert.deepEqual(truncations(), [])
+    else assert.deepEqual(truncations(), shouldTruncate ? [expected] : [])
     assert.equal(live.speaking, false)
     await start('b')
     await chunk('b')
     assert.equal(player.playing, true)
+    if (when === 'delayed stop receipt') {
+      stopReceipt.resolve(measuredMs)
+      await tick()
+      assert.deepEqual(truncations(), [expected])
+      assert.equal(player.playing, true, 'The late stop receipt cannot retire the new queue')
+    }
     assert.equal(stale.stop('obsolete'), false)
     const current = chunks.at(-1)
     for (const staleReceipt of [{ ...current, sessionId: 'old' }, { ...current, turnId: 'old' }, { ...current, playbackSeq: 0 }]) {
@@ -432,5 +463,174 @@ for (const when of [
     player.context.sources.at(-1).onended()
     assert.equal(live.notifyPlaybackEnded(receipts.at(-1)), true)
     assert.equal(live.speaking, false)
+    assert.deepEqual(truncations(), shouldTruncate ? [expected] : [])
   })
+}
+
+
+test('a sequence-bound stop receipt only measures the exact renderer queue and item', () => {
+  const player = new LiveAudioPlayer(FakeAudioContext)
+  const base = { data: pcm, sessionId: 'session', turnId: 'turn', itemId: 'audio', contentIndex: 1, playbackSeq: 1 }
+  player.enqueue(base)
+  player.enqueue({ ...base, playbackSeq: 2 })
+  player.context.currentTime = 0.1
+  assert.equal(player.stopPlayback(base), null)
+  assert.equal(player.playing, true)
+  assert.equal(player.stopPlayback({ ...base, playbackSeq: 2, itemId: 'old' }), null)
+  assert.equal(player.playing, true)
+  assert.equal(player.stopPlayback({ ...base, playbackSeq: 2, contentIndex: 0 }), null)
+  assert.equal(player.playing, true)
+  assert.equal(player.stopPlayback({ ...base, playbackSeq: 2 }), 100)
+  assert.equal(player.playing, false)
+  assert.equal(player.stopPlayback({ ...base, playbackSeq: 2 }), null)
+  player.close()
+})
+
+
+test('a delayed stop receipt is not applied after reconnection', async (t) => {
+  const chunks = []
+  const pending = Promise.withResolvers()
+  const live = new OpenAiRealtimeSession({ apiKey: 'test-only', Socket: FakeSocket }, {
+    onAudioChunk: chunk => chunks.push(chunk),
+  })
+  t.after(() => live.close())
+  async function begin(id) {
+    const ready = live.connect()
+    const socket = live.socket
+    socket.emit('open')
+    await socket.deliver({ type: 'session.updated' })
+    await ready
+    await socket.deliver({ type: 'response.created', response: { id } })
+    await socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: 'audio-' + id, delta: pcm })
+    return socket
+  }
+  const oldSocket = await begin('old')
+  await oldSocket.deliver({ type: 'response.done', response: { id: 'old', status: 'completed', output: [] } })
+  assert.equal(live.notifyPlaybackStopped(chunks[0], () => pending.promise), true)
+  live.close('reconnecting')
+  const newSocket = await begin('new')
+  assert.notEqual(chunks[0].sessionId, chunks[1].sessionId)
+  pending.resolve([{ itemId: 'audio-old', contentIndex: 0, playedMs: 50 }])
+  await tick()
+  assert.equal(oldSocket.sent.some(m => m.type === 'conversation.item.truncate'), false)
+  assert.equal(newSocket.sent.some(m => m.type === 'conversation.item.truncate'), false)
+  assert.equal(live.speaking, true)
+  assert.equal(live.notifyPlaybackStopped(chunks[0]), false)
+  assert.equal(live.notifyPlaybackEnded(chunks[0]), false)
+})
+
+test('content-part clocks exclude queued gaps and stale source callbacks', () => {
+  const receipts = []
+  const player = new LiveAudioPlayer(FakeAudioContext, { onIdle: receipt => receipts.push(receipt) })
+  const part = { data: pcm, sessionId: 'session', turnId: 'turn', itemId: 'audio' }
+  player.enqueue({ ...part, contentIndex: 0, playbackSeq: 1 })
+  player.enqueue({ ...part, contentIndex: 1, playbackSeq: 2 })
+  player.context.currentTime = 0.05
+  assert.equal(player.playedMs(), 0, 'Part 1 has not begun')
+  player.enqueue({ ...part, contentIndex: 0, playbackSeq: 3 })
+  assert.equal(player.playedMs(), 50, 'Only the first part-0 segment is playing')
+  player.context.currentTime = 0.1
+  player.context.sources[0].onended()
+  player.context.currentTime = 0.15
+  assert.equal(player.playedMs(), 100, 'The intervening part does not advance part 0')
+  player.context.currentTime = 0.225
+  const lateEnded = player.context.sources[2].onended
+  assert.equal(player.stopPlayback({ ...part, contentIndex: 1, playbackSeq: 3, allParts: true }), null)
+  assert.equal(player.playing, true)
+  assert.deepEqual(player.stopPlayback({ ...part, contentIndex: 0, playbackSeq: 3, allParts: true }), [
+    { itemId: 'audio', contentIndex: 0, playedMs: 125 },
+    { itemId: 'audio', contentIndex: 1, playedMs: 100 },
+  ])
+  assert.equal(player.playing, false)
+  player.enqueue({ ...part, turnId: 'new-turn', contentIndex: 0, playbackSeq: 4 })
+  lateEnded()
+  assert.equal(player.playing, true)
+  assert.deepEqual(receipts, [])
+  assert.equal(player.playedMs(), 0)
+  player.close()
+})
+
+for (const clock of [0.05, 0.225]) {
+  for (const stopDuringFollowUp of [false, true, 'before follow-up']) {
+    test(`a stop reconciles both queued response items on a tool follow-up (clock ${clock}, generating ${stopDuringFollowUp})`, async (t) => {
+      const audio = new AudioCoordinator()
+      const player = new LiveAudioPlayer(FakeAudioContext)
+      let liveState = {}, blockedAudioTurn = '', handlers
+      const send = (event, data) => {
+        ;({ liveState, blockedAudioTurn } = dispatchPlayback(event, data, liveState, player, blockedAudioTurn,
+          () => assert.fail('Unexpected fallback receipt')))
+      }
+      const live = new OpenAiRealtimeSession({ apiKey: 'test-only', Socket: FakeSocket }, {
+        onState: status => send('liveState', status),
+        onAudioChunk: chunk => handlers.onAudioChunk(chunk),
+        onStopAudio: (...args) => handlers.onStopAudio(...args),
+        onProposeActions: () => assert.fail('Screen sharing is disabled'),
+      })
+      handlers = openaiPlaybackHandlers(audio, send, live, async (method, target) => {
+        assert.equal(method, 'stopLiveAudio')
+        return player.stopPlayback(target)
+      })
+      t.after(() => { live.close(); player.close() })
+      const ready = live.connect()
+      const socket = live.socket
+      socket.emit('open')
+      await socket.deliver({ type: 'session.updated' })
+      await ready
+      const start = (id, metadata) => socket.deliver({ type: 'response.created', response: { id, metadata } })
+      const chunk = id => socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: 'item-' + id, content_index: 0, delta: pcm })
+      const done = id => socket.deliver({ type: 'response.done', response: { id, status: 'completed', output: [{ type: 'message' }] } })
+      await start('a')
+      await chunk('a')
+      await chunk('a')
+      const turn = live.turnId
+      if (stopDuringFollowUp === 'before follow-up') {
+        player.context.currentTime = clock
+        assert.equal(audio.stopOutput('review'), true)
+        await tick()
+        assert.equal(player.playing, false)
+      }
+      await socket.deliver({ type: 'response.done', response: { id: 'a', status: 'completed', output: [
+        { type: 'message' },
+        { type: 'function_call', name: LIVE_TOOL_NAME, call_id: 'call-a', arguments: JSON.stringify({
+          goal: 'Click', actions: [{ name: 'click', x: 500, y: 500 }],
+        }) },
+      ] } })
+      const rejection = socket.sent.find(m => m.item?.call_id === 'call-a')
+      assert.equal(JSON.parse(rejection.item.output).reason, 'screen_share_disabled')
+      const followUp = socket.sent.find(m => m.type === 'response.create')
+      await start('b', followUp.response.metadata)
+      await chunk('b')
+      assert.equal(live.turnId, turn, 'The response and its tool follow-up share a playback turn')
+      if (!stopDuringFollowUp) await done('b')
+      if (stopDuringFollowUp !== 'before follow-up') {
+        player.context.currentTime = clock
+        assert.equal(audio.stopOutput('review'), true)
+        await tick()
+      }
+      assert.equal(player.playing, false)
+      if (stopDuringFollowUp) {
+        await chunk('b') // Generated after the stop, intentionally discarded.
+        await socket.deliver({ type: 'response.output_audio.delta', response_id: 'unbound',
+          item_id: 'unbound', delta: pcm })
+        assert.equal(player.playing, false)
+        await done('b')
+      }
+      const expected = clock === 0.05
+        ? [
+          { type: 'conversation.item.truncate', item_id: 'item-a', content_index: 0, audio_end_ms: 50 },
+          { type: 'conversation.item.truncate', item_id: 'item-b', content_index: 0, audio_end_ms: 0 },
+        ]
+        : [
+          { type: 'conversation.item.truncate', item_id: 'item-b', content_index: 0,
+            audio_end_ms: stopDuringFollowUp === 'before follow-up' ? 0 : 25 },
+        ]
+      assert.deepEqual(socket.sent.filter(m => m.type === 'conversation.item.truncate'), expected)
+      assert.equal(live.speaking, false)
+      await start('c')
+      await chunk('c')
+      assert.equal(player.playing, true)
+      await socket.deliver({ type: 'response.done', response: { id: 'a', status: 'completed', output: [] } })
+      assert.deepEqual(socket.sent.filter(m => m.type === 'conversation.item.truncate'), expected)
+    })
+  }
 }
