@@ -1226,16 +1226,27 @@ def _prepare_filters_for_matrix(
 
 
 def _summary_labels(headers: list[str], min_col: int) -> list[str]:
-  """Keep unique labels unchanged; qualify duplicates by worksheet position."""
-  counts = Counter(headers)
-  used = set(headers)
+  """Keep unique preview keys; qualify collisions by worksheet position."""
+  # shared._json_safe bounds dictionary keys to 120 characters and sanitizes
+  # control characters. Resolve collisions in that same key space, including
+  # a literal header that equals a generated label.
+  key_limit = 120
+  bases = [sanitize_text(header, key_limit) or _index_to_col(min_col + offset)
+           for offset, header in enumerate(headers)]
+  counts = Counter(bases)
+  used = set(bases)
   labels = []
-  for offset, header in enumerate(headers):
-    label = header
-    if counts[header] > 1:
-      suffix = f' [{_index_to_col(min_col + offset)}]'
-      while label in used:
-        label += suffix
+  for offset, base in enumerate(bases):
+    label = base
+    if counts[base] > 1:
+      column = _index_to_col(min_col + offset)
+      serial = 1
+      while True:
+        suffix = f' [{column}]' if serial == 1 else f' [{column}:{serial}]'
+        label = sanitize_text(base, key_limit - len(suffix)) + suffix
+        if label not in used:
+          break
+        serial += 1
       used.add(label)
     labels.append(label)
   return labels
