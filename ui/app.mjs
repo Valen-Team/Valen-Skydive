@@ -23,6 +23,7 @@ import {
 } from '../src/workflows.mjs'
 import { isSafeVerifiedSourceUrl } from '../src/background-browser.mjs'
 import { showReport } from './activity.mjs'
+import { installExportParts } from './export-parts.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
@@ -1519,6 +1520,7 @@ function showWorkflowNotice(msg) {
 }
 
 function setWorkflowView(view) {
+  if (view !== 'json') workflowExport.reset()
   $('wfListView').hidden = view !== 'list'
   $('wfEditorView').hidden = view !== 'editor'
   $('wfParamView').hidden = view !== 'params'
@@ -1760,8 +1762,10 @@ function openWorkflowJsonView(mode, initialJson = '') {
   workflowsOpen = true
   $('workflowsPanel').hidden = false
   clearWorkflowMessages()
-  $('wfJsonArea').value = initialJson
+  workflowExport.reset()
   $('wfJsonArea').readOnly = mode === 'export'
+  if (mode === 'export') workflowExport.open(initialJson)
+  else $('wfJsonArea').value = initialJson
   $('wfJsonCopy').hidden = mode !== 'export'
   $('wfJsonImportSubmit').hidden = mode !== 'import'
   setWorkflowView('json')
@@ -1794,6 +1798,7 @@ function closeWorkflowsPanel(restoreFocus = false) {
   }
   clearWorkflowMessages()
   $('wfParamFields').replaceChildren()
+  workflowExport.reset()
   $('wfJsonArea').value = ''
   $('workflowsPanel').hidden = true
   if (restoreFocus) field.focus({ preventScroll: true })
@@ -2514,6 +2519,14 @@ function fitLaunchPanel() {
 
 localize()
 icons()
+// Boot with saved desktop settings can close the workflow panel immediately.
+const workflowExport = installExportParts({
+  area: $('wfJsonArea'),
+  button: $('wfJsonCopy'),
+  controls: $('wfExportParts'),
+  notice: showWorkflowNotice,
+  clear: clearWorkflowMessages,
+})
 const studio = installStudio({
   onChange() {
     if (native && ttsState.speaking) call('stopTts').catch(() => {})
@@ -5162,14 +5175,6 @@ $('wfExportAll').onclick = async () => {
 $('wfJsonClose').onclick = () => {
   clearWorkflowMessages()
   setWorkflowView('list')
-}
-$('wfJsonCopy').onclick = async () => {
-  try {
-    await navigator.clipboard?.writeText?.($('wfJsonArea').value)
-    showWorkflowNotice('已复制无敏工作流 JSON')
-  } catch {
-    $('wfJsonArea').select()
-  }
 }
 $('wfJsonImportSubmit').onclick = async () => {
   clearWorkflowMessages()
