@@ -1848,7 +1848,14 @@ const host = {
           requiresVisualGrounding: Boolean(!task.axContext && !task.controls),
           permission: 'original',
         },
-        { signal },
+        {
+          signal,
+          // This capture must register observations on the current planning turn.
+          requestFreshFrame: async ({ signal }) => {
+            const frame = await observeFrame(task, signal, false)
+            return { frame, ...screenshotSize(frame) }
+          },
+        },
       )
       signal.throwIfAborted()
       if (evidence.mode === 'blocked') throw Error('当前窗口受隐私策略限制，已暂停观察')
@@ -2498,10 +2505,6 @@ function syncStateObserver() {
           })
         : null,
     isAuthorized: () => Boolean(control && !control.closed && !trayController?.captureBlocked()),
-    requestFreshFrame: async ({ signal }) => {
-      const frame = await observeFrame(session.task, signal, false)
-      return { frame, ...screenshotSize(frame) }
-    },
   })
 }
 syncStateObserver()
