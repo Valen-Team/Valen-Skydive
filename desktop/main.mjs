@@ -34,6 +34,7 @@ import {
   appPreferences,
   bindPreferences,
   preferenceDiagnostics,
+  preferencePanelSnapshot,
   runPrefsCommand,
   sanitizeReportForExport,
 } from './app-preferences.mjs'
@@ -1164,6 +1165,25 @@ function activeApplication() {
   const app = id == null ? '' : control.driver.focusName?.(id)?.trim()
   if (app) return { id, app }
 }
+function preferenceBindingOptions(taskMeta) {
+  return {
+    getRecipient: currentPreferenceRecipient,
+    isSharingEnabled: () =>
+      Boolean(control && session.config.desktop && !selecting && !sharedLive && !trayController?.captureBlocked()),
+    matchAppPolicy,
+    getPolicyRules: () => appPolicyStore?.snapshot?.() ?? null,
+    task: {
+      mode: session.config.mode,
+      brain: session.config.brain,
+      modelSlot: session.config.modelSlot,
+      instructions: session.config.instructions,
+      ...taskMeta,
+    },
+  }
+}
+function preferencesPanelState(active = activeApplication()) {
+  return preferencePanelSnapshot(preferences, active, preferenceBindingOptions())
+}
 function currentPreferenceRecipient() {
   if (session.config.mode === 'local' || session.config.brain === 'dual' || session.config.modelSlot === 'valen') {
     return null
@@ -1413,7 +1433,7 @@ async function managePreferences(text) {
     const now = activeApplication()
     if (now?.id !== active.id || now.app !== active.app || session.task) throw Error('应用已切换')
     runPrefsCommand(preferences, text, { activeApp: active, currentActiveApp: now, confirmed: true })
-    send('preferencesState', preferences.snapshot(active.app))
+    send('preferencesState', preferencesPanelState(active))
   }
   const snap = preferences.snapshot(active.app)
   const appLines = snap.appNotes.map((note, i) => `${i + 1}. ${note}`)
@@ -1449,20 +1469,7 @@ async function manageMcp(client) {
 const host = {
   preferences: (taskMeta) =>
     preferences
-      ? bindPreferences(preferences, activeApplication, {
-          getRecipient: currentPreferenceRecipient,
-          isSharingEnabled: () =>
-            Boolean(control && session.config.desktop && !selecting && !sharedLive && !trayController?.captureBlocked()),
-          matchAppPolicy,
-          getPolicyRules: () => appPolicyStore?.snapshot?.() ?? null,
-          task: {
-            mode: session.config.mode,
-            brain: session.config.brain,
-            modelSlot: session.config.modelSlot,
-            instructions: session.config.instructions,
-            ...taskMeta,
-          },
-        })
+      ? bindPreferences(preferences, activeApplication, preferenceBindingOptions(taskMeta))
       : undefined,
   // routeFinalUtterance already classifies desktop turns before Session.submit.
   hasVisibleProgress,
@@ -2549,12 +2556,12 @@ function tryIdlePreferenceIntent(text, { voice = false } = {}) {
   }
   if (intent.action === 'skip-once') {
     preferences.setSkipOnce(intent.enabled)
-    send('preferencesState', preferences.snapshot(activeApplication()?.app ?? null))
+    send('preferencesState', preferencesPanelState())
     return true
   }
   if (intent.action === 'undo') {
     preferences.undo()
-    send('preferencesState', preferences.snapshot(activeApplication()?.app ?? null))
+    send('preferencesState', preferencesPanelState())
     return true
   }
   send('preferenceProposal', { ...intent, id: randomUUID() })
@@ -5079,19 +5086,7 @@ function register() {
           if (!preferences) throw Error('偏好存储未初始化')
           const active = activeApplication()
           const { action: prefAction, scope, app: targetApp, index, note, enabled, proposal, confirmed } = data || {}
-          if (prefAction === 'snapshot') {
-            return {
-              ...preferences.snapshot(active?.app ?? null),
-              binding: bindPreferences(preferences, activeApplication, {
-                getRecipient: currentPreferenceRecipient,
-                isSharingEnabled: () => Boolean(control && session.config.desktop && !trayController?.captureBlocked()),
-                matchAppPolicy,
-                getPolicyRules: () => appPolicyStore?.snapshot?.() ?? null,
-                includeStatus: true,
-                consumeSkipOnce: false,
-              }),
-            }
-          }
+          if (prefAction === 'snapshot') return preferencesPanelState(active)
           if (prefAction === 'add') preferences.add({ scope, app: targetApp || active?.app, note })
           else if (prefAction === 'edit') preferences.update({ scope, app: targetApp || active?.app, index, note })
           else if (prefAction === 'remove') preferences.remove({ scope, app: targetApp || active?.app, index })
@@ -5107,7 +5102,7 @@ function register() {
             })
           } else if (prefAction === 'recover') preferences.recover()
           else throw Error('未知的偏好操作')
-          const snap = preferences.snapshot(active?.app ?? null)
+          const snap = preferencesPanelState(active)
           send('preferencesState', snap)
           return snap
         }

@@ -10,6 +10,7 @@ import {
   MAX_NOTE_LEN,
   PREFERENCES_SCHEMA_VERSION,
   countGlobalChars,
+  describePreferenceDisclosure,
   isSensitivePreference,
   isTaskEligibleForPreferences,
   normalizeAppPolicyDecision,
@@ -535,6 +536,13 @@ export function bindPreferences(store, identify, options = undefined) {
       return safe.length ? safe.slice() : undefined
     },
   }
+}
+
+// Model bindings carry callbacks; send only their display data across Electron IPC.
+export function preferencePanelSnapshot(store, active, options) {
+  const state = store.snapshot(active?.app ?? null)
+  const binding = bindPreferences(store, () => active, { ...options, includeStatus: true, consumeSkipOnce: false })
+  return { ...state, disclosure: describePreferenceDisclosure(binding) }
 }
 
 export function runPrefsCommand(store, text, { activeApp = null, currentActiveApp = null, confirmed = false } = {}) {

@@ -195,7 +195,7 @@ function reasonLabel(reason, lang) {
 }
 
 export function buildPreferencesViewModel(state = {}, { lang = defaultLang } = {}) {
-  const disclosure = describePreferenceDisclosure(state.binding)
+  const disclosure = state.disclosure ?? describePreferenceDisclosure(state.binding)
   const appName = state.app?.name || disclosure.app || null
   const appNotes = Array.isArray(state.app?.notes) ? state.app.notes.slice() : []
   const globalNotes = Array.isArray(state.global) ? state.global.slice() : []
@@ -209,8 +209,8 @@ export function buildPreferencesViewModel(state = {}, { lang = defaultLang } = {
   const disclosureHeadline = disclosure.active
     ? pickText(
         lang,
-        `Will send ${disclosure.notes.length} preference(s) to ${recipientTarget}`,
-        `本次将向 ${recipientTarget} 发送 ${disclosure.notes.length} 条偏好`,
+        `May send ${disclosure.notes.length} preference(s) to ${recipientTarget}`,
+        `本次可能向 ${recipientTarget} 发送 ${disclosure.notes.length} 条偏好`,
       )
     : pickText(
         lang,
