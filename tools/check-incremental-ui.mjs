@@ -160,6 +160,10 @@ export async function checkIncrementalUI(browser, origin, lang) {
           window.downloadMode = data.mode
           return new Promise((resolve) => { window.finishDownload = resolve })
         }
+        if (op === 'cancelVoiceInstall') {
+          window.finishDownload({ voice: false, canceled: true })
+          return { cancelled: true }
+        }
         if (op === 'testMic') return (window.testingMic = data)
         if (op === 'voiceTest') {
           if (!data.stop && window.micBusy) return false
@@ -871,7 +875,8 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('welcomeVoice').click()
   await page.evaluate(() => { window.holdDownload = true })
   await $('launchVoice').click()
-  await emit('voiceProgress', '35.2 MB 27%')
+  const downloadProgress = (mb) => emit('voiceProgress', { received: Math.ceil(mb * 1048576), total: 128 * 1048576 })
+  await downloadProgress(35.2)
   await $('launchSettings').click()
   const noteInView = () => $('voiceNote').evaluate((note) => {
     const box = document.querySelector('#settings').getBoundingClientRect()
@@ -879,14 +884,25 @@ export async function checkIncrementalUI(browser, origin, lang) {
     return rect.height > 0 && rect.top >= box.top && rect.bottom <= box.bottom
   })
   assert(await noteInView(), 'Opening settings should show the current download')
-  assert(await $('downloadVoice').isDisabled())
+  const cancelLabel = lang === 'en' ? 'Cancel' : '取消'
+  assert(await $('downloadVoice').isEnabled())
+  assert.equal(await $('downloadVoice').innerText(), cancelLabel)
   assert(await $('importVoice').isDisabled())
   assert.match(await $('voiceNote').innerText(), /35\.2 MB 27%/)
-  await emit('voiceProgress', '70.4 MB 55%')
+  await downloadProgress(70.4)
   await emit('displays', [])
   await $('closeSettings').click()
   assert.match(await $('launchVoiceState').innerText(), /70\.4 MB 55%/)
+  assert.equal(await $('launchVoice').innerText(), cancelLabel)
+  await $('launchSettings').click()
+  await $('downloadVoice').click()
+  assert.equal(await page.evaluate(() => window.calls.filter((op) => op === 'cancelVoiceInstall').length), 1)
   assert.equal(await page.evaluate(() => window.calls.filter((op) => op === 'installVoice').length), 1)
+  assert(await $('importVoice').isEnabled())
+  await $('closeSettings').click()
+  assert(await $('launchVoiceState').isHidden())
+  await $('launchVoice').click()
+  assert.equal(await page.evaluate(() => window.calls.filter((op) => op === 'installVoice').length), 2)
   await page.evaluate(() => window.finishDownload({ voice: false, offerMirrors: true }))
   await $('launchMirrorRetry').waitFor()
   assert(await $('launchVoice').isEnabled())
