@@ -86,6 +86,9 @@ test('canonical equivalents of a withdrawal stay read-only after interruption', 
 test('explicit withdrawals and pauses are not new localized requests', () => {
   for (const text of [
     'Abra a agenda de jeito nenhum', 'Abra a agenda aguarde', 'Abra a agenda pera aí',
+    'Clique em Salvar eu mudei de ideia', 'Envie o email mudei de opinião',
+    'Envía el correo cancélalo', 'Abre la agenda cancelala ahora', 'Envíe los archivos cancélelos',
+    'Abre la agenda cambio de opinión', 'Abre la agenda cambié de idea',
     'Abre la agenda de ninguna manera', 'Abre la agenda aguarda', 'Abre la agenda un momento',
   ]) assert.equal(readOnlyAfterInterruption(text), true, text)
 })
@@ -125,6 +128,7 @@ test('complete coordinates, quoted labels and literal values remain eligible for
     'Escribe "buenos días y haz clic"', 'Digite "bom dia" e clique em Salvar',
     'Abre la agenda y luego haz clic en Guardar', 'Abra a agenda e então role para baixo',
     'Clique em "Salvar e Fechar"', 'Abra a pasta pão e mel', 'Abre la carpeta pan y vino',
+    'Digite "mudei de ideia"', 'Escribe "cancélalo"', 'Haz clic en "Cambio de opinión"',
     'Digite aguarde', 'Escribe un momento', 'Pesquise de jeito nenhum',
     'Clique em "Não"', 'Clique em "Aguarde"', 'Clique em "De jeito nenhum"',
     'Haz clic en "Un momento"', 'Digite "aguarde de jeito nenhum"',

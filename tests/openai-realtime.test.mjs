@@ -890,6 +890,8 @@ for (const text of [
   'Uh',
   'Can you tell me which button you clicked?',
   'Abra a agenda na\u0303o',
+  'Envía el correo cancélalo',
+  'Clique em Salvar eu mudei de ideia',
   'Abra a agenda de jeito nenhum',
   'Abra a agenda aguarde',
   'Clique em Salvar qual a próxima etapa',

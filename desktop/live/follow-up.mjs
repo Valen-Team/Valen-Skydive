@@ -26,6 +26,7 @@ const goalPtEs = new RegExp('^(?:' + [
 const notRequestPtEs = new RegExp('(?<![\\p{L}])(?:' + [
   'n[ãa]o|nunca|jamás|mas|pero|ou|se|si|sem|sin|quando|cuando|antes|depois|después|até|hasta|talvez|quizás?|tal vez',
   'esper[ae]|cancel[ae]|par[ae] tudo|deix[ae]|deja|melhor|mejor|desist[oi]|esque[cç][ea]|olv[ií]d(?:a|al[oa]|ate)|sozinh[oa]|sol[oa]|foi|fue|já|ya|está|estava|estaba|deu|funcion(?:ou|ó|a)|né|verdad|certo',
+  'canc[eé]l(?:a|e)(?:l[oa]s?)|mudei de (?:id[eé]ia|opini[ãa]o)|cambi[oée] de (?:idea|opini[oó]n|parecer)',
   '(?:no|o) (?:l[aoe]s?|el|no|me|te|se|era|quiero|envíes|hagas)',
 ].join('|') + ')(?![\\p{L}])|(?<![\\p{L}])(?:que|quê|qué|qual|quais|cuál(?:es)?|quem|quién|onde|dónde)$', 'iu')
 const danglingPtEs = /^(?:o|a|os|as|el|la|los|las|um|uma|un|una|em|en|no|na|nos|nas|de|do|da|dos|das|del|para|por|e|y|com|con|sobre|ao|aos|à|às)$/iu
