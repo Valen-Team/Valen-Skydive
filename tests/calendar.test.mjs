@@ -191,6 +191,29 @@ test('article arrival offsets do not override the shared event duration', () => 
   assert.deepEqual(drafts.map(d => (Date.parse(d.endIso) - Date.parse(d.startIso)) / 60000), [90, 90, 30, 120, 45, 30, 120, 90, 45])
 })
 
+test('explicit compound article durations are retained as a whole', () => {
+  const header = '<header>2026-12-30 Europe/Paris · 90-minute workshop</header>'
+  const drafts = extractCalendarDrafts({
+    html: header
+      + '<article><h2>A</h2><time>09:30</time><p>Duration: 1 hour 30 minutes</p></article>'
+      + '<article><h2>B</h2><time>10:30</time><p>Duration: 2 hours and 15 minutes</p></article>'
+      + '<article><h2>C</h2><time>11:30 (1 hour 30 minutes)</time></article>'
+      + '<article><h2>D</h2><time>12:30 (2 hours 15 minutes)</time></article>'
+      + '<article><h2>E</h2><time>13:30</time><p>45 minutes</p></article>'
+      + '<article><h2>F</h2><time>14:30</time><p>Arrive 10 minutes early</p></article>'
+      + '<article><h2>G</h2><time>15:30 (2 hours, 15 minutes)</time></article>'
+      + '<article><h2>H</h2><time>16:30</time><p>2 hours 15 minutes</p></article>',
+    now: new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC',
+  })
+  assert.deepEqual(drafts.map(d => (Date.parse(d.endIso) - Date.parse(d.startIso)) / 60000), [90, 135, 90, 135, 45, 90, 135, 135])
+  const [withoutDefault] = extractCalendarDrafts({
+    html: '<header>2026-12-30 Europe/Paris</header>'
+      + '<article><h2>Talk</h2><time>09:30</time><p>Duração: 30 minutos</p></article>',
+    now: new Date('2026-12-20T12:00:00Z'), timeZone: 'UTC',
+  })
+  assert.equal((Date.parse(withoutDefault.endIso) - Date.parse(withoutDefault.startIso)) / 60000, 30)
+})
+
 test('extracts selected text using page context without overwriting explicit selection', () => {
   const [draft] = extractCalendarDrafts({
     html: scheduleHtml,

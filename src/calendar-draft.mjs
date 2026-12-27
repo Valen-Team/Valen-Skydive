@@ -409,22 +409,27 @@ function extractArticleDuration(block, sharedDuration) {
     ' ',
   )
   const text = withoutOffsets(block.text)
-  if (!sharedDuration) return extractDurationMinutes(text)
+  const parse = (value, localized) => {
+    // Keep both components of an explicit hour-and-minute duration.
+    const compound = /(?<![\p{L}\p{N}])(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:(?:and|,)\s*)?(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/iu.exec(value)
+    if (compound) return Math.round(Number(compound[1]) * 60 + Number(compound[2]))
+    return extractDurationMinutes(value, localized)
+  }
 
   // An explicit quantity inside <time> can be a duration, but minute
   // components of clocks (such as 14h30min or 14点30分) cannot.
   const time = withoutOffsets(block.time)
-  const timeDuration = /(?:^|[\s(·,;])(\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时))(?![\p{L}\p{N}])/iu.exec(time)
+  const timeDuration = /(?:^|[\s(·,;])(\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时)(?:[\s,]+(?:(?:and|e|y)\s+)?\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|minutos?|分钟))?)(?![\p{L}\p{N}])/iu.exec(time)
   if (timeDuration) {
     const value = timeDuration[1]
     const localized = /(?:minutos?|horas?)$/iu.test(value)
-    const duration = extractDurationMinutes(localized ? 'por ' + value : value, localized)
+    const duration = parse(localized ? 'por ' + value : value, localized)
     if (duration) return duration
   }
 
   const explicit = text.split(/\r?\n/).map(line => line.trim()).filter(line =>
     /^(?:duration|duração|duración|时长|持续时间)\s*[:：]/iu.test(line) ||
-    /^(?:\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|分|小时)\s*)+[.!。]?$/iu.test(line) ||
+    /^(?:\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|分|小时)\s*(?:(?:and|e|y)\s+)?)+[.!。]?$/iu.test(line) ||
     /^(?:por|durante|dura|lasts|lasting)\s+(?:\d|meia|media|uma|una)/iu.test(line) ||
     /\b(?:lasts|lasting|dura)\s+(?:\d|meia|media|uma|una)/iu.test(line) ||
     /^\d+(?:[.,]\d+)?\s*[-]\s*(?:minute|hour)\s+(?:workshop|session|class|meeting|event|talk|lecture|training|appointment)\b/iu.test(line)
@@ -434,10 +439,10 @@ function extractArticleDuration(block, sharedDuration) {
     const localized = PT_ES_SIGNAL.test(block.text) || /\b(?:por|durante|dura|minutos?|horas?)\b/iu.test(value)
     // A standalone localized quantity is an explicit duration field, too.
     const source = localized && /^\d/.test(value) ? 'por ' + value : value
-    const duration = extractDurationMinutes(source, localized)
+    const duration = parse(source, localized)
     if (duration) return duration
   }
-  return sharedDuration
+  return sharedDuration || extractDurationMinutes(text)
 }
 
 function detectTimeZoneHint(text, fallbackTz) {
