@@ -7,8 +7,20 @@ import { amendSpeech, awaitingReplacement } from './voice-flow.mjs'
 
 // Preserve word boundaries in the spaced scripts supported by the speech packs.
 // An Indic vowel sign or a decomposed accent can end a segment.
-const wordEnd = /[0-9\p{Script=Latin}\p{Script=Devanagari}\p{Script=Bengali}]\p{M}*$/u
+const wordEnd = /[0-9\p{Script=Latin}\p{Script=Devanagari}\p{Script=Bengali}]\p{M}*(?:[.,;:!?…।॥]+[\p{Pe}\p{Pf}"']*)?$/u
 const wordStart = /^[0-9\p{Script=Latin}\p{Script=Devanagari}\p{Script=Bengali}]/u
+
+// A period can also be part of an initialism or an address, rather than
+// sentence punctuation. Keep explicit address prefixes and dotted initials.
+const initialismEnd = /(?:^|[^\p{L}\p{N}])(?:\p{Script=Latin}\.)+$/u
+const initialismStart = /^(?:\p{Script=Latin}\.)+(?:\s|$)/u
+const addressEnd = /(?:^|[\s(<])(?:https?:\/\/[^\s]*\.|www\.(?:[^\s]*\.)?|[^\s@]+@[^\s@]+\.)$/i
+const addressStart = /^(?:[a-zA-Z0-9-]+[./?#][^\s]|[a-z0-9-]+(?:\s|$))/
+// When the next segment already contains an email address, keep an immediately
+// preceding dot-separated local part intact. A transcript alone cannot always
+// distinguish this from a sentence ending; preserve the existing join there.
+const emailPrefixEnd = /(?:^|[\s(<])[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*\.$/i
+const emailStart = /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i
 
 export function joinUtteranceParts(parts) {
   let out = ''
@@ -19,9 +31,15 @@ export function joinUtteranceParts(parts) {
       out = part
       continue
     }
+    // ASR can split a decimal or a clock time immediately after its separator.
+    const insideNumber = /\p{Nd}[.,:]$/u.test(out) && /^\p{Nd}/u.test(part)
+    const insideInitialism = initialismEnd.test(out) && initialismStart.test(part)
+    const insideAddress = (addressEnd.test(out) && addressStart.test(part)) ||
+      (emailPrefixEnd.test(out) && emailStart.test(part))
     // Keep the repair marker distinct from a short label or stop command.
     const needsSpace =
-      (wordEnd.test(out) && wordStart.test(part)) ||
+      (wordStart.test(part) && wordEnd.test(out) &&
+        !insideNumber && !insideInitialism && !insideAddress) ||
       (out.endsWith('不对') && awaitingReplacement(out))
     out += (needsSpace ? ' ' : '') + part
   }

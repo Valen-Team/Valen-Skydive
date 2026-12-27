@@ -171,3 +171,42 @@ test('the separate chord is polled without enabling the command shortcut', async
   await ctrl.cancel()
   assert.equal((await ctrl.trigger()).reason, 'disabled')
 })
+
+test('literal dictation keeps sentence and number boundaries across ASR segments', async () => {
+  for (const [segments, expected] of [
+    [['Bom dia.', 'Tudo bem?'], 'Bom dia. Tudo bem?'],
+    [['Olá', ',', 'mundo!'], 'Olá, mundo!'],
+    [['Wait!', '2027 already?'], 'Wait! 2027 already?'],
+    [['Mr.', 'Smith'], 'Mr. Smith'],
+    [['U.', 'S.', 'office'], 'U.S. office'],
+    [['U.', 'S.A. office'], 'U.S.A. office'],
+    [['U.S.', 'A. office'], 'U.S.A. office'],
+    [['Backup to https://docs.', 'example.com'], 'Backup to https://docs.example.com'],
+    [['www.', 'example.com'], 'www.example.com'],
+    [['See https://example.', 'com for details'], 'See https://example.com for details'],
+    [['Visit https://example.com.', 'Thanks for reading'], 'Visit https://example.com. Thanks for reading'],
+    [['Open https://docs.example.', 'com/help'], 'Open https://docs.example.com/help'],
+    [['Email user@docs.', 'example.com'], 'Email user@docs.example.com'],
+    [['Send to a.', 'b@example.com'], 'Send to a.b@example.com'],
+    [['first.', 'last@example.com'], 'first.last@example.com'],
+    [['Hello!', 'contact@example.com'], 'Hello! contact@example.com'],
+    [['Visit https://example.com.', 'Thanks!'], 'Visit https://example.com. Thanks!'],
+    [['“Hello!”', 'Next'], '“Hello!” Next'],
+    [['हैलो।', 'दुनिया'], 'हैलो। दुनिया'],
+    [['বাংলা।', 'ভাষা'], 'বাংলা। ভাষা'],
+    [['3.', '14'], '3.14'],
+    [['R$ 1,', '50'], 'R$ 1,50'],
+    [['12:', '30'], '12:30'],
+    [['Hello', ', world'], 'Hello, world'],
+    [['你好。', '世界'], '你好。世界'],
+    [['你好。', 'Open Skydive'], '你好。Open Skydive'],
+  ]) {
+    const ptt = new PttSession()
+    let inserted
+    ptt.begin(1, null, text => { inserted = text; return true })
+    for (const segment of segments) ptt.onTranscript(segment, true)
+    assert.equal(ptt.previewText(), expected, JSON.stringify(segments))
+    assert.deepEqual(await ptt.commit(1), { committed: true })
+    assert.equal(inserted, expected)
+  }
+})
