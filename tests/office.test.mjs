@@ -11,12 +11,13 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import {
@@ -996,4 +997,160 @@ test('document setup finds Homebrew Python from Finder and explains the offline 
   await assert.rejects(installDocumentRuntime({
     offlineOnly: true, archive: 'offline.zip', exec: async () => { throw Error('missing') },
   }), (err) => err.code === 'PYTHON_MISSING' && /离线导入.*需 Python 3\.10\+/.test(err.message))
+})
+
+function syntheticRuntimeInstall(t, { previous = true, failure = null, controller } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'doc-runtime-probe-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const home = join(dir, 'runtime')
+  const pythonPath = join(home, 'venv/bin/python')
+  const marker = join(home, 'old-marker')
+  const oldMeta = '{"runtimeVersion":"0.1.0","source":"online"}'
+  const oldState = '{"enabled":true}'
+  if (previous) {
+    mkdirSync(dirname(pythonPath), { recursive: true })
+    writeFileSync(pythonPath, 'old python')
+    writeFileSync(marker, 'old runtime bytes')
+    writeFileSync(join(home, 'installed.json'), oldMeta)
+    writeFileSync(join(home, 'state.json'), oldState)
+  }
+
+  const probeBackups = []
+  const backupPaths = () => readdirSync(dir).filter(name => name.startsWith('doc-runtime-stage-'))
+    .map(name => join(dir, name, 'backup')).filter(existsSync)
+  const exec = async (file, args) => {
+    if (args[0] === '-c') return { stdout: '3.12.0|python3' }
+    if (args[0] === '-m' && args[1] === 'venv') {
+      const staged = join(args.at(-1), 'bin/python')
+      mkdirSync(dirname(staged), { recursive: true })
+      writeFileSync(staged, 'new python')
+      return { stdout: '' }
+    }
+    if (args[0] === '-m' && args[1] === 'pip') return { stdout: '' }
+    if (args.includes('--probe')) {
+      const candidate = readFileSync(file, 'utf8') === 'new python'
+      if (candidate) {
+        assert.equal(file, pythonPath, 'probe must test the final installed path')
+        probeBackups.push(backupPaths().map(path => readFileSync(join(path, 'old-marker'), 'utf8')))
+        if (failure === 'probe') throw Error('fixture import failure')
+        if (failure === 'replaced') {
+          renameSync(home, join(dir, 'concurrently-moved'))
+          mkdirSync(home)
+          writeFileSync(join(home, 'other-marker'), 'independent runtime')
+          throw Error('fixture import failure')
+        }
+        if (failure === 'cancel') controller.abort()
+      }
+      return { stdout: JSON.stringify({
+        ok: true,
+        python: { version: '3.12.0' },
+        packages: candidate && failure === 'incomplete' ? { openpyxl: { installed: false } } : {},
+      }) }
+    }
+    throw Error('Unexpected fixture subprocess: ' + file)
+  }
+  const options = { home, env: { HOME: dir }, platform: 'linux', exec, signal: controller?.signal }
+  const expectOld = () => {
+    assert.equal(readFileSync(marker, 'utf8'), 'old runtime bytes')
+    assert.equal(readFileSync(pythonPath, 'utf8'), 'old python')
+    assert.equal(readFileSync(join(home, 'installed.json'), 'utf8'), oldMeta)
+    assert.equal(readFileSync(join(home, 'state.json'), 'utf8'), oldState)
+    assert.deepEqual(readdirSync(dir), ['runtime'])
+  }
+  return { dir, home, pythonPath, marker, options, probeBackups, backupPaths, expectOld }
+}
+
+test('runtime installation preserves the previous environment on a failed final probe', async (t) => {
+  for (const failure of ['probe', 'incomplete', 'cancel']) {
+    await t.test(failure, async (t) => {
+      const controller = new AbortController()
+      const f = syntheticRuntimeInstall(t, { failure, controller })
+      assert.equal((await inspectDocumentRuntime(f.options)).status, 'ready')
+      await assert.rejects(installDocumentRuntime(f.options), {
+        code: failure === 'cancel' ? 'CANCELLED' : 'PROBE_FAILED',
+      })
+      assert.deepEqual(f.probeBackups, [['old runtime bytes']])
+      f.expectOld()
+      assert.equal((await inspectDocumentRuntime({ ...f.options, signal: undefined })).status, 'ready')
+    })
+  }
+})
+
+test('runtime installation removes an invalid first install instead of reporting success', async (t) => {
+  const f = syntheticRuntimeInstall(t, { previous: false, failure: 'probe' })
+  await assert.rejects(installDocumentRuntime(f.options), { code: 'PROBE_FAILED' })
+  assert.equal(existsSync(f.home), false)
+  assert.deepEqual(readdirSync(f.dir), [])
+})
+
+test('runtime installation discards the old backup only after a successful final probe', async (t) => {
+  const f = syntheticRuntimeInstall(t)
+  const result = await installDocumentRuntime(f.options)
+  assert.deepEqual(f.probeBackups, [['old runtime bytes']])
+  assert.equal(result.installed, true)
+  assert.equal(result.status.status, 'ready')
+  assert.equal(readFileSync(f.pythonPath, 'utf8'), 'new python')
+  assert.equal(existsSync(f.marker), false)
+  assert.deepEqual(readdirSync(f.dir), ['runtime'])
+})
+
+test('runtime installation preserves a recoverable backup when restoring it fails', async (t) => {
+  const f = syntheticRuntimeInstall(t, { failure: 'probe' })
+  await assert.rejects(installDocumentRuntime({
+    ...f.options,
+    swap(from, to) {
+      if (basename(from) === 'backup') throw Error('fixture restore failure')
+      renameSync(from, to)
+    },
+  }), { code: 'ROLLBACK_FAILED' })
+  const [backup] = f.backupPaths()
+  assert.ok(backup)
+  assert.equal(readFileSync(join(backup, 'old-marker'), 'utf8'), 'old runtime bytes')
+  assert.equal(readFileSync(join(backup, 'venv/bin/python'), 'utf8'), 'old python')
+})
+
+test('runtime installation refuses to overwrite a different directory after the probe starts', async (t) => {
+  const f = syntheticRuntimeInstall(t, { failure: 'replaced' })
+  await assert.rejects(installDocumentRuntime(f.options), { code: 'ROLLBACK_FAILED' })
+  assert.equal(readFileSync(join(f.home, 'other-marker'), 'utf8'), 'independent runtime')
+  assert.equal(readFileSync(join(f.backupPaths()[0], 'old-marker'), 'utf8'), 'old runtime bytes')
+})
+
+test('runtime installation restores the previous directory if the initial swap fails', async (t) => {
+  const f = syntheticRuntimeInstall(t)
+  await assert.rejects(installDocumentRuntime({
+    ...f.options,
+    swap(from, to) {
+      if (to === f.home && basename(from) !== 'backup') throw Error('fixture initial swap failure')
+      renameSync(from, to)
+    },
+  }), /fixture initial swap failure/)
+  f.expectOld()
+})
+
+test('runtime installation probe failure is reported to the document settings UI', async (t) => {
+  const fixture = syntheticRuntimeInstall(t, { failure: 'probe' })
+  const doc = makeFakeDom()
+  const root = doc.createElement('div')
+  doc.body.append(root)
+  const errors = []
+  const mounted = mountDocumentTools(root, {
+    autoCheck: false,
+    t: (_zh, en) => en,
+    call: (action) => {
+      assert.equal(action, 'install')
+      return installDocumentRuntime(fixture.options)
+    },
+    onError: error => errors.push(error),
+  })
+  t.after(() => mounted.dispose())
+  mounted.update({ runtime: await inspectDocumentRuntime(fixture.options) })
+  const install = root.findAll(node => node.tagName === 'BUTTON').find(node => node.textContent === 'Install')
+  assert.ok(install)
+  await install.onclick()
+  assert.equal(errors[0]?.code, 'PROBE_FAILED')
+  assert.equal(root.findAll(node => node.textContent === 'Runtime installed').length, 0)
+  assert.ok(root.findAll(node => node.textContent.includes('fixture import failure')).length)
+  assert.ok(root.findAll(node => node.dataset?.state === 'ready').length)
+  fixture.expectOld()
 })

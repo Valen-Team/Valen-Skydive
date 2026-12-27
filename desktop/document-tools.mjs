@@ -557,23 +557,56 @@ async function extractArchiveSafe(archiveFile, destDir, { python, exec = execFil
 }
 
 function atomicSwapDirectory(stagedDir, targetDir, backupDir, swap = renameSync) {
-  if (!lstatSync(targetDir, { throwIfNoEntry: false })) {
-    swap(stagedDir, targetDir)
-    return
-  }
-  swap(targetDir, backupDir)
+  const staged = lstatSync(stagedDir)
+  const hasBackup = Boolean(lstatSync(targetDir, { throwIfNoEntry: false }))
+  const restoreError = (cause) => new DocumentServiceError(
+    'ROLLBACK_FAILED',
+    hasBackup ? `无法恢复旧运行环境，备份位于 ${backupDir}` : '无法清理未通过验证的新运行环境',
+    { cause: String(cause) },
+  )
+  if (hasBackup) swap(targetDir, backupDir)
   try {
     swap(stagedDir, targetDir)
   } catch (error) {
-    try {
-      if (lstatSync(targetDir, { throwIfNoEntry: false })) throw error
-      swap(backupDir, targetDir)
-    } catch (cause) {
-      throw new DocumentServiceError('ROLLBACK_FAILED', `无法恢复旧运行环境，备份位于 ${backupDir}`, { cause: String(cause) })
+    if (hasBackup) {
+      try {
+        if (lstatSync(targetDir, { throwIfNoEntry: false })) throw error
+        swap(backupDir, targetDir)
+      } catch (cause) {
+        throw restoreError(cause)
+      }
     }
     throw error
   }
-  rmSync(backupDir, { recursive: true, force: true })
+
+  // The final-path probe is asynchronous. Never move a different directory
+  // into or out of the runtime location if it changed while probing.
+  function assertCandidate() {
+    try {
+      const current = lstatSync(targetDir, { throwIfNoEntry: false })
+      if (!current?.isDirectory() || current.dev !== staged.dev || current.ino !== staged.ino) {
+        throw Error('运行环境目录已更改')
+      }
+    } catch (cause) {
+      throw restoreError(cause)
+    }
+  }
+
+  return {
+    commit() {
+      assertCandidate()
+      if (hasBackup) rmSync(backupDir, { recursive: true, force: true })
+    },
+    rollback() {
+      assertCandidate()
+      try {
+        swap(targetDir, stagedDir)
+        if (hasBackup) swap(backupDir, targetDir)
+      } catch (cause) {
+        throw restoreError(cause)
+      }
+    },
+  }
 }
 
 export async function installDocumentRuntime({
@@ -724,18 +757,31 @@ export async function installDocumentRuntime({
     })
 
     onProgress?.({ stage: 'commit', message: '启用文档运行环境…' })
-    atomicSwapDirectory(stagedRoot, paths.rootDir, backupRoot, swap)
+    const replacement = atomicSwapDirectory(stagedRoot, paths.rootDir, backupRoot, swap)
 
-    const status = await inspectDocumentRuntime({
-      home: paths.rootDir,
-      env,
-      platform,
-      manifestPath,
-      modulesDir,
-      runnerPath,
-      exec,
-      signal,
-    })
+    let status
+    try {
+      // Probe the relocated interpreter before discarding the previous venv.
+      status = await inspectDocumentRuntime({
+        home: paths.rootDir,
+        env,
+        platform,
+        manifestPath,
+        modulesDir,
+        runnerPath,
+        exec,
+        signal,
+      })
+      if (signal?.aborted) throw new DocumentServiceError('CANCELLED', '安装已取消')
+      if (!status.installed || !status.available || status.status !== 'ready') {
+        const reason = status.error || status.missingPackages.join(', ') || status.status
+        throw new DocumentServiceError('PROBE_FAILED', `文档运行环境安装验证失败: ${reason}`)
+      }
+    } catch (error) {
+      replacement.rollback()
+      throw error
+    }
+    replacement.commit()
     return { installed: true, dir: paths.rootDir, source: sourceKind, archiveSha256, status }
   } finally {
     if (!lstatSync(backupRoot, { throwIfNoEntry: false })) {
