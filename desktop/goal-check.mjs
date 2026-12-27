@@ -27,8 +27,10 @@ function localSaveIntent(text) {
   return text.split(/[.!?;,]|\s+(?:e|y|então|luego|depois|después)\s+/i).some((clause) =>
     localSaveAction.test(clause.trim().replace(/^(?:por favor|favor de|quero|quiero|deseo)\s+/i, '')))
 }
-const localUnsavedIntent =
-  /\b(?:não\s+(?:(?:quero|desejo|pretendo|precisa(?:mos)?|preciso|é necessário|é preciso)\s+)?(?:(?:clique|pressione)\s+(?:em\s+)?)?(?:salve|salva|salvar|guarde|guardar)|no\s+(?:(?:quiero|deseo|necesito|hace falta|es necesario)\s+)?(?:(?:hagas?|haga)\s+clic\s+en\s+|(?:pulses|presiones)\s+)?(?:guardes|guarde|guardar)|sem\s+salvar|sin\s+guardar)\b/i
+const ptUnsavedIntent =
+  /\b(?:não\s+(?:(?:quero|desejo|pretendo|preciso|precisa(?:mos)?|é necessário|é preciso)(?:\s+que)?\s+|é para\s+)?(?:(?:clique|pressione)\s+(?:(?:em|no|na|o|a|botão)\s+)*)?(?:salve|salva|salvar|guarde|guardar)|sem\s+salvar)\b/i
+const esUnsavedIntent =
+  /\b(?:no\s+(?:(?:quiero|deseo|necesito|hace falta|es necesario)(?:\s+que)?\s+)?(?:(?:hagas?\s+clic|pulses|presiones|pulse|presione)\s+(?:(?:en|el|botón)\s+)*)?(?:guardes|guarde|guardar)|sin\s+guardar)\b/i
 const saveControl = /^(?:save\b|salvar\b|guardar\b|保存)/i
 const savedStatus = /\bsaved\b|\breceipt (?:#|[A-Z]+-)?\d+\b|已保存|保存成功/i
 // Match a positive status line, not an incidental adjective inside a
@@ -65,10 +67,10 @@ export function requiresSave(goal) {
   for (const request of requests.toReversed()) {
     if (typeof request !== 'string') continue
     const text = request.normalize('NFC')
-      .replace(/((?:clique|clica|pressione|pulsa|pulse|presiona|presione|haz clic|haga clic)\s+(?:(?:em|no|na|en|el|botão|botón)\s+)*)(?:"(salvar|guardar)"|“(salvar|guardar)”|«(salvar|guardar)»|'(salvar|guardar)')/gi,
+      .replace(/((?:clique|clica|pressione|pulsa|pulse|pulses|presiona|presione|presiones|haz clic|hagas? clic)\s+(?:(?:em|no|na|en|el|o|a|botão|botón)\s+)*)(?:"(salvar|guardar)(?: [^"\n]+)?"|“(salvar|guardar)(?: [^”\n]+)?”|«(salvar|guardar)(?: [^»\n]+)?»|'(salvar|guardar)(?: [^'\n]+)?')/gi,
         (_, action, ...labels) => action + labels.slice(0, 4).find(Boolean))
     const local = maskQuotedSpans(text).replace(/«[^»]*»|'[^']*'|‘[^’]*’/g, '""')
-    if (leavesUnsaved.test(request) || localUnsavedIntent.test(local)) return false
+    if (leavesUnsaved.test(request) || ptUnsavedIntent.test(local) || esUnsavedIntent.test(local)) return false
     if (asksToSave.test(request) || localSaveIntent(local)) return true
   }
   return false
@@ -78,7 +80,12 @@ function awaitingSave({ goal, history, activity }, rows) {
   if (!requiresSave(goal)) return false
 
   const before = activity && saveReceipts.get(activity)
-  const fields = rows.flat().map((text) => text.normalize('NFC').trim())
+  const normalizedRows = rows.map((row) => row.map((text) => text.normalize('NFC').trim()))
+  const fields = normalizedRows.flat()
+  // OCR boxes may split a single status such as "no está guardado".
+  // Use row context to reject evidence, not to invent a positive receipt.
+  const unsaved = normalizedRows.some((row) => unsavedStatus.test(row.join(' '))) ||
+    fields.some((text) => unsavedStatus.test(text))
   const receipts = new Set(fields
     .filter((text) => (savedStatus.test(text) || localSavedStatus.test(text)) && !unsavedStatus.test(text))
     .map((text) => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')))
@@ -90,7 +97,7 @@ function awaitingSave({ goal, history, activity }, rows) {
   const saved =
     last?.key === 'primary+s' ||
     (last?.name === 'click' && saveControl.test((last[ocrTarget] || last[observedLabel])?.trim()))
-  return !saved || !before || fields.some((text) => unsavedStatus.test(text)) ||
+  return !saved || !before || unsaved ||
     ![...receipts].some((text) => !before.has(text))
 }
 

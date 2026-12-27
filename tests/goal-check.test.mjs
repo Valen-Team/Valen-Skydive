@@ -471,6 +471,13 @@ test('PT and ES save requests wait for both a save action and a new visible rece
       : 'El borrador no está guardado correctamente'
     assert.deepEqual(await observe([save], [negativeStatus], async () => wait), wait)
     assert.deepEqual(await observe([save], [receipt.replace('142', '141'), negativeStatus.normalize('NFD')], async () => wait), wait)
+    // OCR can split one status into several boxes on the same line.
+    const negatives = label.startsWith('Salvar')
+      ? [['Rascunho não', 'salvo'], ['Rascunho não foi', 'salvo com sucesso']]
+      : [['Borrador no está', 'guardado'], ['Borrador no', 'guardado correctamente']]
+    for (const cells of negatives) {
+      assert.deepEqual(await observe([save], cells, async () => wait), wait)
+    }
     assert.equal(checks, 0, goal)
     assert.equal((await observe([save], [receipt], async () => { throw Error('no plan') }))[0].name, 'done')
     assert.equal(checks, 1)
@@ -480,13 +487,17 @@ test('PT and ES save requests wait for both a save action and a new visible rece
 test('save intent follows localized revisions, not quoted text or unrelated phrases', () => {
   for (const revision of [
     'Não precisa salvar o rascunho.', 'No hace falta guardar el borrador.', 'No es necesario guardar el borrador.',
+    'Não clique no botão Salvar.', 'Não clique em “Salvar”.', 'Não clique no botão “Salvar rascunho”.', 'Não quero que salve.', 'Não é para salvar.',
+    'No pulses el botón Guardar.', 'No presiones el botón «Guardar».', 'No pulses el botón “Guardar borrador”.', 'No quiero que guardes.',
     'Não quero salvar o rascunho.', 'No quiero guardar el borrador.', 'Não salve o rascunho.', 'No guardes el borrador.', 'Sem salvar.', 'Sin guardar.', 'Não clique em salvar.', 'No hagas clic en guardar.']) {
     assert.equal(requiresSave({ originalRequest: 'Click Save draft.', revisions: [revision] }), false, revision)
   }
-  for (const revision of ['Salve o rascunho.', 'Guarda el borrador.', 'Clique em “Salvar”.', 'Haz clic en «Guardar».']) {
+  for (const revision of ['Salve o rascunho.', 'Guarda el borrador.', 'Clique em “Salvar”.', 'Clique no botão “Salvar rascunho”.', 'Haz clic en «Guardar».', 'Pulsa el botón “Guardar borrador”.']) {
     assert.equal(requiresSave({ originalRequest: 'Do not save.', revisions: [revision] }), true, revision)
   }
   assert.equal(requiresSave({ originalRequest: 'Guarda el borrador.', revisions: ['Escribe “no guardes el borrador”.'] }), true)
+  assert.equal(requiresSave({ originalRequest: 'Salve o rascunho.', revisions: ['Não clique no botão Busca.'] }), true)
+  assert.equal(requiresSave({ originalRequest: 'Salve o rascunho.', revisions: ['Não clique no botão Salvar.', 'Clique no botão Salvar.'] }), true)
   for (const literal of ['Digite “salve o rascunho”.', 'Escribe «guarda el borrador».', 'Guarda silencio.', 'Mude a cor da guarda.', 'O guia explica como salvar o rascunho.', 'Explica cómo guardar el borrador.']) {
     assert.equal(requiresSave(literal), false, literal)
   }
