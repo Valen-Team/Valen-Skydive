@@ -651,6 +651,7 @@ export function verifyBackgroundSnapshot(snapshot, request, networkState = {}) {
     if (!match) return false
     const prefix = line.trim().slice(0, match.index).trim()
     if (/^(?:sorry[,!:]?|there (?:are|were)|we(?: found)?|共找到|抱歉[，,]?)?$/i.test(prefix)) return true
+    if (/^(?:(?:your|the) )?(?:search|query)(?: for .+)? (?:returned|found|yielded|produced)$/i.test(prefix)) return true
     // Common unmarked results page: "Your search for X did not match any documents."
     return /^did not match any$/i.test(match[0]) && /^(?:your|the) (?:search|query)(?: for .+)?$/i.test(prefix)
   })) {
