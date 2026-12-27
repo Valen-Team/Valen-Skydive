@@ -213,6 +213,7 @@ export function createOverlayCaptureGuard({
   clearPointer,
   hideWindow,
   restoreWindow,
+  onExposureEnd,
   settleMs = 24,
   clearGraceMs = 30,
   captionMs = 2500,
@@ -399,7 +400,9 @@ export function createOverlayCaptureGuard({
     reset,
     status,
     beginExposed: () => exposed++,
-    endExposed: () => exposed--,
+    endExposed() {
+      if (--exposed === 0) onExposureEnd?.()
+    },
     // A capture that found nothing to hide is running: new text would end up in it.
     unguarded: () => exposed > 0,
     [OVERLAY_GUARD_EPOCH]: () => epoch,

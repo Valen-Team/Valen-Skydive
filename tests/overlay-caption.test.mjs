@@ -212,6 +212,63 @@ test('a caption queued while the overlay loads is guarded from when it is shown'
   assert.equal(await guard.hideForCapture(), true)
 })
 
+test('captions and drawings wait for the last exposed capture and respect clears', async () => {
+  const sent = []
+  const overlay = { isDestroyed: () => false, webContents: { send: (_, a) => sent.push(a) } }
+  const guard = createOverlayCaptureGuard({
+    isAlive: () => true, settleMs: 0, onExposureEnd: () => flushOverlayMarks(),
+  })
+  const setup = new Function('overlayCaptureGuard', 'overlay', 'control', 'modelText',
+    between('let overlayReady = false\n', '\nlet demonstration') +
+    '\noverlayReady = true\nreturn { mark, flushOverlayMarks }')
+  const { mark, flushOverlayMarks } = setup(guard, overlay, null, Symbol())
+  const label = { name: 'mark', shape: 'label', live: true, beside: true, label: 'Total' }
+  const caption = { name: 'caption', action: 'reply', preview: true }
+  await withOverlayHidden(guard, async () => {
+    await withOverlayHidden(guard, async () => {
+      mark(label)
+      mark({ name: 'arrow', live: true })
+      mark({ ...caption, text: 'A' })
+    })
+    mark({ ...caption, text: 'Answer' })
+    assert.deepEqual(sent, [])
+  })
+  assert.deepEqual(sent.map((a) => a.label ?? a.text ?? a.name), ['Total', 'arrow', 'Answer'])
+
+  guard.reset()
+  sent.length = 0
+  await assert.rejects(withOverlayHidden(guard, async () => {
+    mark(label)
+    mark({ name: 'draw', live: true })
+    mark({ ...caption, text: 'Stopped' })
+    mark({ name: 'clearPreview' })
+    mark({ name: 'clearLive' })
+    throw Error('capture cancelled')
+  }), /capture cancelled/)
+  assert.deepEqual(sent.map((a) => a.name), ['clearPreview', 'clearLive'])
+})
+
+test('loading the renderer mid-capture cannot replay stale pointers or control numbers', async () => {
+  const sent = []
+  const overlay = { isDestroyed: () => false, webContents: { send: (_, a) => sent.push(a) } }
+  const guard = createOverlayCaptureGuard({ isAlive: () => true, onExposureEnd: () => flushOverlayMarks() })
+  const setup = new Function('overlayCaptureGuard', 'overlay',
+    between('let overlayReady = false\n', '\nlet demonstration') +
+    '\nreturn { mark, flushOverlayMarks, ready() { overlayReady = true; flushOverlayMarks() } }')
+  const { mark, flushOverlayMarks, ready } = setup(guard, overlay)
+  const clear = { name: 'pointer', state: 'clear' }
+  const numbers = { name: 'controlNumbers', items: [{ id: 2 }] }
+  await withOverlayHidden(guard, async () => {
+    mark({ name: 'pointer', state: 'aim', x: 10, y: 20 })
+    mark({ name: 'controlNumbers', items: [{ id: 1 }] })
+    ready()
+    mark(clear)
+    mark(numbers)
+    assert.deepEqual(sent, [clear])
+  })
+  assert.deepEqual(sent, [clear, numbers])
+})
+
 test('ending a live session drops its drawings and the reply on screen or still waiting', () => {
   const marks = []
   const names = ['stopLiveFrameLoop', 'activeLive', 'audio', 'send', 'session', 'mark']

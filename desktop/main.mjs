@@ -2606,6 +2606,7 @@ async function routeFinalUtterance(commandText, { voice = false, draft = null, f
 
 const overlayCaptureGuard = createOverlayCaptureGuard({
   isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
+  onExposureEnd: flushOverlayMarks,
   clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
   hideWindow() {
     return setOverlayCaptureVisibility(overlay, true, control?.capabilities?.backend)
@@ -2634,7 +2635,12 @@ setInterval(() => {
 let overlayReady = false
 let pendingOverlayMarks = []
 
-let heldCaption = null
+function flushOverlayMarks() {
+  if (!overlayReady || !pendingOverlayMarks.length || overlayCaptureGuard.unguarded()) return
+  const queued = pendingOverlayMarks
+  pendingOverlayMarks = []
+  for (const item of queued) mark(item)
+}
 
 // The part of the overlay under the panel, in the 0..1000 coordinates of the marks.
 function panelOnOverlay() {
@@ -2649,33 +2655,33 @@ function panelOnOverlay() {
 
 function mark(a) {
   if (!a || typeof a !== 'object') return
-  if (a.name === 'clear' || a.name === 'clearPreview') heldCaption = null
-  if (a.name === 'caption') {
-    if (overlayCaptureGuard.unguarded()) {
-      // The poll sends the state again; a momentary caption waits its turn.
-      if (a.action === 'state') standingSent = {}
-      else {
-        heldCaption = a
-        setTimeout(() => heldCaption === a && mark(a), 50)
-      }
-      return
+  if (!overlay || overlay.isDestroyed()) return
+  // A clear also invalidates marks waiting for the renderer or an in-flight screenshot.
+  if (a.name === 'clear') pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.action === 'state')
+  else if (a.name === 'clearLive') pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.live)
+  else if (a.name === 'clearPreview')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.preview && item.name !== 'pointer')
+  else if (a.name === 'pointer')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'pointer')
+  else if (a.name === 'clearControlNumbers' || a.name === 'controlNumbers')
+    pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'controlNumbers')
+
+  const clearing = ['clear', 'clearLive', 'clearPreview', 'clearControlNumbers'].includes(a.name) ||
+    (a.name === 'pointer' && a.state === 'clear')
+  if (!overlayReady || (!clearing && overlayCaptureGuard.unguarded())) {
+    if (clearing) return
+    if (a.name === 'caption') {
+      const standing = a.action === 'state'
+      pendingOverlayMarks = pendingOverlayMarks.filter((item) =>
+        item.name !== 'caption' || (item.action === 'state') !== standing)
     }
-    if (a.action !== 'state') heldCaption = null
+    pendingOverlayMarks.push(a)
+    return
   }
   if (a.name === 'mark' && a.shape === 'label' && (a.beside || a[modelText]))
     a = { ...a, literal: true, beside: true, avoid: panelOnOverlay() }
   overlayCaptureGuard.noteMark(a)
-  if (!overlay || overlay.isDestroyed()) return
-  if (overlayReady) {
-    overlay.webContents.send('mark', a)
-  } else {
-    if (a.name === 'clear') pendingOverlayMarks = [...pendingOverlayMarks.filter((item) => item.action === 'state'), a]
-    else if (a.name === 'clearPreview')
-      pendingOverlayMarks = pendingOverlayMarks.filter((item) => !item.preview && item.name !== 'pointer')
-    else if (a.name === 'clearControlNumbers')
-      pendingOverlayMarks = pendingOverlayMarks.filter((item) => item.name !== 'controlNumbers')
-    else pendingOverlayMarks.push(a)
-  }
+  overlay.webContents.send('mark', a)
 }
 
 let demonstration
@@ -3436,7 +3442,6 @@ function dispose({ keepSpeech = false } = {}) {
   overlay = null
   overlayReady = false
   pendingOverlayMarks = []
-  heldCaption = null
   overlayCaptureGuard.reset()
 }
 
@@ -3639,10 +3644,7 @@ function makePanel() {
       currentOverlay.showInactive()
       refreshPanelOrder()
       overlayReady = true
-      const queued = pendingOverlayMarks
-      pendingOverlayMarks = []
-      // Captions are timed again from here, when they actually appear.
-      for (const item of queued) mark(item)
+      flushOverlayMarks()
     }
   }).catch(() => {})
 }
