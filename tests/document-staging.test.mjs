@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createDocumentToolsService } from '../desktop/document-tools.mjs'
+import { createDocumentToolsService, suggestCopyPath } from '../desktop/document-tools.mjs'
 import { python } from './helpers/document-python.mjs'
 
 for (const name of ['short.csv', `${'a'.repeat(120)}.csv`, `${'é'.repeat(121)}.csv`, `${'界'.repeat(83)}.csv`]) {
@@ -102,5 +102,40 @@ test('two inputs with the same truncated stem retain separate staged contents', 
   for (const [handles, rows] of [[[a.handle, b.handle], [['1', 'A']]], [[b.handle, a.handle], [['2', 'B']]]]) {
     const result = await service.runCommand({ module: 'sheet', operation: 'inspect', handles })
     assert.deepEqual(result.result.preview.rows, rows)
+  }
+})
+
+test('suggestCopyPath respects Windows MAX_PATH budget in deep directories', () => {
+  const deepDir = join(tmpdir(), 'a'.repeat(80), 'b'.repeat(80))
+  const source = join(deepDir, `${'c'.repeat(80)}.csv`)
+  const first = suggestCopyPath(source, { suffix: 'sort', exists: () => false, platform: 'win32' })
+  assert.ok(first.length <= 255, `expected <= 255 chars, got ${first.length}: ${first}`)
+  assert.ok(first.endsWith('-sort.csv'))
+
+  const second = suggestCopyPath(source, { suffix: 'sort', exists: (candidate) => candidate === first, platform: 'win32' })
+  assert.notEqual(second, first)
+  assert.ok(second.length <= 255, `expected <= 255 chars, got ${second.length}: ${second}`)
+  assert.ok(second.endsWith('-sort-2.csv'))
+})
+
+test('document service keeps staged paths within Windows MAX_PATH under a deep runtime home', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-stage-deep-'))
+  const deepHome = join(dir, 'runtime-' + 'r'.repeat(55), 'nested-' + 'n'.repeat(55))
+  const service = createDocumentToolsService({ home: deepHome, allowedRoots: [dir], pythonPath: python })
+  t.after(() => {
+    service.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const source = join(dir, `${'a'.repeat(120)}.csv`)
+  writeFileSync(source, 'Amount,Code\n2,B\n1,A\n')
+  const { added: [file] } = await service.registerFiles([source])
+  const sorted = await service.runCommand({
+    module: 'sheet', operation: 'sort', handles: [file.handle],
+    options: { column: 'Amount', order: 'asc' },
+  })
+  assert.equal(sorted.outputs[0].reopened.checked, true)
+  assert.deepEqual(sorted.outputs[0].reopened.preview.rows, [['1', 'A'], ['2', 'B']])
+  if (process.platform === 'win32') {
+    assert.ok(sorted.outputs[0].suggestedPath.length <= 255)
   }
 })

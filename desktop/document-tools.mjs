@@ -39,6 +39,7 @@ export const DEFAULT_DOCUMENT_TIMEOUT_MS = 30_000
 export const DEFAULT_MAX_INPUT_BYTES = 100 * 1024 * 1024
 export const MAX_RUNTIME_ARCHIVE_BYTES = 512 * 1024 * 1024
 const MAX_RUNNER_STDOUT_BYTES = 2 * 1024 * 1024
+const WINDOWS_MAX_PATH = 255
 const OPERATION_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
 const MACOS_SYSTEM_LINKS = new Set(['/tmp', '/var'])
 
@@ -219,13 +220,20 @@ function truncateFileSegment(value, maxUnits, maxBytes) {
   return result
 }
 
-function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = false } = {}) {
+function win32FilenameBudget(dir, { platform = process.platform, reservedUnits = 0 } = {}) {
+  if (platform !== 'win32') return Infinity
+  const dirText = String(dir || '')
+  const sepLen = dirText.length > 0 && !/[\\/]$/.test(dirText) ? 1 : 0
+  return Math.max(1, WINDOWS_MAX_PATH - dirText.length - sepLen - reservedUnits)
+}
+
+function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = false, maxUnits: customMaxUnits = 120 } = {}) {
   const rawName = basename(String(name || ''))
   const replaceUnsafe = (value) => value.replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
   const cleanPart = (value) => replaceUnsafe(value).replace(/^\.+/, '').trim() || fallback
   const cleaned = cleanPart(rawName)
   // Leave room in temporary names for the service's numeric prefix or preview suffix.
-  const maxUnits = 120
+  const maxUnits = Math.max(1, Math.min(120, Number.isFinite(customMaxUnits) ? Math.floor(customMaxUnits) : 120))
   const maxBytes = 230
   const originalExt = preserveExtension ? extname(rawName) : ''
   if (originalExt) {
@@ -236,7 +244,10 @@ function sanitizeFileSegment(name, fallback = 'document', { preserveExtension = 
       ? originalExt : '.file'
     const stem = cleaned.endsWith(originalExt)
       ? basename(cleaned, originalExt) : cleanPart(basename(rawName, originalExt))
-    return truncateFileSegment(stem || fallback, maxUnits - ext.length, maxBytes - Buffer.byteLength(ext)) + ext
+    const stemMaxUnits = Math.max(0, maxUnits - ext.length)
+    const stemMaxBytes = Math.max(0, maxBytes - Buffer.byteLength(ext))
+    const truncatedStem = truncateFileSegment(stem || fallback, stemMaxUnits, stemMaxBytes)
+    return (truncatedStem || (stemMaxUnits > 0 ? 'f' : '')) + ext
   }
   return truncateFileSegment(cleaned, maxUnits, maxBytes)
 }
@@ -749,16 +760,18 @@ export function uninstallDocumentRuntime({ home, env = process.env, platform = p
   return { uninstalled: true, existed: true, dir: paths.rootDir }
 }
 
-export function suggestCopyPath(sourcePath, { suffix = 'copy', ext, exists = existsSync } = {}) {
+export function suggestCopyPath(sourcePath, { suffix = 'copy', ext, exists = existsSync, platform = process.platform } = {}) {
   const resolved = resolve(String(sourcePath))
   const dir = dirname(resolved)
   const currentExt = extname(resolved)
   const targetExt = typeof ext === 'string' && ext.startsWith('.') ? ext : currentExt
   const stem = basename(resolved, currentExt) || 'document'
   const cleanSuffix = sanitizeFileSegment(suffix, 'copy')
+  const maxNameUnits = win32FilenameBudget(dir, { platform })
   const candidateForTag = (tag) => {
     const tail = `-${tag}${targetExt}`
-    const copyStem = truncateFileSegment(stem, Infinity, Math.max(0, 255 - Buffer.byteLength(tail)))
+    const maxStemUnits = Number.isFinite(maxNameUnits) ? Math.max(0, maxNameUnits - tail.length) : Infinity
+    const copyStem = truncateFileSegment(stem, maxStemUnits, Math.max(0, 255 - Buffer.byteLength(tail)))
     return join(dir, `${copyStem}${tail}`)
   }
   for (let index = 1; index <= 999; index++) {
@@ -1183,7 +1196,14 @@ export function createDocumentToolsService({
       const stagedInputs = []
       for (let i = 0; i < selectedEntries.length; i++) {
         const entry = selectedEntries[i]
-        const stagedPath = join(inDir, `${i}_${sanitizeFileSegment(entry.name, `input_${i}`, { preserveExtension: true })}`)
+        const prefix = `${i}_`
+        const stagedPath = join(
+          inDir,
+          `${prefix}${sanitizeFileSegment(entry.name, `input_${i}`, {
+            preserveExtension: true,
+            maxUnits: win32FilenameBudget(inDir, { platform, reservedUnits: prefix.length }),
+          })}`,
+        )
         copyFileSync(entry.realPath, stagedPath)
         if (platform !== 'win32') {
           try {
@@ -1216,16 +1236,27 @@ export function createDocumentToolsService({
               typeof spec?.outputExt === 'string' && /^\.[a-zA-Z0-9]{1,10}$/.test(spec.outputExt)
                 ? spec.outputExt.toLowerCase()
                 : defaultExt
-            const label = sanitizeFileSegment(spec?.name || `part-${String(idx + 1).padStart(2, '0')}`, `part-${idx + 1}`)
+            const prefix = `${String(idx + 1).padStart(2, '0')}_`
+            const label = sanitizeFileSegment(
+              spec?.name || `part-${String(idx + 1).padStart(2, '0')}`,
+              `part-${idx + 1}`,
+              { maxUnits: win32FilenameBudget(outDir, { platform, reservedUnits: prefix.length + partExt.length }) },
+            )
             const fileName = label.endsWith(partExt) ? label : `${label}${partExt}`
             return {
-              output: join(outDir, `${String(idx + 1).padStart(2, '0')}_${fileName}`),
+              output: join(outDir, `${prefix}${fileName}`),
               options: spec && typeof spec === 'object' ? spec : {},
             }
           })
         } else {
           const baseStem = selectedEntries[0] ? basename(selectedEntries[0].name, selectedEntries[0].ext) : moduleName
-          requestOutput = join(outDir, `${sanitizeFileSegment(baseStem, moduleName)}-preview${defaultExt}`)
+          const suffix = `-preview${defaultExt}`
+          requestOutput = join(
+            outDir,
+            `${sanitizeFileSegment(baseStem, moduleName, {
+              maxUnits: win32FilenameBudget(outDir, { platform, reservedUnits: suffix.length }),
+            })}${suffix}`,
+          )
         }
       }
 
@@ -1265,6 +1296,7 @@ export function createDocumentToolsService({
           ? suggestCopyPath(primarySource, {
               suffix: runnerResponse.outputs.length > 1 ? `part-${idx + 1}` : operation,
               ext: extname(item.name) || defaultExt,
+              platform,
             })
           : null,
       }))
@@ -1418,8 +1450,12 @@ export function createDocumentToolsService({
       if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
         throw new DocumentServiceError('INVALID_DESTINATION', '多文件拆分保存请选择已存在的目标目录或分别提供保存路径')
       }
+      const destDir = resolve(destination)
       rawTargets = stagedOutputs.map((item) =>
-        join(resolve(destination), sanitizeFileSegment(item.name, 'document', { preserveExtension: true })))
+        join(destDir, sanitizeFileSegment(item.name, 'document', {
+          preserveExtension: true,
+          maxUnits: win32FilenameBudget(destDir, { platform }),
+        })))
     } else {
       throw new DocumentServiceError('INVALID_DESTINATION', '请指定副本保存路径')
     }
