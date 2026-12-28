@@ -216,7 +216,12 @@ case "$OS" in
       # Both the bin symlink and desktop entry need a target independent of cwd.
       case "$INSTALL_DIR" in
         /*) ;;
-        *) here="$(pwd -P)"; INSTALL_DIR="${here%/}/$INSTALL_DIR" ;;
+        *)
+          here="$(pwd -P)"
+          # Command substitution strips trailing newlines. Never replace a sibling.
+          [ "$here" -ef . ] || { echo "Cannot safely resolve install directory" >&2; exit 1; }
+          INSTALL_DIR="${here%/}/$INSTALL_DIR"
+          ;;
       esac
     fi
     ;;

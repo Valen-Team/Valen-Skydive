@@ -342,6 +342,12 @@ test('portable Linux launchers work outside the installer cwd for relative and a
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections?.(); server.close() })
   const base = `http://127.0.0.1:${server.address().port}/releases`
+  const unusual = join(dir, 'other\n')
+  mkdirSync(unusual)
+  mkdirSync(join(dir, 'other'))
+  await assert.rejects(runFile('/bin/sh', [join(root, 'scripts/install.sh'), '--install-dir', 'portable',
+    '--base-url', base, '--version', '0.7.0'], { cwd: unusual, env: { PATH: process.env.PATH, HOME: dir } }),
+    /Cannot safely resolve install directory/)
   for (const relative of [true, false]) {
     await t.test(relative ? 'relative target with spaces' : 'absolute target with spaces', async () => {
       const cwd = join(dir, relative ? 'relative' : 'absolute')
