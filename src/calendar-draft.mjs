@@ -1223,7 +1223,8 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
     dstDisambiguation,
     dstStatus,
     dstAlternatives,
-    ...(endDstAlternatives.length ? { endDstDisambiguation, endDstAlternatives } : {}),
+    ...(endDstAlternatives.length || (!tzValid && input.endDstDisambiguation === endDstDisambiguation)
+      ? { endDstDisambiguation, endDstAlternatives } : {}),
     location,
     notes,
     url,

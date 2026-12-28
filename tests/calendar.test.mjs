@@ -1587,6 +1587,8 @@ test('repeated end times expose independent offset choices without changing the 
     assert.equal(second.startIso, first.startIso)
     assert.equal(Date.parse(second.endIso) - Date.parse(first.endIso), difference * 60000)
     assert.deepEqual(second.endDstAlternatives.map(a => a.iso), [first.endIso, second.endIso])
+    const invalid = normalizeCalendarDraft({ ...second, timeZone: 'Not/AZone' })
+    assert.equal(normalizeCalendarDraft({ ...invalid, timeZone }).endIso, second.endIso)
   }
 })
 
