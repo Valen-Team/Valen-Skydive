@@ -34,7 +34,8 @@ test('a paused checkpoint stores name-only history and resumes only on fresh exp
   assert.deepEqual(saved.checkpoint.history, [{ name: 'mark' }])
   assert.equal(saved.checkpoint.spentSteps, 1)
   assert.equal(saved.checkpoint.spentRounds, 1)
-  assert.doesNotMatch(JSON.stringify(saved), /old-frame|431|217|"label"/)
+  // Coordinate digits can also occur inside the savedAt timestamp.
+  assert.doesNotMatch(JSON.stringify(saved), /old-frame|\b(?:431|217)\b|"(?:x|y|label)"/)
 
   const plans = [], actions = []
   const next = new Session({

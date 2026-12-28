@@ -22,7 +22,7 @@ import {
   resolveOpenAiRealtimeApiKey,
   submitRealtimeProposal,
 } from './openai-realtime.mjs'
-import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
+import { gateOnlyDraft, IncrementalPlan, speechDraft, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
@@ -181,6 +181,7 @@ import { demonstrate } from './demonstration.mjs'
 import { createWorkflowRunner, createWorkflowStore } from './workflows.mjs'
 import { createSessionStore } from './session-store.mjs'
 import { createSessionMemoryControl, preserveSessionMemoryOnDispose } from './session-memory-control.mjs'
+import { createTaskMemoryControl, fullDestination, TASK_MEMORY_FORMAT } from './task-memory-control.mjs'
 import { createBackgroundBrowser } from './background-browser.mjs'
 import { isSafeVerifiedSourceUrl } from '../src/background-browser.mjs'
 import { createGlobalPttController, createShortcutManager, detectGlobalPttCapability } from './global-ptt.mjs'
@@ -777,6 +778,8 @@ const fingerprint = (value) => digest(JSON.stringify(value))
 // A typed command, a resumed task and a subsequent observation cannot claim it.
 function currentDraft(task, round = 1) {
   const draft = turns.current?.draft
+  // A plan made before the attachment was read would ignore it.
+  if (task.attachment) return null
   return task.voice && task.rounds === round && draft?.activity === task.activity ? draft : null
 }
 
@@ -798,6 +801,7 @@ function prepareSpeech(turn) {
   const provider = selectModel(config, settings.modelSlot)
   const route = speechRoute(settings, provider)
   if (!route) return
+  if (session.pendingAttachment) return gateOnlyDraft()
   const memory = session.memory.slice()
   // If another task was just paused, submit() will change the conversation
   // history. Only prelocate in this case, never plan against old history.
@@ -842,16 +846,7 @@ function prepareSpeech(turn) {
     },
     plan(goal, scene, signal, activity) {
       if (interrupted) return null
-      const draft = {
-        goal,
-        config: settings,
-        history: [],
-        rounds: 1,
-        memory,
-        activity,
-        voice: true,
-        controls: scene.controls,
-      }
+      const draft = speechDraft({ goal, settings, memory, activity, controls: scene.controls })
       return route === 'text'
         ? textPlan(provider, draft, scene.labels, signal)
         : nativePlanner(settings.modelSlot, provider)(draft, scene.frame, signal)
@@ -1176,7 +1171,7 @@ const grid = createGrid({
   failed: message => { if (!session.task) session.update('error', message) },
 })
 
-let preferences, sessionMemoryControl
+let preferences, sessionMemoryControl, taskMemory
 function sessionMemoryPolicyAvailable() {
   const policy = appPolicyStore?.snapshot?.()
   return Boolean(policy && !policy.corrupted && !privacyGate.status().paused)
@@ -1205,7 +1200,7 @@ function activeApplication() {
 }
 function preferenceBindingOptions(taskMeta) {
   return {
-    getRecipient: currentPreferenceRecipient,
+    getRecipient: () => currentPreferenceRecipient(),
     isSharingEnabled: () =>
       Boolean(control && session.config.desktop && !selecting && !sharedLive && !trayController?.captureBlocked()),
     matchAppPolicy,
@@ -1222,11 +1217,11 @@ function preferenceBindingOptions(taskMeta) {
 function preferencesPanelState(active = activeApplication()) {
   return preferencePanelSnapshot(preferences, active, preferenceBindingOptions())
 }
-function currentPreferenceRecipient() {
-  if (session.config.mode === 'local' || session.config.brain === 'dual' || session.config.modelSlot === 'valen') {
+function currentPreferenceRecipient(settings = session.config) {
+  if (settings.mode === 'local' || settings.brain === 'dual' || settings.modelSlot === 'valen') {
     return null
   }
-  const slot = session.config.modelSlot || 'primary'
+  const slot = settings.modelSlot || 'primary'
   const menu = modelMenu(config)
   const info =
     slot === 'primary'
@@ -2804,7 +2799,7 @@ const turns = new SpeechTurns({
     const settings = session.config
     if (
       !settings.continuous ||
-      !turn.draft ||
+      !turn.draft || turn.draft.gateOnly ||
       !getSpeechPack(activeSpeechConfig().pack).streaming ||
       (settings.fastDecision && session.task)
     )
@@ -4265,6 +4260,7 @@ function capabilities() {
     mode: session.config.mode,
     settings: session.config,
     sessionMemory: sessionMemoryControl?.status() ?? null,
+    taskMemory: Boolean(taskMemory),
     ...modelMenu(config),
     fastDecider: fastProvider ? { name: fastProvider.name, model: fastProvider.model, endpoint: fastProvider.endpoint } : null,
     goalVerifier: goalVerifier ? { name: goalVerifier.name, endpoint: goalVerifier.endpoint } : null,
@@ -5153,6 +5149,18 @@ function register() {
           if (data?.action === 'restore') return sessionMemoryControl.restore()
           throw Error('SESSION_MEMORY_INVALID_PREFERENCE')
         }
+        case 'taskMemory': {
+          if (!taskMemory) throw Error('TASK_MEMORY_UNAVAILABLE')
+          if (data?.action === 'status') return taskMemory.status()
+          if (data?.action === 'setEnabled') return taskMemory.setEnabled(data.enabled)
+          if (data?.action === 'add') return taskMemory.add(data.draft)
+          if (data?.action === 'edit') return taskMemory.edit(data.draft)
+          if (data?.action === 'remove') return taskMemory.remove(data.id)
+          if (data?.action === 'clearAll') return taskMemory.clearAll()
+          if (data?.action === 'attach') return taskMemory.attach(data)
+          if (data?.action === 'detach') return taskMemory.detach()
+          throw Error('TASK_MEMORY_INVALID')
+        }
         case 'preferences': {
           if (!preferences) throw Error('偏好存储未初始化')
           if (data?.action === 'snapshot') {
@@ -5554,6 +5562,9 @@ function register() {
       }
     } catch (e) {
       return { error: e.message }
+    } finally {
+      // Any setting changed here may have changed where a summary would go.
+      if (op !== 'taskMemory') taskMemory?.revalidate()
     }
   })
 }
@@ -6221,6 +6232,19 @@ else app.whenReady().then(async () => {
     sessionMemoryControl.initialize()
   } catch {
     sessionMemoryControl = null
+  }
+  try {
+    taskMemory = createTaskMemoryControl({
+      session,
+      store: createSessionStore({ directory: join(userDataDir, 'saved-summaries'), format: TASK_MEMORY_FORMAT }),
+      destination: settings => {
+        const to = currentPreferenceRecipient(settings)
+        return to && fullDestination(to, selectModel(config, to.slot))
+      },
+      onChange: () => send('taskMemoryChanged', null),
+    })
+  } catch {
+    taskMemory = null
   }
   await win.loadFile(index)
   trayController.handleStartupShow()
