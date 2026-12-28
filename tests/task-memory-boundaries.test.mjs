@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Session } from '../src/session.mjs'
 import { infer, requestText } from '../desktop/vision.mjs'
-import { speechDraft } from '../desktop/incremental.mjs'
+import { gateOnlyDraft, speechDraft } from '../desktop/incremental.mjs'
+import { SpeechTurns } from '../desktop/duplex.mjs'
 import { createSessionStore } from '../desktop/session-store.mjs'
 import { createTaskMemoryControl, fullDestination, TASK_MEMORY_FORMAT } from '../desktop/task-memory-control.mjs'
 
@@ -310,4 +311,66 @@ test('the fixed providers are shown with the path the request uses', () => {
   assert.equal(at('deepseek', 'd'), 'https://fixed.invalid/chat/completions')
   assert.equal(at('anthropic', 'a'), 'https://fixed.invalid/v1/messages')
   assert.equal(at('gemini', 'gemini-x'), 'https://fixed.invalid/v1beta/models/gemini-x')
+})
+
+test('a pending summary keeps the incomplete-speech gate and starts no voice flow', () => {
+  const submitted = []
+  const turns = new SpeechTurns({
+    prepare: () => gateOnlyDraft(),
+    preview() {}, takeover() {}, transcript() {}, incomplete() {},
+    submit: text => submitted.push(text),
+  })
+  turns.local('Click Help then', true)
+  assert.deepEqual(submitted, [], 'a dangling sentence waits for the rest')
+  turns.local('close the window', true)
+  assert.equal(submitted.length, 1)
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
+  assert.match(main, /session\.pendingAttachment\) return gateOnlyDraft\(\)/)
+  assert.match(main, /!turn\.draft \|\|\s+turn\.draft\.gateOnly/)
+})
+
+test('watching a region takes the pending consent back', { skip: !posix }, async t => {
+  const r = rig(t)
+  r.attach(r.save())
+  await r.session.observeRegion(async () => 'seen')
+  assert.equal(r.control.status().attached, null)
+  assert.equal(r.session.pendingAttachment, null)
+})
+
+test('restoring a checkpoint takes the pending consent back', { skip: !posix }, async t => {
+  const memoryStore = checkpointStore()
+  const first = rig(t, { memoryStore, script: () => [annotation] })
+  first.session.roundsPerCheckpoint = 1
+  await first.run('Paused task')
+  assert.ok(memoryStore.load().checkpoint, 'the paused task was saved')
+  const r = rig(t)
+  r.attach(r.save())
+  r.session.setMemoryStore(memoryStore, { restoreCheckpoint: true })
+  assert.ok(r.session.task, 'the checkpoint was restored')
+  assert.equal(r.control.status().attached, null)
+  assert.equal(r.session.pendingAttachment, null)
+})
+
+test('an invalidated pending summary leaves the next task ordinary', { skip: !posix }, async t => {
+  const memoryStore = checkpointStore()
+  const r = rig(t, { memoryStore })
+  const item = r.save()
+  r.attach(item)
+  r.control.remove(item.id)
+  assert.equal(r.session.pendingAttachment, null)
+  await r.run('Ordinary task')
+  assert.equal(r.session.memory.length, 1, 'recorded in recent tasks')
+})
+
+test('revising a paused task keeps a summary waiting for the next one', { skip: !posix }, async t => {
+  const r = rig(t, { script: () => [annotation] })
+  r.session.roundsPerCheckpoint = 1
+  r.session.config.reviseGoal = true
+  await r.run('Long task')
+  r.attach(r.save())
+  await r.run('Revise: inspect the second sample')
+  assert.notEqual(r.control.status().attached, null)
+  assert.notEqual(r.session.pendingAttachment, null)
+  const next = await r.run('New task: unrelated work')
+  assert.equal(next.savedSummary.text, draft.summary)
 })
