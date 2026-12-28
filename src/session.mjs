@@ -1140,6 +1140,13 @@ export class Session {
       !config.region && scope === (config.desktop ? 'desktop' : 'canvas')
   }
 
+  // A restart cannot resume a task that has already spent a hard limit.
+  // Use the same gate before promising that a pause will survive a restart.
+  #checkpointWithinLimits(checkpoint) {
+    return checkpoint.roundLimit <= this.maxRounds && checkpoint.stepLimit <= this.maxSteps &&
+      checkpoint.spentRounds < this.maxRounds && checkpoint.spentSteps < this.maxSteps
+  }
+
   restoreMemoryCheckpoint({ publish = true } = {}) {
     if (!this.memoryStore || this.task || this.controller) return false
     // Re-read and validate the local file: retention and revocation may have
@@ -1151,8 +1158,7 @@ export class Session {
     }
     const cp = this.persistedMemory.checkpoint
     if (!cp || !this.#memoryScopeMatches(cp.scope)) return false
-    if (cp.roundLimit > this.maxRounds || cp.stepLimit > this.maxSteps ||
-        cp.spentRounds >= this.maxRounds || cp.spentSteps >= this.maxSteps) {
+    if (!this.#checkpointWithinLimits(cp)) {
       this.#invalidateStoredCheckpoint()
       return false
     }
@@ -1252,7 +1258,7 @@ export class Session {
         scope, policyAllowed: this.#memoryPolicyAllowed(task),
       })
       : null
-    if (checkpoint) {
+    if (checkpoint && this.#checkpointWithinLimits(checkpoint)) {
       const saved = this.#saveCheckpoint(checkpoint)
       return { persisted: saved === true, reason: saved === true ? 'saved' : 'write_failed' }
     }
