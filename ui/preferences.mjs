@@ -400,6 +400,11 @@ export function mountPreferences(root, callbacks = {}) {
         proposalDraft.note = event.target.value
       })
       input.addEventListener('keydown', (event) => {
+        if (event.isComposing || event.keyCode === 229) {
+          // Let the IME handle the key without triggering document shortcuts.
+          event.stopPropagation()
+          return
+        }
         if (event.key === 'Enter' && !blocked) {
           event.preventDefault()
           confirmProposal()
@@ -598,6 +603,11 @@ export function mountPreferences(root, callbacks = {}) {
             render()
           }
           input.addEventListener('keydown', (event) => {
+            if (event.isComposing || event.keyCode === 229) {
+              // Let the IME handle the key without triggering document shortcuts.
+              event.stopPropagation()
+              return
+            }
             if (event.key === 'Enter') {
               event.preventDefault()
               saveEdit()
@@ -664,6 +674,11 @@ export function mountPreferences(root, callbacks = {}) {
       invoke(callbacks.onAdd, { scope, app: scope === 'app' ? vm.appName : null, note: nextNote })
     }
     addInput.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.keyCode === 229) {
+        // Let the IME handle the key without triggering document shortcuts.
+        event.stopPropagation()
+        return
+      }
       if (event.key === 'Enter') {
         event.preventDefault()
         submitAdd()
