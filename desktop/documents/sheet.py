@@ -173,6 +173,10 @@ _CELL_REF_TOKEN_RE = re.compile(
   r"(?:(?:'((?:[^']|'')*)'|([A-Za-z0-9_.\u4e00-\u9fff]+))!)?"
   r'(\$?)([A-Za-z]{1,3})(\$?)(\d+)'
   r'(?::(\$?)([A-Za-z]{1,3})(\$?)(\d+))?'
+  # Do not backtrack to a shorter row number or mistake an adjacent
+  # function opener like LOG10( for an A1 address. Whitespace before
+  # '(' may be Excel's intersection operator (e.g. A2 (A2:B2)).
+  r'(?![0-9]|\()'
 )
 _A1_CELL_RE = re.compile(r'^\$?([A-Za-z]{1,3})\$?(\d+)$')
 _A1_RANGE_RE = re.compile(r'^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$')

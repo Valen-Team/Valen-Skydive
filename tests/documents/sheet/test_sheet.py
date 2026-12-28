@@ -577,6 +577,94 @@ class SheetToolTests(unittest.TestCase):
       self.assertEqual(res_sum['preview']['quoteEvaluation']['winner']['vendor'], 'Cedar')
       self.assertEqual(res_sum['preview']['quoteEvaluation']['winner']['total'], 387)
 
+  def test_row_sort_does_not_rewrite_function_identifiers_as_cells(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      for first in (2, 10):
+        with self.subTest(first=first):
+          src, out = d / f'sort{first}.xlsx', d / f'sorted{first}.xlsx'
+          wb = openpyxl.Workbook()
+          ws = wb.active
+          ws.cell(first - 1, 1, 'Key')
+          ws.cell(first - 1, 2, 'Calculation')
+          ws.cell(first, 1, 2)
+          ws.cell(first, 2, f'=LOG10(A{first})')
+          ws.cell(first + 1, 1, 1)
+          ws.cell(first + 1, 2, f'=ABS(A{first+1})')
+          wb.save(src)
+          wb.close()
+          result = sheet.run('sort', [src], out, {'range': f'A{first-1}:B{first+1}', 'column': 'Key'})
+          self.assertFalse(result['warnings'])
+          wb = openpyxl.load_workbook(out)
+          try:
+            ws = wb.active
+            self.assertEqual(ws.cell(first, 2).value, f'=ABS(A{first})')
+            self.assertEqual(ws.cell(first+1, 2).value, f'=LOG10(A{first+1})')
+          finally:
+            wb.close()
+          filtered = d / f'filtered{first}.xlsx'
+          sheet.run('filter', [out], filtered, {'range': f'A{first-1}:B{first+1}', 'filters': [{'column': 'Key', 'op': 'gt', 'value': 1}]})
+          wb = openpyxl.load_workbook(filtered)
+          try:
+            self.assertEqual(wb.active.cell(first, 2).value, f'=LOG10(A{first})')
+          finally:
+            wb.close()
+      # LOG10 can also be an actual A1 address. Only the function opener
+      # must be left alone. Literal text and quoted sheet refs stay intact.
+      self.assertEqual(sheet._translate_same_row_formula(
+        '=LOG10+LOG10(A10)+"LOG10"+\'Rates\'!A10', 10, 11, 'Sheet'),
+        '=LOG11+LOG10(A11)+"LOG10"+\'Rates\'!A10')
+
+  def test_row_mutation_preserves_intersection_before_parenthesis(self):
+    # An opening parenthesis immediately after a name is a function token.
+    # In contrast, whitespace between a reference and parenthesized range
+    # is Excel's intersection operator, not part of a function opener.
+    from openpyxl.formula.tokenizer import Tokenizer
+    plain = Tokenizer('=LOG10(A10)').items
+    spaced = Tokenizer('=LOG10 (A10)').items
+    self.assertEqual((plain[0].type, plain[0].subtype), ('FUNC', 'OPEN'))
+    self.assertEqual((spaced[0].type, spaced[0].subtype), ('OPERAND', 'RANGE'))
+    with self.subTest(mode='translation'):
+      self.assertEqual(sheet._translate_same_row_formula(
+        '=SUM(LOG10 (LOG10:LOG10)) + LOG10(A10)', 10, 11, 'Sheet'),
+        '=SUM(LOG11 (LOG11:LOG11)) + LOG10(A11)')
+
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      src, sorted_path, filtered_path = d / 'input.xlsx', d / 'sorted.xlsx', d / 'filtered.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Key', 'Number', 'Formula'),
+                  (2, 50, '=SUM(A2 (A2:B2))'), (1, 30, '=SUM(A3 (A3:B3))')]:
+        wb.active.append(row)
+      wb.save(src)
+      wb.close()
+      with self.subTest(mode='sort'):
+        sheet.run('sort', [src], sorted_path, {'column': 'Key'})
+        wb = openpyxl.load_workbook(sorted_path)
+        try:
+          self.assertEqual(list(wb.active.values)[1:],
+                           [(1, 30, '=SUM(A2 (A2:B2))'), (2, 50, '=SUM(A3 (A3:B3))')])
+        finally:
+          wb.close()
+      with self.subTest(mode='filter'):
+        sheet.run('filter', [src], filtered_path, {'filters': [{'column': 'Key', 'op': 'lt', 'value': 2}]})
+        wb = openpyxl.load_workbook(filtered_path)
+        try:
+          self.assertEqual(list(wb.active.values)[1:], [(1, 30, '=SUM(A2 (A2:B2))')])
+        finally:
+          wb.close()
+      with self.subTest(mode='cross-row intersection rejection'):
+        unsafe = d / 'unsafe.xlsx'
+        wb = openpyxl.load_workbook(src)
+        try:
+          wb.active['C2'] = '=SUM(A2:B3 (A2:B2))'
+          wb.save(unsafe)
+        finally:
+          wb.close()
+        with self.assertRaises(DocumentToolError) as ctx:
+          sheet.run('sort', [unsafe], d / 'unsafe-out.xlsx', {'column': 'Key'})
+        self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
+
   def test_stops_on_unmaintainable_formulas_and_merges(self):
     with tempfile.TemporaryDirectory() as tmp:
       tmp_dir = Path(tmp)
