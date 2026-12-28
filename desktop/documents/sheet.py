@@ -622,7 +622,13 @@ def _read_csv_file(path: Path, requested_encoding: str | None = None) -> tuple[l
     except csv.Error:
       delimiter = ','
 
-  rows = list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter))
+  try:
+    rows = list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter))
+  except csv.Error as exc:
+    raise DocumentToolError(
+      'INVALID_INPUT', f'{path.name} 无法解析为 CSV（单元格可能超过 {csv.field_size_limit()} 个字符，或引号未闭合）',
+      {'cause': sanitize_text(exc, 300)},
+    ) from exc
   return rows, encoding, delimiter, warnings
 
 
