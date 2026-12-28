@@ -760,6 +760,75 @@ test('an invalid localized calendar range cannot be saved until its invalid fiel
   assert.deepEqual(provider.created, [])
 })
 
+test('an approved reminder invite contains exactly the selected attendees in VTODO', async () => {
+  for (const kind of ['reminder', 'event']) {
+    for (const include of [true, false]) {
+      const saved = []
+      const session = createCalendarSession({
+        platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+        now: () => new Date('2026-12-27T16:00:00Z'),
+        saveFile: async payload => { saved.push(payload); return { canceled: false, filePath: 'memory-only.ics' } },
+      })
+      const p = await session.request({ action: 'extract', text: 'Planning tomorrow at 09:00 a@example.test b@example.test', defaultKind: kind })
+      assert.equal(p.draft.attendees.length, 2)
+      assert.doesNotMatch(p.ics, /^ATTENDEE[;:]/m, 'preview is not an invite')
+      const payload = { action: 'commit', mode: 'ics', revision: p.revision, approved: true }
+      if (include) {
+        const rejected = await session.request({ ...payload, inviteDecision: 'send-invites', inviteApproved: true, approvedAttendees: ['a@example.test'] })
+        assert.equal(rejected.status, 'needs-invite-decision')
+        assert.equal(saved.length, 0)
+      }
+      const receipt = await session.request({
+        ...payload, inviteDecision: include ? 'send-invites' : 'omit-invites',
+        inviteApproved: include, approvedAttendees: ['a@example.test', 'b@example.test'],
+        organizer: { email: 'owner@example.test' },
+      })
+      assert.equal(receipt.status, 'saved')
+      assert.equal(receipt.includeAttendees, include)
+      assert.equal(saved.length, 1)
+      assert.match(receipt.ics, kind === 'reminder' ? /BEGIN:VTODO\r\n/ : /BEGIN:VEVENT\r\n/)
+      assert.match(receipt.ics, include ? /METHOD:REQUEST/ : /METHOD:PUBLISH/)
+      const attendeeLines = receipt.ics.split('\r\n').filter(line => line.startsWith('ATTENDEE'))
+      assert.deepEqual(attendeeLines.map(line => line.split('mailto:')[1]).sort(), include ? ['a@example.test', 'b@example.test'] : [])
+      if (include) assert.match(receipt.ics, /ORGANIZER:mailto:owner@example.test/)
+      else assert.doesNotMatch(receipt.ics, /^ORGANIZER[;:]/m)
+    }
+  }
+})
+
+test('approved event and reminder invite common names cannot break iCalendar parameters', async () => {
+  const attendees = [
+    { name: 'Team: Alice', email: 'alice@example.test' },
+    { name: 'Smith, Bob; Team', email: 'bob@example.test' },
+    { name: 'Carol "Example"', email: 'carol@example.test' },
+    { name: 'Dora\r\nX-EXTRA:unexpected', email: 'dora@example.test' },
+    { name: 'Eve', email: 'eve@example.test' },
+  ]
+  for (const kind of ['reminder', 'event']) {
+    const session = createCalendarSession({
+      platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+      now: () => new Date('2026-12-27T16:00:00Z'),
+      saveFile: async () => ({ canceled: false, filePath: 'memory-only.ics' }),
+    })
+    await session.request({ action: 'extract', text: 'Planning tomorrow at 09:00', defaultKind: kind })
+    const p = await session.request({ action: 'update', patch: { attendees } })
+    const receipt = await session.request({
+      action: 'commit', mode: 'ics', revision: p.revision, approved: true,
+      inviteDecision: 'send-invites', inviteApproved: true, approvedAttendees: attendees.map(a => a.email),
+      organizer: { email: 'owner@example.test', name: 'Owner: Team' },
+    })
+    assert.equal(receipt.status, 'saved')
+    const unfolded = receipt.ics.replace(/\r\n[ \t]/g, '')
+    assert.match(unfolded, /^ORGANIZER;CN="Owner: Team":mailto:owner@example.test\r$/m)
+    assert.match(unfolded, /^ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION;CN="Team: Alice":mailto:alice@example.test\r$/m)
+    assert.match(unfolded, /^ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION;CN="Smith, Bob; Team":mailto:bob@example.test\r$/m)
+    assert.match(unfolded, /^ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:carol@example.test\r$/m)
+    assert.match(unfolded, /^ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:dora@example.test\r$/m)
+    assert.match(unfolded, /^ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION;CN=Eve:mailto:eve@example.test\r$/m)
+    assert.doesNotMatch(unfolded, /^X-EXTRA:|unexpected/m)
+  }
+})
+
 test('an invalid time zone remains invalid across unrelated calendar edits', async () => {
   for (const text of [
     '2026-12-29 14:00 America/New_York Training 60 minutes',

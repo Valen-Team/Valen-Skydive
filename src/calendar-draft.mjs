@@ -1472,6 +1472,15 @@ function escapeIcsText(value) {
     .replace(/,/g, '\\,')
 }
 
+// CN is a property parameter, not a TEXT value. Delimiters are legal only
+// in a quoted parameter. Omit the optional name if it cannot be represented
+// directly (quotes or controls); the approved mailto address is unchanged.
+function icsCommonName(name) {
+  if (typeof name !== 'string' || !name || /["\u0000-\u001f\u007f-\u009f]/.test(name)) return ''
+  const value = name.replace(/\^/g, '^^')
+  return /[;:,]/.test(value) ? `;CN="${value}"` : `;CN=${value}`
+}
+
 // RFC 5545 Section 3.1: fold lines at <= 75 UTF-8 octets without splitting
 // multi-byte UTF-8 characters (critical for Chinese / CJK text).
 export function foldIcsLine(line) {
@@ -1525,6 +1534,21 @@ export function buildIcs(draft, { includeAttendees = false, uid = null, dtstamp 
     `X-WR-TIMEZONE:${normalized.timeZone}`,
   ]
 
+  // Both VEVENT and VTODO support attendees in iCalendar. Use the same
+  // explicitly approved list and organizer for either component.
+  function appendAttendees() {
+    if (includeAttendees && normalized.attendees.length) {
+      if (organizer?.email) {
+        const cn = icsCommonName(organizer.name)
+        lines.push(`ORGANIZER${cn}:mailto:${organizer.email}`)
+      }
+      for (const att of normalized.attendees) {
+        const cn = icsCommonName(att.name)
+        lines.push(`ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION${cn}:mailto:${att.email}`)
+      }
+    }
+  }
+
   if (normalized.kind === 'reminder') {
     lines.push('BEGIN:VTODO')
     lines.push(`UID:${eventUid}`)
@@ -1539,6 +1563,7 @@ export function buildIcs(draft, { includeAttendees = false, uid = null, dtstamp 
     if (normalized.location) lines.push(`LOCATION:${escapeIcsText(normalized.location)}`)
     if (normalized.notes) lines.push(`DESCRIPTION:${escapeIcsText(normalized.notes)}`)
     if (normalized.url) lines.push(`URL:${normalized.url}`)
+    appendAttendees()
     lines.push('STATUS:NEEDS-ACTION')
     lines.push('END:VTODO')
   } else {
@@ -1556,16 +1581,7 @@ export function buildIcs(draft, { includeAttendees = false, uid = null, dtstamp 
     if (normalized.location) lines.push(`LOCATION:${escapeIcsText(normalized.location)}`)
     if (normalized.notes) lines.push(`DESCRIPTION:${escapeIcsText(normalized.notes)}`)
     if (normalized.url) lines.push(`URL:${normalized.url}`)
-    if (includeAttendees && normalized.attendees.length) {
-      if (organizer?.email) {
-        const cn = organizer.name ? `;CN=${escapeIcsText(organizer.name)}` : ''
-        lines.push(`ORGANIZER${cn}:mailto:${organizer.email}`)
-      }
-      for (const att of normalized.attendees) {
-        const cn = att.name ? `;CN=${escapeIcsText(att.name)}` : ''
-        lines.push(`ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION${cn}:mailto:${att.email}`)
-      }
-    }
+    appendAttendees()
     lines.push('END:VEVENT')
   }
 
