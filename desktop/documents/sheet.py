@@ -483,6 +483,12 @@ def _needs_formula_neutralization(text: str) -> bool:
 def _write_literal_cell(cell, value: Any, warnings: list[str] | None = None, *, context: str = '') -> None:
   """Write an external/plain value so it is NEVER interpreted as an Excel formula."""
   if isinstance(value, str):
+    # openpyxl otherwise silently slices long text when assigning cell.value.
+    # Reject before writing: an XLSX copy cannot represent the original value.
+    if len(value) > 32767:
+      loc = context or cell.coordinate
+      raise DocumentToolError('INVALID_INPUT', f'单元格 {loc} 的文本超过 XLSX 的 32767 字符上限，已停止写入',
+                              {'cell': loc, 'length': len(value), 'limit': 32767})
     if _needs_formula_neutralization(value):
       cell.value = value
       cell.data_type = 's'

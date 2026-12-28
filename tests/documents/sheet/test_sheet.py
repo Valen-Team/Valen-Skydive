@@ -747,6 +747,31 @@ class SheetToolTests(unittest.TestCase):
         sheet.run('fill', [out_xlsx], tmp_dir / 'bad-formula.xlsx', {'range': 'F2:F2', 'formula': '=WEBSERVICE("https://x")'})
       self.assertEqual(ctx.exception.code, 'UNMAINTAINABLE_FORMULA')
 
+  def test_csv_copy_to_xlsx_rejects_unrepresentable_cell_length(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      src = d / 'notes.csv'
+      too_long = 'X' * 32767 + 'Y'
+      src.write_text('Key,Body\n1,' + too_long + '\n', encoding='utf-8')
+      for op, options in [('sort', {'column': 'Key'}),
+                          ('filter', {'filters': [{'column': 'Key', 'op': 'eq', 'value': 1}]})]:
+        with self.subTest(op=op):
+          with self.assertRaises(DocumentToolError) as ctx:
+            sheet.run(op, [src], d / f'{op}.xlsx', options)
+          self.assertEqual(ctx.exception.code, 'INVALID_INPUT')
+          self.assertFalse((d / f'{op}.xlsx').exists())
+      # CSV storage can hold the same value. Exact XLSX capacity still works.
+      sheet.run('sort', [src], d / 'notes-copy.csv', {'column': 'Key'})
+      with (d / 'notes-copy.csv').open(newline='', encoding='utf-8') as f:
+        self.assertEqual(list(csv.reader(f))[1][1], too_long)
+      src.write_text('Key,Body\n1,' + too_long[:-1] + '\n', encoding='utf-8')
+      sheet.run('sort', [src], d / 'limit.xlsx', {'column': 'Key'})
+      wb = openpyxl.load_workbook(d / 'limit.xlsx')
+      try:
+        self.assertEqual(wb.active['B2'].value, too_long[:-1])
+      finally:
+        wb.close()
+
   def test_csv_encoding_reads_western_chinese_and_utf8(self):
     western = [
       'Nome;Ação de inscrição\nJoão;Não\n', 'João\n', 'Nome;Obs\nJoão;•\n', 'Fruta\nMaçã\n', 'maçãs;ações\n',
