@@ -1,8 +1,8 @@
 # 第一次使用 Open Skydive
 
-[English](getting-started.md) · [下载 v0.6.6](../README.zh-CN.md#download) · [从源码运行](../README.zh-CN.md#build) · [MCP 指南](mcp.md)
+[English](getting-started.md) · [下载 v0.6.7](../README.zh-CN.md#download) · [从源码运行](../README.zh-CN.md#build) · [MCP 指南](mcp.md)
 
-> 本指南适用于 [Open Skydive v0.6.6](../README.zh-CN.md#download)。可以先在离线画布练习，再选择要共享的屏幕或区域。
+> 本指南适用于 [Open Skydive v0.6.7](../README.zh-CN.md#download)。可以先在离线画布练习，再选择要共享的屏幕或区域。
 
 ## 1. 离线改一张海报（免密钥、免权限）
 
@@ -317,9 +317,9 @@ node desktop/mcp.mjs --print-config claude
 
 <a id="source-capabilities"></a>
 
-## 7. v0.6.6 桌面功能、数据去向和平台支持
+## 7. v0.6.7 桌面功能、数据去向和平台支持
 
-[v0.6.6 桌面安装包](../README.zh-CN.md#download) 包含以下功能。处理文档时，请先在设置中安装可选的运行环境。下方的 npm 命令适用于源码目录。
+[v0.6.7 桌面安装包](../README.zh-CN.md#download) 包含以下功能。处理文档时，请先在设置中安装可选的运行环境。下方的 npm 命令适用于源码目录。
 
 ### 桌面功能一览
 

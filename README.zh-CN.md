@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.6"><img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v0.6.6-3964FE?style=flat" alt="v0.6.6"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.7"><img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v0.6.7-3964FE?style=flat" alt="v0.6.7"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20%E8%8A%AF%E7%89%87%20%C2%B7%20Apple%20%E5%85%AC%E8%AF%81-34C759?logo=apple&amp;logoColor=white" alt="macOS Apple 芯片已公证">
   <img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64">
   <img src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-E95420?logo=linux&amp;logoColor=white" alt="Linux X11 | Wayland">
@@ -21,12 +21,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-macOS%20DMG-0A84FF?style=for-the-badge&amp;logo=apple&amp;logoColor=white" height="44" alt="下载 macOS DMG"></a>
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows%20EXE-0078D4?style=for-the-badge" height="44" alt="下载 Windows EXE"></a>
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Linux%20DEB-E95420?style=for-the-badge&amp;logo=linux&amp;logoColor=white" height="44" alt="下载 Linux DEB"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-macOS%20DMG-0A84FF?style=for-the-badge&amp;logo=apple&amp;logoColor=white" height="44" alt="下载 macOS DMG"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-windows-x64.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows%20EXE-0078D4?style=for-the-badge" height="44" alt="下载 Windows EXE"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive_0.6.7_amd64.deb"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Linux%20DEB-E95420?style=for-the-badge&amp;logo=linux&amp;logoColor=white" height="44" alt="下载 Linux DEB"></a>
   <a href="https://valen-team.github.io/open-skydive/demo/?lang=zh"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E5%85%8D%E5%AE%89%E8%A3%85-1E232C?style=for-the-badge" height="44" alt="在线免安装体验"></a>
   <br>
-  <sub>另提供：<a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg">macOS PKG</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz">Linux 便携包</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt">SHA-256 校验和</a></sub>
+  <sub>另提供：<a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.pkg">macOS PKG</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive-linux-x64.tar.gz">Linux 便携包</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt">SHA-256 校验和</a></sub>
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@
 | **提取日历日程** | 读取这封邮件里的会议时间和时区，帮我生成一条日历草稿。 |
 | **中途改口与叫停** | 等等，标题照旧，改选晚场，填好后先别发送。 |
 
-**[v0.6.6](docs/releases/v0.6.6.md) 新增：** 悬浮胶囊与 Skywing 桌面伙伴、应用级隐私遮挡、本机文档与日历工具、巴西葡萄牙语界面、私有 IPC MCP 自动发现、语音包断点续传，以及空闲自动更新提示（支持 Ubuntu DEB 授权升级）。
+**[v0.6.7](docs/releases/v0.6.7.md) 更新** · 可按需恢复暂停的任务，在本地用示例值演练工作流。改进了桌面操作结果核验、离线听写、表格处理和日历时间解析。
 
 <a id="product-demo"></a>
 
@@ -132,16 +132,16 @@
 
 三平台桌面安装包均已内置 Electron、原生键鼠驱动与 `134 MB` 中英文离线语音包。
 
-| 平台 | 下载 v0.6.6 | 说明 |
+| 平台 | 下载 v0.6.7 | 说明 |
 | --- | --- | --- |
-| **macOS · Apple 芯片** | [DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg) | 已完成 Developer ID 签名与 Apple 公证。控制桌面需开启[录屏与辅助功能权限](docs/packaging.md#macos-first-launch)。 |
-| **Windows · x64** | [EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe) | 安装到当前用户（无需管理员权限）。SignPath 证书审核中暂未签名，核对 [SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) 后若 SmartScreen 提示请点**「更多信息 → 仍要运行」**；目标窗口需为普通权限。 |
-| **Linux · x64** | [DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb) · [便携包 `.tar.gz`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz) | 完整桌面控制推荐 **X11**（`libX11`、`libXtst`）。[Wayland](docs/getting-started.zh-CN.md#linux) 通过 XDG 门户默认仅标注（验证全局急停快捷键后可开启指针控制）。 |
-| **浏览器（免安装）** | [在线打开](https://valen-team.github.io/open-skydive/demo/?lang=zh) · [离线 HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive.html) | 免权限、免密钥体验「夜航现场」改海报与选座练习画布。 |
+| **macOS · Apple 芯片** | [DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.pkg) | 已完成 Developer ID 签名与 Apple 公证。控制桌面需开启[录屏与辅助功能权限](docs/packaging.md#macos-first-launch)。 |
+| **Windows · x64** | [EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-windows-x64.exe) | 安装到当前用户（无需管理员权限）。SignPath 证书审核中，安装包未签名。SmartScreen 可能提示风险或阻止安装。请核对 [SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt)，校验和仅用于验证文件完整性。目标窗口需为普通权限。 |
+| **Linux · x64** | [DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive_0.6.7_amd64.deb) · [便携包 `.tar.gz`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive-linux-x64.tar.gz) | 完整桌面控制推荐 **X11**（`libX11`、`libXtst`）。[Wayland](docs/getting-started.zh-CN.md#linux) 通过 XDG 门户默认仅标注（验证全局急停快捷键后可开启指针控制）。 |
+| **浏览器（免安装）** | [在线打开](https://valen-team.github.io/open-skydive/demo/?lang=zh) · [离线 HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive.html) | 免权限、免密钥体验「夜航现场」改海报与选座练习画布。 |
 
-[SHA-256 校验和](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) · [全部版本与历史下载](https://github.com/Valen-Team/open-skydive/releases) · [签名与安装排障](docs/packaging.md)
+[SHA-256 校验和](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt) · [全部版本与历史下载](https://github.com/Valen-Team/open-skydive/releases) · [签名与安装排障](docs/packaging.md)
 
-**从 v0.6.5 升级：** macOS 和 Ubuntu DEB 请手动安装上方 v0.6.6 安装包；Windows 在 v0.6.5 中选**「设置 → 检查更新 → 查看新版本」**下载运行。自 v0.6.6 起，空闲时自动检查更新，支持一键**更新并重启**、推迟 24 小时（**稍后**）或**跳过本版**。[升级详情](docs/packaging.md#one-line-install-homebrew-and-updates)
+**从 v0.6.6 升级** · 在 **设置 → 检查更新** 中按提示操作，或退出应用后用上方对应安装包覆盖安装。请保留原有用户数据目录。[升级详情](docs/packaging.md#one-line-install-homebrew-and-updates)
 
 <details>
 <summary>通过终端一行命令或 Homebrew 安装</summary>

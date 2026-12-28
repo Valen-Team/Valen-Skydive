@@ -1,8 +1,8 @@
 # Your first session with Open Skydive
 
-[简体中文](getting-started.zh-CN.md) · [Download v0.6.6](../README.md#download) · [Run from source](../README.md#build) · [MCP setup](mcp.md)
+[简体中文](getting-started.zh-CN.md) · [Download v0.6.7](../README.md#download) · [Run from source](../README.md#build) · [MCP setup](mcp.md)
 
-> This guide covers [Open Skydive v0.6.6](../README.md#download). Practice offline first, then choose which display or region to share.
+> This guide covers [Open Skydive v0.6.7](../README.md#download). Practice offline first, then choose which display or region to share.
 
 ## 1. Try the offline practice canvas (no key or permissions)
 
@@ -308,9 +308,9 @@ Single-model typed task planning displays and sends the current app's preference
 
 <a id="source-capabilities"></a>
 
-## 7. Desktop features, data flow and platform support in v0.6.6
+## 7. Desktop features, data flow and platform support in v0.6.7
 
-The [v0.6.6 desktop installers](../README.md#download) include the features below. To use document tools, install their optional runtime in Settings. The npm commands below are for source checkouts.
+The [v0.6.7 desktop installers](../README.md#download) include the features below. To use document tools, install their optional runtime in Settings. The npm commands below are for source checkouts.
 
 ### Desktop features
 

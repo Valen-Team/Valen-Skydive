@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.6"><img src="https://img.shields.io/badge/Release-v0.6.6-3964FE?style=flat" alt="v0.6.6"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.7"><img src="https://img.shields.io/badge/Release-v0.6.7-3964FE?style=flat" alt="v0.6.7"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%C2%B7%20Notarized-34C759?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon Notarized">
   <img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64">
   <img src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-E95420?logo=linux&amp;logoColor=white" alt="Linux X11 | Wayland">
@@ -21,12 +21,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download-macOS%20DMG-0A84FF?style=for-the-badge&amp;logo=apple&amp;logoColor=white" height="44" alt="Download macOS DMG"></a>
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe"><img src="https://img.shields.io/badge/Download-Windows%20EXE-0078D4?style=for-the-badge" height="44" alt="Download Windows EXE"></a>
-  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb"><img src="https://img.shields.io/badge/Download-Linux%20DEB-E95420?style=for-the-badge&amp;logo=linux&amp;logoColor=white" height="44" alt="Download Linux DEB"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download-macOS%20DMG-0A84FF?style=for-the-badge&amp;logo=apple&amp;logoColor=white" height="44" alt="Download macOS DMG"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-windows-x64.exe"><img src="https://img.shields.io/badge/Download-Windows%20EXE-0078D4?style=for-the-badge" height="44" alt="Download Windows EXE"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive_0.6.7_amd64.deb"><img src="https://img.shields.io/badge/Download-Linux%20DEB-E95420?style=for-the-badge&amp;logo=linux&amp;logoColor=white" height="44" alt="Download Linux DEB"></a>
   <a href="https://valen-team.github.io/open-skydive/demo/?lang=en"><img src="https://img.shields.io/badge/Try%20Online-No%20Install-1E232C?style=for-the-badge" height="44" alt="Try online without installing"></a>
   <br>
-  <sub>Also available: <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg">macOS PKG</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz">Linux Portable</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt">SHA-256 Checksums</a></sub>
+  <sub>Also available: <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.pkg">macOS PKG</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive-linux-x64.tar.gz">Linux Portable</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt">SHA-256 Checksums</a></sub>
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@
 | **Extract calendar drafts** | Read the meeting time from this email and prepare a calendar draft with the right timezone. |
 | **Interrupt & change course** | Wait—keep the title, switch to the evening session instead, and stop before sending. |
 
-**New in [v0.6.6](docs/releases/v0.6.6.md):** floating capsule & Skywing companion, per-app privacy masking, local document & calendar tools, Brazilian Portuguese UI, private IPC MCP auto-discovery, resumable speech downloads, and unified idle update prompts (including authorized Ubuntu DEB upgrades).
+**[v0.6.7](docs/releases/v0.6.7.md)** adds opt-in recovery for paused tasks and local workflow rehearsals with sample values. It also improves desktop action verification, offline dictation, spreadsheets and calendar parsing.
 
 <a id="product-demo"></a>
 
@@ -132,16 +132,16 @@ Local MCP auto-discovery defaults to a user-private Unix domain socket (macOS/Li
 
 Desktop packages bundle Electron, native input drivers and the `134 MB` offline Mandarin/English speech pack.
 
-| Platform | Download (v0.6.6) | Notes |
+| Platform | Download (v0.6.7) | Notes |
 | --- | --- | --- |
-| **macOS · Apple silicon** | [DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-mac-arm64.pkg) | Developer ID signed and Apple notarized. Grant [Screen Recording & Accessibility](docs/packaging.md#macos-first-launch) for desktop control. |
-| **Windows · x64** | [EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/Open-Skydive-0.6.6-windows-x64.exe) | Installs to current user (no admin needed). Currently unsigned while SignPath certification is pending—verify [SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt), then click **More info → Run anyway** if SmartScreen prompts. Target non-elevated windows. |
-| **Linux · x64** | [DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive_0.6.6_amd64.deb) · [Portable `.tar.gz`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive-linux-x64.tar.gz) | Full desktop control on **X11** (`libX11`, `libXtst`). [Wayland](docs/getting-started.md#linux) uses XDG Desktop Portal (annotations by default; pointer control after verifying a stop shortcut). |
-| **Browser (no install)** | [Try online](https://valen-team.github.io/open-skydive/demo/?lang=en) · [Offline HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/open-skydive.html) | Rule-based Moon Beat poster & seat practice canvas—zero permissions or API key needed. |
+| **macOS · Apple silicon** | [DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.dmg) · [PKG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.pkg) | Developer ID signed and Apple notarized. Grant [Screen Recording & Accessibility](docs/packaging.md#macos-first-launch) for desktop control. |
+| **Windows · x64** | [EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-windows-x64.exe) | Installs to current user (no admin needed). Unsigned while SignPath certification is pending. SmartScreen may warn or block installation. Verify [SHA-256](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt) for file integrity only. Target non-elevated windows. |
+| **Linux · x64** | [DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive_0.6.7_amd64.deb) · [Portable `.tar.gz`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive-linux-x64.tar.gz) | Full desktop control on **X11** (`libX11`, `libXtst`). [Wayland](docs/getting-started.md#linux) uses XDG Desktop Portal (annotations by default; pointer control after verifying a stop shortcut). |
+| **Browser (no install)** | [Try online](https://valen-team.github.io/open-skydive/demo/?lang=en) · [Offline HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive.html) | Rule-based Moon Beat poster & seat practice canvas—zero permissions or API key needed. |
 
-[SHA-256 Checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.6/SHA256SUMS.txt) · [All releases](https://github.com/Valen-Team/open-skydive/releases) · [Signing & troubleshooting](docs/packaging.md)
+[SHA-256 Checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt) · [All releases](https://github.com/Valen-Team/open-skydive/releases) · [Signing & troubleshooting](docs/packaging.md)
 
-**Upgrading from v0.6.5:** Install the matching v0.6.6 package above on macOS or Ubuntu DEB; on Windows, choose **Settings → Check for updates → View release** in v0.6.5 and run the new EXE. From v0.6.6 onward, installed desktop builds check updates automatically when idle and offer **Update and restart**, **Later** (24 h) or **Skip this version**. [Upgrade details](docs/packaging.md#one-line-install-homebrew-and-updates)
+**Upgrading from v0.6.6** · Choose **Settings → Check for updates** and follow the prompt, or quit the app and install the matching package above over the existing version. Keep your user data directory. [Upgrade details](docs/packaging.md#one-line-install-homebrew-and-updates)
 
 <details>
 <summary>Install via terminal one-liner or Homebrew</summary>
