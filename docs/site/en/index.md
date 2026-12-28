@@ -1,31 +1,44 @@
 ---
 title: "Open Skydive"
 slug: /
-description: "Open-source AI desktop assistant for macOS, Windows and Linux. Floating capsule, Skywing companion, per-app privacy masking, local document tools, built-in offline speech, blue virtual pointer and instant Esc takeover."
+description: "Interruptible open-source AI desktop assistant for macOS, Windows and Linux. Floating capsule, Skywing companion, per-app privacy masking, local document tools, built-in offline speech, blue virtual pointer and instant Esc takeover."
 mdx:
   format: mdx
 ---
 
 # Open Skydive documentation
 
-Give Open Skydive a task by voice or text across macOS, Windows and Linux. Watch the blue virtual pointer preview where it plans to click, approve key steps in the floating capsule, or press **Esc** anytime to pause, ask what happened, revise the goal or take over. Try the browser canvas offline first, or install the latest desktop release with offline Mandarin/English speech built in.
+Speak or type across any app on macOS, Windows and Linux. Watch the blue virtual pointer preview where Open Skydive plans to click, approve sensitive steps in the floating capsule, or press **Esc** anytime to pause, ask what happened, revise the goal or take over. Try the browser canvas offline first, or install the latest desktop release with offline Mandarin/English speech built in.
 
-![Open Skydive compares quotes on the left and fills in the supplier, total and reason on the right. The user approves saving a draft.](/img/open-skydive/quote-to-draft-en.gif)
+![Open Skydive: voice dictation in the floating capsule, blue virtual pointer aiming at Save Draft, inline human approval, and Skywing companion.](/img/open-skydive/upstream/hero-en.gif)
 
-*Open Skydive compares quotes on the left and fills in the supplier, total and reason on the right; you approve saving a draft — [open the GIF](pathname:///img/open-skydive/quote-to-draft-en.gif) · [watch the 64-second captioned demo (MP4)](https://github.com/Valen-Team/open-skydive/raw/main/docs/media/quote-to-draft-en.mp4).*
+*Speak or type, watch the blue pointer aim, approve key steps with Skywing by your side — [watch the 64-second real desktop recording (MP4)](https://github.com/Valen-Team/open-skydive/raw/main/docs/media/quote-to-draft-en.mp4).*
+
+## Why Open Skydive?
+
+- **Install and speak right away.** Native packages bundle a `134 MB` Apache-2.0 Mandarin/English streaming recognizer (plus optional Qwen3-ASR 0.6B and Whisper Base packs). Scrolling, `1–48` control numbers, point-and-speak, quick math, URL opens and local OCR run on device—no terminal, no runtime setup and no API key required to try.
+- **See every click, keep a hard safety floor.** A click-through blue virtual pointer previews targets before touching your cursor. Switch to **Guide only** to highlight steps without clicking, or choose **Ask every time**, **Smart** or session-only **Turbo**. Payments, deletions, publishing, permissions, terminal commands, sensitive fields and multiline text always require explicit approval—and **Esc** interrupts instantly.
+- **Optional Dual-Brain verification with Valen-Decision 4B.** Use **Single** mode for fast planning with one vision model, or turn on **Dual** mode so **Valen-Decision 4B** independently checks voice intent, click coordinates on unmarked screenshots, risk and visible outcomes—blocking the click on any disagreement.
+- **Private by default, non-destructive local docs.** Zero telemetry; excluded apps are blacked out from screenshots, Accessibility, OCR and MCP. Optional local Excel, CSV, Word, PowerPoint and PDF tools run in an isolated Python venv with API keys stripped, open originals read-only, block macro writes (`.xlsm`/`.pptm`/VBA) and save edits as a separate copy after approval.
+
+| Goal | Example instruction |
+| --- | --- |
+| **Compare & fill across apps** | Compare quotes for 8 kits under $400 shipped within 2 business days, fill in the Decision Log and save as draft. |
+| **Learn an app (Guide only)** | Show me where to export this chart as SVG—highlight the next step only, don't click. |
+| **Edit office files locally** | Highlight overdue rows in `budget.xlsx`, add a summary sheet, preview the diff and save a copy. |
+| **Extract calendar drafts** | Read the meeting time from this email and prepare a calendar draft with the right timezone. |
+| **Interrupt & change course** | Wait—keep the title, switch to the evening session instead and stop before sending. |
 
 ## Floating capsule & Skywing companion
 
-Shrink the control bar into a compact floating capsule with live status, partial speech transcripts, inline approval cards, a step history drawer and a one-click **Stop** button—paired with the optional illustrated **Skywing** companion (light/dark themes, pointer avoidance and click-through).
+Shrink the control bar into a compact floating capsule with live transcripts, step history, inline approval cards and one-click **Stop**. Pair it with **Skywing**, an optional illustrated companion that reacts live to every task state, dodges your cursor automatically and supports click-through or dark mode whenever you want it out of the way.
 
-<div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '12px'}}>
-  <img src="/img/open-skydive/v066-capsule-skywing-light-en.png" alt="Light theme floating capsule and Skywing companion" />
-  <img src="/img/open-skydive/v066-capsule-skywing-dark-en.png" alt="Dark theme floating capsule and Skywing companion" />
-</div>
+![Animated overview of the floating capsule states, light and dark themes, and seven Skywing companion states](/img/open-skydive/upstream/capsule-skywing-en.gif)
 
-![Floating capsule states: Listening, Running, Needs approval and Done](/img/open-skydive/v066-capsule-states-en.png)
-
-![Skywing companion live states: Idle, Listening, Thinking, Acting, Waiting, Done and Sleeping](/img/open-skydive/v066-skywing-states-en.png)
+| Component | Highlights |
+| --- | --- |
+| **Floating capsule** | Compact / standard / large sizes, light & dark themes, live reply bubble, step history drawer and one-click hide to tray (immediately stops mic, capture, Live Voice and MCP bridge). |
+| **Skywing companion** | Original artwork across 7 live states, automatic cursor avoidance, static mode, click-through toggle and custom local skin import. |
 
 <Cards>
 <Card title="Try online demo" href="pathname:///open-skydive/demo/" icon="zap">Open the interactive browser canvas directly — try Moon Beat poster and seat exercises with no download, account or API key.</Card>
@@ -72,21 +85,8 @@ Free code signing on Windows provided by [SignPath.io](https://about.signpath.io
 - **Approvers:** [`yuhangzang`](https://github.com/yuhangzang)
 - **Privacy policy:** Open Skydive collects no telemetry and will not transfer any information to other networked systems unless specifically requested by the user. See the [Privacy policy](/open-skydive/start/models-and-privacy/#privacy-policy) for mode-by-mode network transfers and third-party model providers.
 
-## Highlights
-
-| Area | Measurement / capability |
-| --- | --- |
-| Floating capsule, guidance & Skywing | Compact floating capsule with live status, reply bubbles, inline approvals, step history drawer and **One-shot guide**; optional **Skywing** companion (light/dark themes, pointer avoidance, click-through); English, Simplified Chinese, Spanish and Brazilian Portuguese UI |
-| Per-app privacy & local document tools | Set apps to **Allow**, **Observe only** or **Exclude** (masks window pixels and blocks AX/OCR/selection/Live/MCP); optional isolated Python runtime edits Excel, CSV, Word, PowerPoint and PDF locally with preview & save-as-copy; calendar/reminder drafts export to `.ics` or macOS EventKit |
-| Bundled offline speech & languages | Release installers bundle the `134 MB` Apache-2.0 Mandarin/English streaming Zipformer pack; optional `838 MB` Apache-2.0 Qwen3-ASR 0.6B + Silero VAD (`auto/zh/en/hi/pl` with pinyin hotwords) and `198 MB` MIT Whisper Base + Silero VAD (`bn/hi/pl/pt/auto`) packs support resumable downloads and offline import |
-| Duplex voice steering | First verified browser click lands before speech ends in 12/12 packaged trials (`−1,655` to `−737 ms` relative to speech end); pause, ask or self-correct mid-command; opt-in focus-preserving global push-to-talk and **Gemini Live** / **OpenAI Realtime** / **Qwen Live** cloud voice |
-| Single & Dual modes | **Single** plans with one vision model; **Dual** adds independent **Valen-Decision 4B** verification for intent, target location, risk and visible results (12/12 Dual Chrome checks passed) |
-| Offline controls, point-and-speak & workflows | Keyless real-desktop scroll trial; **Point and speak**; offline 1–48 control numbering (`CommandOrControl+Shift+G`) and recursive grid (`show grid`); parameterized saved workflows (`{{param}}`) and quick actions; `/budget`, `/undo`, `/watch`, `/window`, `/handoff`, `/dictate`, `/ask`, `/rewrite`, `/app`, `/prefs`; 30/30 passing on the provenance-separated benchmark suite |
-| Private IPC MCP for coding agents | Bundled bridge-only `--skydive-mcp` launcher and `/mcp` registration (Codex / Cursor) plus source `desktop/mcp.mjs` for **Claude Code**, **Codex**, **Cursor** and **OpenCode**; local auto-discovery defaults to a user-private Unix socket or named pipe with zero TCP ports |
-| Fast clicks, OCR reuse & takeover | Median X11 approval-to-click **59.1 → 25.9 ms** (12/12 hits); unchanged-screen OCR reuse **278.7 → 0.09 ms** (excluding capture); blue overlay pointer with **Ask every time**, **Smart** and session-only **Turbo** tiers; press **Esc** to interrupt or **Esc × 2** to exit |
-
 ## Community & links
 
-Join the [Valen Team Discord](https://discord.gg/TcVX8ks7bw), try the [Hugging Face Space](https://huggingface.co/spaces/Valen-Team/Open-Skydive), or read the [Open Skydive technical report (PDF)](https://github.com/Valen-Team/open-skydive/blob/main/assets/Open-Skydive.pdf).
+Join the [Valen Team Discord](https://discord.gg/TcVX8ks7bw), check the [WeChat community page](/community/), try the [Hugging Face Space](https://huggingface.co/spaces/Valen-Team/Open-Skydive), or read the [Open Skydive technical report (PDF)](https://github.com/Valen-Team/open-skydive/blob/main/assets/Open-Skydive.pdf).
 
 Open Skydive is an independent, Apache 2.0 open-source desktop agent by [Valen Team](https://github.com/Valen-Team). Source: [Valen-Team/open-skydive](https://github.com/Valen-Team/open-skydive).

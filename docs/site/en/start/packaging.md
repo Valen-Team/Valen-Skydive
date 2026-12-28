@@ -1,26 +1,23 @@
 ---
 title: "Packages & permissions"
-description: "Install Open Skydive v0.6.7 (with bundled 134 MB offline speech and optional 838 MB Qwen3-ASR 0.6B / 198 MB Whisper packs) on macOS, Windows and Linux (X11 & Wayland portal), use one-line terminal scripts, Homebrew or unified idle updates, verify SHA-256 checksums, configure optional speech/Codex downloads and build installers from source."
+description: "Install Open Skydive (with bundled 134 MB offline speech and optional 838 MB Qwen3-ASR 0.6B / 198 MB Whisper packs) on macOS, Windows and Linux (X11 & Wayland portal), use one-line terminal scripts, Homebrew or unified idle updates, verify SHA-256 checksums, configure optional speech/Codex downloads and build installers from source."
+mdx:
+  format: mdx
 ---
 
-# Packages & permissions (v0.6.7)
+# Packages & permissions
 
-Download the installer and matching `.sha256` file from the [v0.6.7 release](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.7). Desktop packages bundle Electron, the native input driver, the speech recognition runtime and the `134 MB` Apache-2.0 offline Mandarin/English speech pack. Launch the app and click **Try the demo**, **Try on your real desktop — no account** or **Open practice canvas** without an API key, microphone or separate Node.js installation.
+Desktop packages bundle Electron, the native input driver, the speech recognition runtime and the `134 MB` Apache-2.0 offline Mandarin/English speech pack. Launch the app and click **Try the demo**, **Try on your real desktop — no account** or **Open practice canvas** without an API key, microphone or separate Node.js installation.
 
-| System | Download | Install and launch |
-| --- | --- | --- |
-| Apple silicon Mac | [`Open-Skydive-0.6.7-mac-arm64.dmg`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.dmg) or [`Open-Skydive-0.6.7-mac-arm64.pkg`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-mac-arm64.pkg) | Both Apple silicon installers (DMG and PKG) are signed with Developer ID and notarized by Apple. See [first launch](#macos-first-launch). |
-| Windows x64 | [`Open-Skydive-0.6.7-windows-x64.exe`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/Open-Skydive-0.6.7-windows-x64.exe) | Run under your user account. Installs to `%LOCALAPPDATA%\Programs\Open Skydive` and launches from **Start → Open Skydive**. Uninstall through **Installed apps** or Start. Windows SmartScreen may flag the unsigned installer — verify SHA-256 first, then choose **More info → Run anyway**. |
-| Debian or Ubuntu x64 | [`open-skydive_0.6.7_amd64.deb`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive_0.6.7_amd64.deb) | Open with your package manager or run `sudo apt install ./open-skydive_0.6.7_amd64.deb`. Launch from the applications menu or run `open-skydive`. |
-| Linux x64, portable | [`open-skydive-linux-x64.tar.gz`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/open-skydive-linux-x64.tar.gz) | [Extract and launch](#portable-linux) as your regular desktop user with the checksum from the same release. |
+<OpenSkydiveDownloads />
 
 ## Verify SHA-256 checksums
 
-Fetch the matching `.sha256` file (or [`SHA256SUMS.txt`](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt)) from the same release and stop if the digest differs:
+Fetch the matching `.sha256` file (or [`SHA256SUMS.txt`](https://github.com/Valen-Team/open-skydive/releases/latest/download/SHA256SUMS.txt)) from the same release and stop if the digest differs:
 
-- **macOS:** `shasum -a 256 -c Open-Skydive-0.6.7-mac-arm64.dmg.sha256` (or `.pkg.sha256`)
-- **Windows PowerShell:** compare `(Get-FileHash .\Open-Skydive-0.6.7-windows-x64.exe -Algorithm SHA256).Hash` with the first field of `Get-Content .\Open-Skydive-0.6.7-windows-x64.exe.sha256`
-- **Linux:** `sha256sum -c open-skydive_0.6.7_amd64.deb.sha256`
+- **macOS:** `shasum -a 256 -c Open-Skydive-<version>-mac-arm64.dmg.sha256` (or `.pkg.sha256`)
+- **Windows PowerShell:** compare `(Get-FileHash .\Open-Skydive-<version>-windows-x64.exe -Algorithm SHA256).Hash` with the first field of `Get-Content .\Open-Skydive-<version>-windows-x64.exe.sha256`
+- **Linux:** `sha256sum -c open-skydive_<version>_amd64.deb.sha256`
 
 ## One-line install, Homebrew & updates {#one-line-install}
 
@@ -33,7 +30,7 @@ You can also install from the terminal. Both scripts verify the release manifest
 
 ## Code signing policy {#code-signing-policy}
 
-The **Windows x64 EXE is unsigned** while the SignPath certificate is pending. Windows may warn or block installation. Check [SHA256SUMS.txt](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.7/SHA256SUMS.txt) before opening it. The digest verifies file integrity only. It cannot identify the publisher.
+The **Windows x64 EXE is unsigned** while the SignPath certificate is pending. Windows may warn or block installation. Check [SHA256SUMS.txt](https://github.com/Valen-Team/open-skydive/releases/latest/download/SHA256SUMS.txt) before opening it. The digest verifies file integrity only. It cannot identify the publisher.
 
 Free code signing on Windows provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Windows release installers are built directly from the public repository via [GitHub Actions](https://github.com/Valen-Team/open-skydive/blob/main/.github/workflows/installers.yml) without local developer builds.
 

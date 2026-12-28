@@ -1,31 +1,44 @@
 ---
 title: "Open Skydive"
 slug: /
-description: "开源 AI 桌面助手，支持 macOS、Windows 与 Linux。悬浮胶囊与 Skywing 桌面伙伴、应用级隐私遮挡、本机文档处理、内置离线语音、蓝色虚拟指针与 Esc 瞬时接管。"
+description: "随时可接管的开源桌面 AI 助手，支持 macOS、Windows 与 Linux。悬浮胶囊与 Skywing 桌面伙伴、应用级隐私遮挡、本机文档处理、内置离线语音、蓝色虚拟指针与 Esc 瞬时接管。"
 mdx:
   format: mdx
 ---
 
 # Open Skydive 文档
 
-用语音或文字指挥 macOS、Windows 与 Linux 桌面完成跨应用任务。蓝色虚拟指针会先预览点击落点，关键一步在悬浮胶囊中由你把关；按 **Esc** 可随时暂停、追问刚才做了什么、中途改口或人工接管。可以先免安装体验浏览器练习画布，或直接下载内置中英文离线语音的最新桌面版。
+动口或打字跨应用协作，支持 macOS、Windows 与 Linux。蓝色虚拟指针先瞄准再点击，关键操作在悬浮胶囊中由你把关，轻按 **Esc** 即可瞬间暂停、追问刚才做了什么、中途改口或人工接管。可以先免安装体验浏览器练习画布，或直接下载内置中英文离线语音的最新桌面版。
 
-![Open Skydive 从左边的报价表中选出供应商，切换到右边的窗口填写采购单，等用户确认后保存草稿。](/img/open-skydive/quote-to-draft-zh.gif)
+![Open Skydive：悬浮胶囊离线听写、蓝色虚拟指针预瞄保存草稿、人工确认卡片与 Skywing 桌面伙伴实时联动。](/img/open-skydive/upstream/hero-zh.gif)
 
-*Open Skydive 从左边的报价表中选出供应商，切换到右边的窗口填写采购单，由你确认后保存草稿 — [查看动图](pathname:///img/open-skydive/quote-to-draft-zh.gif) · [观看 64 秒中文字幕实录（MP4）](https://github.com/Valen-Team/open-skydive/raw/main/docs/media/quote-to-draft-zh.mp4)。*
+*离线语音听写、蓝色指针预瞄、人工审批确认与 Skywing 实时陪伴 — [观看 64 秒真实桌面实录（中文字幕 MP4）](https://github.com/Valen-Team/open-skydive/raw/main/docs/media/quote-to-draft-zh.mp4)。*
+
+## 为什么选择 Open Skydive？
+
+- **下载即说，零环境门槛。** 三平台原生安装包内置 `134 MB` Apache-2.0 中英离线流式语音识别（并可选按需下载 Qwen3-ASR 0.6B / Whisper Base）。滚动、1–48 控件编号、指向并说话、快捷算术、直达网址与本地 OCR 全部零云端延迟运行——不用终端、无需 API Key 即可直接试用。
+- **看得见、拦得住，底线清晰。** 点击前先由蓝色虚拟指针预瞄落点。遇到陌生软件可切换**只标注，不操作（只教我）**，只高亮不代点；协作模式提供**每次询问**、**智能审批**与仅本次生效的 **Turbo** 三档，付款、删除、发布、授权、终端命令、敏感输入框与多行文本在任意档位均强制人工确认，按 **Esc** 秒级中断。
+- **可选 Valen-Decision 4B 双脑复核。** 日常可用**单脑**轻量执行；开启**双脑**后，**Valen-Decision 4B** 在无标记截图上独立校验语音意图、点击坐标、风险等级与画面结果，双脑意见不一致即自动拦截点击。
+- **默认隐私，办公文档绝不改坏原件。** 全程零遥测；设为**排除**的敏感应用在截图中自动黑屏，并阻断辅助功能、OCR 与 MCP 读取。可选本机 Excel / CSV / Word / PPT / PDF 工具运行在独立 Python 环境中，自动剥离 API 密钥、只读打开源文件、拦截带宏写入（`.xlsm` / `.pptm` / VBA），经预览确认后另存新副本。
+
+| 场景 | 直接说或输入 |
+| --- | --- |
+| **跨应用比价填表** | 对比左边的 8 套工具包报价，选含运费 2800 元内且 2 个工作日内到货最便宜的一家，填进右侧采购单并存为草稿。 |
+| **只教我，不代点** | 告诉我这个图表怎么导出成 SVG，只在屏幕上标出下一步，不要替我点击。 |
+| **本机处理办公文档** | 在 `budget.xlsx` 里标出超预算的行并新增汇总表，先给我看修改预览，再另存为新副本。 |
+| **提取日历草稿** | 读取这封邮件里的会议时间和时区，帮我生成一条日历草稿。 |
+| **中途改口与叫停** | 等等，标题照旧，改选晚场，填好后先别发送。 |
 
 ## 悬浮胶囊与 Skywing 桌面伙伴
 
-可将控制栏收窄为不挡窗口的悬浮胶囊，实时展示听写转写、执行步骤、内联审批卡、步骤历史抽屉与一键**停止**按钮；搭配可选的原创 **Skywing** 桌面伙伴，支持浅色/深色主题、指针自动避让与点击穿透。
+可将控制栏收窄为不挡窗口的悬浮胶囊，实时展示听写转写、步骤历史抽屉、内联审批卡与一键**停止**按钮；搭配可选的原创 **Skywing** 桌面伙伴，随任务状态实时联动、自动避让鼠标，并支持深色主题与点击穿透。
 
-<div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '12px'}}>
-  <img src="/img/open-skydive/v066-capsule-skywing-light-zh.png" alt="浅色模式悬浮胶囊与 Skywing 桌面伙伴" />
-  <img src="/img/open-skydive/v066-capsule-skywing-dark-zh.png" alt="深色模式悬浮胶囊与 Skywing 桌面伙伴" />
-</div>
+![悬浮胶囊各状态、浅色与深色主题及 Skywing 桌面伙伴七种实时状态动图展示](/img/open-skydive/upstream/capsule-skywing-zh.gif)
 
-![悬浮胶囊四种实拍状态：听写中、执行中、待确认、已完成](/img/open-skydive/v066-capsule-states-zh.png)
-
-![Skywing 桌面伙伴七种实时状态：待机、聆听中、思考中、操作中、等待确认、已完成、休眠](/img/open-skydive/v066-skywing-states-zh.png)
+| 组件 | 亮点 |
+| --- | --- |
+| **悬浮胶囊** | 小 / 中 / 大三档尺寸、浅色与深色主题、实时回复气泡、步骤历史抽屉，以及一键收进托盘（立即停止麦克风、截屏、实时语音与 MCP 桥）。 |
+| **Skywing 桌面伙伴** | 原创 7 种实时动态状态、自动避让鼠标、静态模式、点击穿透切换与自定义本地皮肤导入。 |
 
 <Cards>
 <Card title="在线体验 Demo" href="pathname:///open-skydive/demo/" icon="zap">直接在浏览器打开交互画布，免下载、免账号、免 API Key 体验「夜航现场」海报和选座练习。</Card>
@@ -72,21 +85,8 @@ Windows 免费代码签名由 [SignPath.io](https://about.signpath.io/) 提供�
 - **发版签名审批（Approvers）：** [`yuhangzang`](https://github.com/yuhangzang)
 - **隐私策略（Privacy policy）：** Open Skydive 不含任何遥测采集，除非由用户明确触发或配置，不会向任何外部网络系统传输信息。各模式的数据流向与第三方模型服务说明见[隐私策略](/open-skydive/start/models-and-privacy/#privacy-policy)。
 
-## 核心特性与实测指标
-
-| 维度 | 能力 / 实测表现 |
-| --- | --- |
-| 悬浮胶囊、引导与 Skywing | 轻巧悬浮胶囊展示实时状态、回复气泡、内联审批与步骤抽屉，支持**单步引导 / 只教我**；可选原创 **Skywing** 桌面伙伴（浅/深色主题、指针避让、点击穿透）；顶部支持中、英、西、巴西葡萄牙四语切换 |
-| 应用级隐私与本机文档处理 | 可为应用单独设置**允许 / 仅观察 / 排除**（遮挡敏感窗口像素并拦截 AX/OCR/选中文本/Live/MCP）；设置中按需安装独立 Python 环境即可本机处理 Excel/CSV/Word/PPT/PDF 并预览另存副本；日历与提醒草稿支持导出 `.ics` 或写入 macOS EventKit |
-| 内置离线语音与多语言 | 发行版安装包默认内置 `134 MB` Apache-2.0 中英流式 Zipformer 语音包；可选 `838 MB` Apache-2.0 Qwen3-ASR 0.6B + Silero VAD 与 `198 MB` MIT Whisper Base + Silero VAD 语音包均支持断点续传与离线导入 |
-| 全双工边说边操作 | 12/12 次打包版 Chrome 实测均在语音结束前完成首击（相对语音结束 `−1,655` 至 `−737 ms`）；支持中途停顿、追问与改口、不抢焦点的全局按住说话，以及可选 **Gemini Live** / **OpenAI Realtime** / **Qwen Live** 云端实时语音 |
-| 单脑与双脑模式 | **单脑**由一个视觉模型直接规划；**双脑**默认叠加 **Valen-Decision 4B** 独立复核意图、无标记截图定位、风险与操作结果（12/12 次 Chrome 双脑检查通过） |
-| 离线控件、指向操作与工作流 | 免 Key 真实桌面滚动预演；**指向并说话**；`1`–`48` 离线控件编号与九宫格定位；参数化保存工作流（`{{参数名}}`）与快捷动作；`/budget`、`/undo`、`/watch`、`/window`、`/handoff`、`/dictate`、`/ask`、`/rewrite`、`/app`、`/prefs`；30 项公开基准套件 30/30 通过 |
-| 私有 IPC Coding Agent MCP | v0.6.5+ 安装包内置 `--skydive-mcp` 启动器与 `/mcp` 注册（Codex / Cursor），源码版 `desktop/mcp.mjs` 支持 **Claude Code**、**Codex**、**Cursor** 和 **OpenCode**；本机自动发现默认走用户私有 Unix 套接字或命名管道，零 TCP 监听端口 |
-| 低延迟点击、OCR 复用与接管 | 隔离 Linux X11 下审批到点击中位数 **59.1 → 25.9 ms**（12/12 命中）；画面不变时 OCR 缓存复用 **278.7 → 0.09 ms**（不含截图）；蓝色虚拟指针配合**每次询问 / 智能审批 / Turbo** 三档审批，按 **Esc** 中断、连按两次退出 |
-
 ## 社区与链接
 
-欢迎加入 [Valen Team Discord](https://discord.gg/TcVX8ks7bw)、体验 [Hugging Face Space](https://huggingface.co/spaces/Valen-Team/Open-Skydive?lang=zh)，或阅读 [Open Skydive 技术报告（PDF）](https://github.com/Valen-Team/open-skydive/blob/main/assets/Open-Skydive.pdf)。
+欢迎加入 [Valen Team Discord](https://discord.gg/TcVX8ks7bw)、查看[微信交流群页面](/community/)、体验 [Hugging Face Space](https://huggingface.co/spaces/Valen-Team/Open-Skydive?lang=zh)，或阅读 [Open Skydive 技术报告（PDF）](https://github.com/Valen-Team/open-skydive/blob/main/assets/Open-Skydive.pdf)。
 
 Open Skydive 由 [Valen Team](https://github.com/Valen-Team) 基于 Apache 2.0 协议独立开源。源码仓库：[Valen-Team/open-skydive](https://github.com/Valen-Team/open-skydive)。
