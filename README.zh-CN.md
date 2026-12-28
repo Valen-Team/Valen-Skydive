@@ -265,7 +265,9 @@ node desktop/mcp.mjs --print-config claude   # 或 codex | cursor | opencode
 
 ## 社区与贡献
 
-**你最想交给它哪件事？** 欢迎[提交 Issue](https://github.com/Valen-Team/open-skydive/issues/new)，附上系统、版本、脱敏指令及设置内导出的脱敏诊断报告。欢迎通过 [Pull Request](https://github.com/Valen-Team/open-skydive/pulls) 参与贡献！
+**你最想交给它哪件事？** 欢迎[反馈问题或提出功能建议](https://github.com/Valen-Team/open-skydive/issues/new/choose)。请使用示例数据，并移除截图和诊断报告中的隐私信息。
+
+[贡献指南](CONTRIBUTING.md#简体中文) · [Pull Request](https://github.com/Valen-Team/open-skydive/pulls) · [行为准则](CODE_OF_CONDUCT.md#简体中文) · [私下报告安全漏洞](SECURITY.md#私下报告安全漏洞)
 
 欢迎加入 [Valen Team Discord](https://discord.gg/TcVX8ks7bw)，或扫描下方二维码加入 **Open Skydive 交流群（二群）**。
 

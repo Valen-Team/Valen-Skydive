@@ -265,7 +265,9 @@ Enable **Settings → Speech and action options → Allow local MCP auto-discove
 
 ## Community & contributions
 
-**What desktop task would you hand over next?** [Open an issue](https://github.com/Valen-Team/open-skydive/issues/new) with your OS, version, a redacted prompt and redacted diagnostics from Settings. [Pull requests](https://github.com/Valen-Team/open-skydive/pulls) are welcome!
+**What desktop task would you hand over next?** [Report a bug or suggest a feature](https://github.com/Valen-Team/open-skydive/issues/new/choose). Please use sample data and remove private details from screenshots and diagnostics.
+
+[Contributing guide](CONTRIBUTING.md) · [Pull requests](https://github.com/Valen-Team/open-skydive/pulls) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a vulnerability privately](SECURITY.md)
 
 Join the [Valen Team Discord](https://discord.gg/TcVX8ks7bw) or scan the QR code below to join **Open Skydive WeChat group 2**.
 

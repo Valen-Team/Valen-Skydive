@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability privately / 私下报告安全漏洞
+    url: https://github.com/Valen-Team/open-skydive/security/advisories/new
+    about: Use a private GitHub report for security or privacy vulnerabilities. / 安全或隐私漏洞请通过 GitHub 私下提交。
