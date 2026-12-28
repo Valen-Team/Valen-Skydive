@@ -741,6 +741,12 @@ function applyEnglishMeridiem(hour, mer, explicitTwoDigit) {
   return { hour, ambiguous }
 }
 
+// "9-11 PM" shares its suffix. "11-1 PM" and "10-2 AM" start in the other half of the day.
+function rangeStartMeridiem(h1, min1, h2, min2, mer) {
+  if ((h1 % 12) * 60 + min1 < (h2 % 12) * 60 + min2) return mer
+  return mer.toLowerCase() === 'am' ? 'pm' : ''
+}
+
 // 15h, 14h30, 14h30min, 14h y 30, 15:00, "3 da tarde". A bare number is not a time.
 const PT_ES_CLOCK = String.raw`(\d{1,2})(?:h(?:(?:\s+[ey]\s+(?=(?:15|30|45)(?!\s+\p{L}{4,})))?(\d{2})(?:min|m)?)?(?![\p{L}\p{N}])|:(\d{2})h?)?(?!\s*[ap]\.?m(?![\p{L}]))(?:\s+(?:da|de la)\s+(manhã|mañana|tarde|noite|noche|madrugada))?`
 
@@ -833,17 +839,27 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
 
   // Chinese range with optional periods & 次日/第二天: e.g. 晚上10点到次日凌晨1点, 下午2:30-4:00, 下午2点半到4点
   let m = /(凌晨|早上|上午|中午|下午|傍晚|晚上|晚)?\s*(\d{1,2})(?:[:：点时](\d{1,2})?|[:：点时]?(半))分?\s*(?:至|到|-|~|–|—)\s*(次日|第二天|明天)?\s*(凌晨|早上|上午|中午|下午|傍晚|晚上|晚)?\s*(\d{1,2})(?:[:：点时](\d{1,2})?|[:：点时]?(半))分?/.exec(text)
-  if (m && (/[点时:：半]/.test(m[0]))) {
+  // Numeric colon ranges share the English meridiem rule, but retain
+  // connectors (至/到) and minute spellings recognized by this pattern.
+  const englishMeridiemSuffix = (match) => /^\s*(am|pm)\b/i.exec(text.slice(match.index + match[0].length))
+  const rangeSuffix = m && !m[1] && !m[5] && !m[6] &&
+    !/[点时：半分]/.test(m[0]) ? englishMeridiemSuffix(m) : null
+  if (m && /[点时:：半]/.test(m[0])) {
     const p1 = m[1] || ''
     const p2 = m[6] || (m[5] ? '' : p1)
     const h1Raw = Number(m[2]), min1 = m[4] ? 30 : Number(m[3] || 0)
     const h2Raw = Number(m[7]), min2 = m[9] ? 30 : Number(m[8] || 0)
     if (h1Raw <= 23 && min1 <= 59 && h2Raw <= 23 && min2 <= 59) {
-      const s = applyChinesePeriod(h1Raw, p1)
-      let e = applyChinesePeriod(h2Raw, p2)
+      const s = rangeSuffix
+        ? applyEnglishMeridiem(h1Raw, rangeStartMeridiem(h1Raw, min1, h2Raw, min2, rangeSuffix[1]), m[2].length === 2 && m[2].startsWith('0'))
+        : applyChinesePeriod(h1Raw, p1)
+      let e = rangeSuffix
+        ? applyEnglishMeridiem(h2Raw, rangeSuffix[1], m[7].length === 2 && m[7].startsWith('0'))
+        : applyChinesePeriod(h2Raw, p2)
+      const matched = m[0] + (rangeSuffix?.[0] || '')
       let nextDayEnd = Boolean(m[5])
       if (!nextDayEnd && e.hour * 60 + min2 <= s.hour * 60 + min1) {
-        if (!m[6] && !p1 && e.hour < 12 && e.hour + 12 > s.hour) {
+        if (!rangeSuffix && !m[6] && !p1 && e.hour < 12 && e.hour + 12 > s.hour) {
           e = { hour: e.hour + 12, ambiguous: false }
         } else {
           nextDayEnd = true
@@ -852,7 +868,9 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
       if (s.ambiguous && !p1 && !m[2].startsWith('0')) {
         warnings.push({
           code: 'meridiem-ambiguous',
-          message: `时间「${m[0]}」未注明上午/下午，请确认 24 小时制时间`,
+          message: rangeSuffix
+            ? `Time "${matched}" has no AM/PM indicator; interpreted as ${formatTimeParts({ hour: s.hour, minute: min1 })}`
+            : `时间「${matched}」未注明上午/下午，请确认 24 小时制时间`,
         })
       }
       return {
@@ -860,7 +878,7 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
         startTime: formatTimeParts({ hour: s.hour, minute: min1 }),
         endTime: formatTimeParts({ hour: e.hour, minute: min2 }),
         nextDayEnd,
-        matched: m[0],
+        matched,
         warnings,
       }
     }
@@ -876,7 +894,7 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
     const h1Raw = Number(m[1]), min1 = Number(m[2] || 0)
     const h2Raw = Number(m[4]), min2 = Number(m[5] || 0)
     if (h1Raw <= 23 && min1 <= 59 && h2Raw <= 23 && min2 <= 59) {
-      const mer1 = m[3] || (!m[3] && m[6] && h1Raw <= h2Raw ? m[6] : '')
+      const mer1 = m[3] || (m[6] ? rangeStartMeridiem(h1Raw, min1, h2Raw, min2, m[6]) : '')
       const s = applyEnglishMeridiem(h1Raw, mer1, m[1].length === 2 && m[1].startsWith('0'))
       const e = applyEnglishMeridiem(h2Raw, m[6] || '', m[4].length === 2 && m[4].startsWith('0'))
       const nextDayEnd = e.hour * 60 + min2 <= s.hour * 60 + min1
@@ -899,7 +917,11 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
 
   // Single Chinese time: 下午3点半, 上午9点, 晚上8:15
   m = /(凌晨|早上|上午|中午|下午|傍晚|晚上|晚)?\s*(\d{1,2})(?:[:：](\d{2})|[点时](\d{1,2})?分?|[点时](半))/.exec(text)
-  if (m && (m[1] || m[3] != null || /[点时半]/.test(m[0]))) {
+  // Without a Chinese period or clock unit, leave explicit AM/PM to
+  // the English rule. Otherwise its suffix is lost before we interpret it.
+  const englishClock = m && m[3] != null && !m[1] &&
+    !m[0].includes('：') && englishMeridiemSuffix(m)
+  if (m && (m[1] || m[3] != null || /[点时半]/.test(m[0])) && !englishClock) {
     const hRaw = Number(m[2])
     const min = m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)
     if (hRaw <= 23 && min <= 59) {

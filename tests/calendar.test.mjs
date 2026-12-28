@@ -1819,3 +1819,87 @@ test('calendar preview can select the other end offset and save that occurrence'
   await page.waitForFunction(() => document.querySelector('[data-testid="notice"]')?.textContent)
   assert.equal(saved[0].endIso, '2026-11-01T05:30:00.000Z')
 })
+
+test('explicit AM/PM in a colon clock is retained in the approved calendar export', async () => {
+  const cases = [
+    ['3:30 PM', '20261228T153000Z', '20261228T163000Z'],
+    ['12:15 AM', '20261228T001500Z', '20261228T011500Z'],
+    ['7:45pm', '20261228T194500Z', '20261228T204500Z'],
+    ['12:45 Pm', '20261228T124500Z', '20261228T134500Z'],
+    ['2:30-4:00 PM', '20261228T143000Z', '20261228T160000Z'],
+    ['2:30 PM to 4:00 PM', '20261228T143000Z', '20261228T160000Z'],
+    ['3 PM', '20261228T150000Z', '20261228T160000Z'],
+    ['03:30', '20261228T033000Z', '20261228T043000Z'],
+    ['22:00 - 01:30', '20261228T220000Z', '20261229T013000Z'],
+    ['下午3:15', '20261228T151500Z', '20261228T161500Z'],
+  ]
+  for (const [clock, start, end] of cases) {
+    const session = createCalendarSession({
+      platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+      now: () => new Date('2026-12-27T16:00:00Z'),
+      saveFile: async () => ({ canceled: false, filePath: 'memory-only.ics' }),
+    })
+    const p = await session.request({ action: 'extract', text: 'Design review tomorrow at ' + clock })
+    assert.deepEqual(p.draft.errors, [], clock)
+    const saved = await session.request({ action: 'commit', mode: 'ics', revision: p.revision, approved: true })
+    assert.equal(saved.status, 'saved', clock)
+    assert.ok(saved.ics.includes('DTSTART:' + start + '\r\n'), clock + ' start')
+    assert.ok(saved.ics.includes('DTEND:' + end + '\r\n'), clock + ' end')
+    assert.ok(!p.draft.warnings.some(w => w.code === 'meridiem-ambiguous'), clock)
+  }
+})
+
+test('numeric ranges retain Chinese connectors and the English meridiem suffix', async () => {
+  const cases = [
+    ['明天 13:00 至 4:00 PM', '20261228T130000Z', '20261228T160000Z'],
+    ['明天 13:00 到 4:00 PM', '20261228T130000Z', '20261228T160000Z'],
+    ['明天 13:0 到 4:0 PM', '20261228T130000Z', '20261228T160000Z'],
+    ['明天 2:30 至 4:00 PM', '20261228T143000Z', '20261228T160000Z'],
+    ['明天 22:00 到 1:30 AM', '20261228T220000Z', '20261229T013000Z'],
+    ['明天 11:30 到 1:30 AM', '20261228T233000Z', '20261229T013000Z'],
+    ['Tomorrow 2:30-4:00 PM', '20261228T143000Z', '20261228T160000Z'],
+    ['Tomorrow 2:30 PM to 4:00 PM', '20261228T143000Z', '20261228T160000Z'],
+  ]
+  for (const [text, start, end] of cases) {
+    const session = createCalendarSession({
+      platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+      now: () => new Date('2026-12-27T16:00:00Z'),
+      saveFile: async () => ({ canceled: false, filePath: 'memory-only.ics' }),
+    })
+    const p = await session.request({ action: 'extract', text })
+    const saved = await session.request({ action: 'commit', mode: 'ics', revision: p.revision, approved: true })
+    assert.ok(saved.ics.includes('DTSTART:' + start + '\r\n'), text + ' start')
+    assert.ok(saved.ics.includes('DTEND:' + end + '\r\n'), text + ' end')
+  }
+})
+
+test('a range that shares one PM suffix stays on the same day', () => {
+  const now = new Date('2026-12-28T12:00:00Z')
+  for (const [text, start, end] of [
+    ['Lunch tomorrow 11:00-12:30 PM', '11:00', '12:30'],
+    ['Workshop tomorrow 10:00-12:00 PM', '10:00', '12:00'],
+    ['Workshop tomorrow from 11:00 to 12:30 PM', '11:00', '12:30'],
+    ['Workshop tomorrow 11-12 PM', '11:00', '12:00'],
+    ['Lunch tomorrow 12:00-1:30 PM', '12:00', '13:30'],
+    ['Workshop tomorrow 10:00-11:30 PM', '22:00', '23:30'],
+    ['Workshop tomorrow 9:30-9:00 PM', '09:30', '21:00'],
+    ['Workshop tomorrow 9:00-9:30 PM', '21:00', '21:30'],
+  ]) {
+    const [draft] = extractCalendarDrafts({ text, now, timeZone: 'UTC' })
+    assert.deepEqual([draft.startDate, draft.startTime, draft.endDate, draft.endTime],
+      ['2026-12-29', start, '2026-12-29', end], text)
+  }
+})
+
+test('a range ending after midnight starts the evening before', () => {
+  const now = new Date('2026-12-28T12:00:00Z')
+  for (const [text, start, end] of [
+    ['Party tomorrow 10:00-2:00 AM', '22:00', '02:00'],
+    ['Party tomorrow 11:00-12:30 AM', '23:00', '00:30'],
+    ['Party tomorrow 11:30 to 1:30 AM', '23:30', '01:30'],
+  ]) {
+    const [draft] = extractCalendarDrafts({ text, now, timeZone: 'UTC' })
+    assert.deepEqual([draft.startDate, draft.startTime, draft.endDate, draft.endTime],
+      ['2026-12-29', start, '2026-12-30', end], text)
+  }
+})
