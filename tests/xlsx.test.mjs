@@ -191,3 +191,45 @@ test('Python 500-row, formula-safety, macro-block, and external-text acceptance 
   assert.ok(existsSync(PY_TEST))
   assert.equal(typeof out, 'string')
 })
+
+test('sorting orders slash dates by calendar and warns when day and month are ambiguous', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-date-'))
+  try {
+    let n = 0
+    const sort = (values, order = 'asc') => {
+      const source = join(dir, `in-${++n}.csv`)
+      writeFileSync(source, 'due,id\n' + values.map((v, i) => `${v},${i}`).join('\n') + '\n')
+      const res = invokeSheet('sort', [source], join(dir, `out-${n}.csv`), { column: 'due', order })
+      assert.equal(res.ok, true)
+      return { values: res.result.preview.firstRows.map((r) => r[0]), warnings: res.result.warnings }
+    }
+    assert.deepEqual(sort(['02/01/2026', '15/12/2025', '']).values, ['15/12/2025', '02/01/2026', ''])
+    assert.deepEqual(sort(['02/01/2026', '15/12/2025'], 'desc').values, ['02/01/2026', '15/12/2025'])
+    assert.deepEqual(sort(['1/2/2026', '12/15/2025', '3/1/2025']).values, ['3/1/2025', '12/15/2025', '1/2/2026'])
+
+    const ambiguous = sort(['02/01/2026', '01/03/2025'])
+    assert.deepEqual(ambiguous.values, ['01/03/2025', '02/01/2026'])
+    assert.ok(ambiguous.warnings.some((w) => w.includes('日期')), ambiguous.warnings.join())
+    const mixed = sort(['15/12/2025', '12/15/2025'])
+    assert.ok(mixed.warnings.some((w) => w.includes('日期')), mixed.warnings.join())
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('XLSX sorting orders text slash dates together with real date cells', { skip: !HAS_OPENPYXL }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-date-cells-'))
+  try {
+    const source = join(dir, 'in.xlsx')
+    execFileSync(python, ['-c', [
+      'import sys, openpyxl', 'from datetime import date', 'wb = openpyxl.Workbook()', 'ws = wb.active',
+      "for v in ['due', '02/01/2026', date(2025, 12, 31), '15/12/2025']: ws.append([v])", 'wb.save(sys.argv[1])',
+    ].join('\n'), source], { env: PY_ENV })
+    const res = invokeSheet('sort', [source], join(dir, 'out.xlsx'), { column: 'due' })
+    assert.equal(res.ok, true)
+    assert.deepEqual(res.result.preview.firstRows.map((r) => String(r[0]).slice(0, 10)),
+      ['15/12/2025', '2025-12-31', '02/01/2026'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

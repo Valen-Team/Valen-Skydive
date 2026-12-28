@@ -976,11 +976,43 @@ def _read_headers_xlsx(ws, header_row: int, min_col: int, max_col: int) -> list[
   return headers
 
 
-def _sort_key(value: Any, *, descending: bool = False, nulls_last: bool = True, style: str | None = None) -> tuple[int, int, Any]:
+_SLASH_DATE_RE = re.compile(r'(\d{1,2})([/.-])(\d{1,2})\2(\d{4})', re.ASCII)
+
+
+def _date_order(values: list[Any], column: str, warnings: list[str]) -> str | None:
+  """Return 'dmy' or 'mdy' when the column itself shows which part is the day."""
+  parts = [m for m in (_SLASH_DATE_RE.fullmatch(v.strip()) for v in values if isinstance(v, str)) if m]
+  if len({m.group(0) for m in parts}) < 2:
+    return None
+  day_first = any(int(m.group(1)) > 12 for m in parts)
+  month_first = any(int(m.group(3)) > 12 for m in parts)
+  if day_first != month_first:
+    return 'dmy' if day_first else 'mdy'
+  message = f'列 "{column}" 的日期无法确定是日/月还是月/日，已按文本排序，请统一为 YYYY-MM-DD 后重试'
+  if message not in warnings:
+    warnings.append(message)
+  return None
+
+
+def _slash_date(value: Any, order: str | None) -> date | None:
+  match = _SLASH_DATE_RE.fullmatch(value.strip()) if order and isinstance(value, str) else None
+  if not match:
+    return None
+  first, second, year = int(match.group(1)), int(match.group(3)), int(match.group(4))
+  day, month = (first, second) if order == 'dmy' else (second, first)
+  try:
+    return date(year, month, day)
+  except ValueError:
+    return None
+
+
+def _sort_key(value: Any, *, descending: bool = False, nulls_last: bool = True, style: str | None = None,
+              date_order: str | None = None) -> tuple[int, int, Any]:
   is_empty = value is None or (isinstance(value, str) and value.strip() == '')
   if is_empty:
     return (1 if nulls_last else -1, 0, '')
 
+  value = _slash_date(value, date_order) or value
   if isinstance(value, (datetime, date)):
     ts = value.timestamp() if isinstance(value, datetime) else datetime(value.year, value.month, value.day).timestamp()
     return (0, 0, -ts if descending else ts)
@@ -1756,9 +1788,13 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
       col_abs: _number_style([r[col_abs - 1] for r in body if col_abs - 1 < len(r)], label, warnings, hints.get(col_abs - 1))
       for col_abs, _, label in sort_keys
     }
+    date_orders = {
+      col_abs: _date_order([r[col_abs - 1] for r in body if col_abs - 1 < len(r)], label, warnings)
+      for col_abs, _, label in sort_keys
+    }
     indexed.sort(
       key=lambda pair: tuple(
-        _sort_key(pair[1][col_abs - 1] if col_abs - 1 < len(pair[1]) else None, descending=desc, nulls_last=nulls_last, style=styles[col_abs])
+        _sort_key(pair[1][col_abs - 1] if col_abs - 1 < len(pair[1]) else None, descending=desc, nulls_last=nulls_last, style=styles[col_abs], date_order=date_orders[col_abs])
         for col_abs, desc, _ in sort_keys
       )
       + (pair[0],)
@@ -1823,6 +1859,14 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
         )
         for col_abs, _, lbl in sort_keys
       }
+      date_orders = {
+        col_abs: _date_order(
+          [cached_vals.get((r, col_abs), ws.cell(row=r, column=col_abs).value) for r in range(data_start, max_row + 1)],
+          lbl,
+          warnings,
+        )
+        for col_abs, _, lbl in sort_keys
+      }
       for r in range(data_start, max_row + 1):
         snaps = [_snapshot_cell(ws.cell(row=r, column=c)) for c in range(min_col, full_max_col + 1)]
         row_height = ws.row_dimensions[r].height
@@ -1840,7 +1884,7 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
             val = cached
           else:
             val = raw_cell.value
-          key_tuple.append(_sort_key(val, descending=desc, nulls_last=nulls_last, style=styles[col_abs]))
+          key_tuple.append(_sort_key(val, descending=desc, nulls_last=nulls_last, style=styles[col_abs], date_order=date_orders[col_abs]))
         row_records.append((tuple(key_tuple), r, snaps, row_height))
 
       row_records.sort(key=lambda item: item[0] + (item[1],))
