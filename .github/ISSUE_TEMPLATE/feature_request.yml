@@ -1,5 +1,6 @@
 name: Feature request / 功能建议
 description: Describe a task you want Open Skydive to support. / 描述希望 Open Skydive 支持的任务。
+labels: [enhancement]
 body:
   - type: markdown
     attributes:
