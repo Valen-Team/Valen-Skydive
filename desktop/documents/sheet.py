@@ -630,15 +630,17 @@ def _write_csv_file(path: Path, rows: list[list[Any]], delimiter: str = ',', war
                     source: Path | None = None) -> None:
   # Excel relies on the BOM to read UTF-8, so a copy keeps the one its source had.
   # A damaged source was read with replacement characters and does not keep it.
-  encoding = 'utf-8'
-  raw = source.read_bytes() if source is not None else b''
+  keep_bom = False
+  raw = source.read_bytes() if source is not None and source.suffix.lower() in CSV_EXTENSIONS else b''
   if raw.startswith(b'\xef\xbb\xbf'):
     try:
       raw.decode('utf-8')
-      encoding = 'utf-8-sig'
+      keep_bom = True
     except UnicodeDecodeError:
       pass
-  with path.open('w', encoding=encoding, newline='') as handle:
+  with path.open('w', encoding='utf-8', newline='') as handle:
+    if keep_bom:
+      handle.write('\ufeff')  # A headerless filter can produce no rows.
     writer = csv.writer(handle, delimiter=delimiter)
     for row in rows:
       writer.writerow([_csv_safe_cell(cell, warnings) for cell in row])
