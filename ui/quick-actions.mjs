@@ -8,6 +8,7 @@ import {
   createStarterQuickActions,
   STARTER_TIMESTAMP,
   extractTemplateSlots,
+  normalizeQuickActionAlias,
   renderQuickActionTemplate,
   validateClipboardMaterial,
   validateQuickAction,
@@ -268,10 +269,18 @@ export function createFillCardController(req, { readClipboard = null } = {}) {
     ? Boolean(req.hasClipboard)
     : req.hasClipboard === true || extractTemplateSlots(req.action?.template || '').hasClipboard
 
+  // Template slots use the renderer's normalized alias identity; workflow
+  // parameters retain their exact names.
+  const templateDefaults = new Map()
+  if (!isWorkflow) {
+    for (const [name, value] of Object.entries(req.defaults || {})) {
+      if (typeof value === 'string' && value.trim()) templateDefaults.set(normalizeQuickActionAlias(name), value)
+    }
+  }
   const values = {}
   for (const f of fields) {
     const provided = req.providedValues?.[f.name] ?? req.providedParams?.[f.name]
-    const fallback = req.defaults?.[f.name] ?? ''
+    const fallback = req.defaults?.[f.name] || templateDefaults.get(normalizeQuickActionAlias(f.name)) || ''
     values[f.name] = typeof provided === 'string' && provided !== '' ? provided : fallback
   }
 
@@ -812,9 +821,13 @@ export function mountQuickActionsPanel(root, callbacks = {}) {
           autoRun: item.autoRun !== false,
           pinned: item.pinned === true,
           scope: item.scope || 'any',
+          requiresDesktop: item.requiresDesktop === true,
           description: item.description || '',
           template: item.template || '',
+          defaults: { ...item.defaults },
           workflowId: item.workflowId || state.workflows[0]?.id || '',
+          originalWorkflowId: item.workflowId,
+          defaultParams: { ...item.defaultParams },
         }
       : {
           id: '',
@@ -848,10 +861,16 @@ export function mountQuickActionsPanel(root, callbacks = {}) {
       autoRun: draft.kind === 'workflow' ? true : draft.autoRun,
       pinned: draft.pinned,
       scope: draft.scope,
+      requiresDesktop: draft.requiresDesktop === true,
       description: draft.description,
       ...(draft.kind === 'template'
-        ? { template: draft.template }
-        : { workflowId: draft.workflowId, workflowName: wf?.name || '' }),
+        ? { template: draft.template, defaults: draft.defaults }
+        : {
+            workflowId: draft.workflowId,
+            workflowName: wf?.name || '',
+            // Defaults belong to the original workflow, not a new binding.
+            ...(draft.workflowId === draft.originalWorkflowId && { defaultParams: draft.defaultParams }),
+          }),
     }
     try {
       const validated = validateQuickAction(payload, {
