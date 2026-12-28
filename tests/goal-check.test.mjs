@@ -508,6 +508,7 @@ test('save intent follows localized revisions, not quoted text or unrelated phra
 test('split negative OCR status does not poison the next affirmative receipt', async () => {
   for (const [goal, negative, positive, label] of [
     ['Guarda el borrador.', ['Borrador no está', 'guardado'], ['Borrador', 'guardado'], 'Guardar'],
+    ['Guarda el borrador.', ['El borrador no ha sido', 'guardado'], ['Borrador', 'guardado'], 'Guardar'],
     ['Salve o rascunho.', ['Rascunho não foi', 'salvo'], ['Rascunho', 'salvo'], 'Salvar'],
   ]) {
     const activity = new Activity()

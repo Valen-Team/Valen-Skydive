@@ -50,7 +50,7 @@ const savedStatus = /\bsaved\b|\breceipt (?:#|[A-Z]+-)?\d+\b|已保存|保存成
 const localSavedStatus =
   /^(?:(?:(?:o|a|os|as|el|la|los|las)\s+)?(?:rascunhos?|alterações|mudanças|arquivos?|documentos?|borrador(?:es)?|cambios|archivos?)\s+(?:#?(?:[a-z]+-)?\d+\s+)?(?:(?:foi|foram|fue|fueron|está|están|estão)\s+)?)?(?:salv[oa]s?|guardad[oa]s?)(?:\s+(?:com sucesso|correctamente|con éxito))?[.!]?$/i
 const unsavedStatus =
-  /\b(?:not|never)\s+saved\b|\b(?:não|no)\s+(?:(?:foi|foram|está|están|estão|se\s+ha|fue|fueron)\s+)?(?:salv[oa]s?|guardad[oa]s?)\b|\b(?:sem salvar|sin guardar)\b|未保存|保存失败/i
+  /\b(?:not|never)\s+saved\b|\b(?:não|no)\s+(?:(?:foi|foram|está|están|estão|se\s+han?|han?\s+sido|fue|fueron)\s+)?(?:salv[oa]s?|guardad[oa]s?)\b|\b(?:sem salvar|sin guardar)\b|未保存|保存失败/i
 const saveReceipts = new WeakMap()
 const goalQuestion = {
   name: 'goal_status',
