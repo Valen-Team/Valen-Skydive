@@ -1668,6 +1668,27 @@ def _op_inspect(inputs: list[Path], output: Path | None, options: dict[str, Any]
   raise DocumentToolError('UNSUPPORTED_FEATURE', f'不支持的表格文件格式: {ext}')
 
 
+def _merge_cached_formula_values(raw_rows, cached_rows, warnings: list[str]) -> list[list[Any]]:
+  """Match filter/summary comparisons to cached calculation values, not formula text."""
+  uncached_formulas = 0
+  body: list[list[Any]] = []
+  for r_idx, raw in enumerate(raw_rows):
+    cached = cached_rows[r_idx] if r_idx < len(cached_rows) else ()
+    row_out = []
+    for c_idx, rv in enumerate(raw):
+      vv = cached[c_idx] if c_idx < len(cached) else None
+      if _is_formula_value(rv):
+        if vv is not None:
+          row_out.append(vv)
+          continue
+        uncached_formulas += 1
+      row_out.append(rv)
+    body.append(row_out)
+  if uncached_formulas:
+    warnings.append(f'检测到 {uncached_formulas} 个未缓存求值结果的公式单元格，统计基于已有数值/缓存值计算')
+  return body
+
+
 def _load_table_for_readonly(src: Path, options: dict[str, Any]) -> tuple[str, str, list[str], list[list[Any]], list[str]]:
   """Load (sheet_name, range_str, headers, body_rows, warnings) from CSV or XLSX for read-only stats/quotes."""
   ext = src.suffix.lower()
@@ -1706,24 +1727,7 @@ def _load_table_for_readonly(src: Path, options: dict[str, Any]) -> tuple[str, s
       else:
         headers = [_index_to_col(c) for c in range(min_col, max_col + 1)]
 
-      uncached_formulas = 0
-      body: list[list[Any]] = []
-      for r_idx in range(data_start - 1, len(raw_rows)):
-        r_raw = raw_rows[r_idx]
-        r_val = val_rows[r_idx] if r_idx < len(val_rows) else r_raw
-        row_out = []
-        for rv, vv in zip(r_raw, r_val):
-          if isinstance(rv, str) and rv.startswith('='):
-            if vv is not None:
-              row_out.append(vv)
-            else:
-              uncached_formulas += 1
-              row_out.append(rv)
-          else:
-            row_out.append(rv)
-        body.append(row_out)
-      if uncached_formulas:
-        warnings.append(f'检测到 {uncached_formulas} 个未缓存求值结果的公式单元格，统计基于已有数值/缓存值计算')
+      body = _merge_cached_formula_values(raw_rows[data_start - 1:], val_rows[data_start - 1:], warnings)
       rng = _format_range(header_row or data_start, min_col, max(data_start, max_row), max(min_col, max_col))
       return ws_val.title, rng, headers, body, warnings
     finally:
@@ -2208,9 +2212,21 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
         [ws.cell(row=r, column=c).value for c in range(min_col, max_col + 1)]
         for r in range(data_start, max_row + 1)
       ]
-      prepared, logic = _prepare_filters_for_matrix(headers, body_matrix, options, min_col=min_col, warnings=warnings)
-      matched_rows = [data_start + i for i, row_vals in enumerate(body_matrix) if _evaluate_row_filters(row_vals, prepared, logic)]
-      number_styles = _staged_number_styles(headers, body_matrix, [body_matrix[r - data_start] for r in matched_rows], options, warnings)
+      # Read the same cached values as the read-only filter. Use the raw
+      # workbook for copying afterward so the formulas themselves are preserved.
+      comparison_matrix = body_matrix
+      if any(_is_formula_value(value) for row in body_matrix for value in row):
+        wb_cache = _open_workbook(src, read_only=True, data_only=True)
+        try:
+          cached_rows = list(wb_cache[ws.title].iter_rows(
+            min_row=data_start, max_row=max_row, min_col=min_col, max_col=max_col,
+            values_only=True))
+        finally:
+          wb_cache.close()
+        comparison_matrix = _merge_cached_formula_values(body_matrix, cached_rows, warnings)
+      prepared, logic = _prepare_filters_for_matrix(headers, comparison_matrix, options, min_col=min_col, warnings=warnings)
+      matched_rows = [data_start + i for i, row_vals in enumerate(comparison_matrix) if _evaluate_row_filters(row_vals, prepared, logic)]
+      number_styles = _staged_number_styles(headers, comparison_matrix, [comparison_matrix[r - data_start] for r in matched_rows], options, warnings)
 
       if target_sheet_name:
         # Non-destructive: keep source sheet untouched, write filtered copy to new sheet.

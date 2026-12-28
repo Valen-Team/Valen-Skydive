@@ -1717,6 +1717,70 @@ class SheetToolTests(unittest.TestCase):
       finally:
         wb2.close()
 
+  def _run_tool(self, src, operation, options, output=None):
+    before = _sha256(src)
+    payload = {'module': 'sheet', 'operation': operation, 'inputs': [str(src)],
+               'output': str(output) if output else None, 'tempDir': str(src.parent),
+               'readOnly': output is None, 'options': options}
+    proc = subprocess.run([sys.executable, str(ROOT / 'desktop/documents/runner.py')],
+                          input=json.dumps(payload), capture_output=True, text=True, timeout=30)
+    reply = json.loads(proc.stdout)
+    self.assertEqual(_sha256(src), before)
+    self.assertEqual(proc.returncode, 0, reply)
+    self.assertTrue(reply['ok'])
+    if output:
+      self.assertTrue(reply['outputs'][0]['verified'])
+      self.assertTrue(reply['outputs'][0]['reopened']['checked'])
+    return reply['result']
+
+  def test_filter_uses_cached_formula_values_when_saving(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      raw, src = d / 'raw.xlsx', d / 'cached.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Ignore', 'Qty', 'Total'), ('a', 1, '=B2*10'), ('b', 3, '=B3*10')]:
+        wb.active.append(row)
+      wb.save(raw)
+      wb.close()
+      with zipfile.ZipFile(raw) as original, zipfile.ZipFile(src, 'w') as cached:
+        for name in original.namelist():
+          data = original.read(name)
+          if name == 'xl/worksheets/sheet1.xml':
+            for row, value in [(2, 10), (3, 30)]:
+              old = f'<f>B{row}*10</f><v></v>'.encode()
+              self.assertIn(old, data)
+              data = data.replace(old, f'<f>B{row}*10</f><v>{value}</v>'.encode())
+          cached.writestr(name, data)
+      opts = {'range': 'B1:C3', 'filters': [{'column': 'Total', 'op': 'gt', 'value': 20}]}
+      preview = self._run_tool(src, 'filter', opts)
+      self.assertEqual(preview['preview']['rows'], [[3, 30]])
+      for target in (None, 'Chosen'):
+        with self.subTest(target=target):
+          out = d / f'copy-{target}.xlsx'
+          options = opts if target is None else {**opts, 'targetSheet': target}
+          result = self._run_tool(src, 'filter', options, out)
+          self.assertEqual(result['preview']['matchedRows'], 1)
+          self.assertFalse(result['warnings'])
+          wb = openpyxl.load_workbook(out)
+          try:
+            ws = wb[target] if target else wb.active
+            col = 1 if target else 2
+            self.assertEqual(ws.cell(2, col).value, 3)
+            self.assertEqual(ws.cell(2, col + 1).value, '=A2*10' if target else '=B2*10')
+            self.assertIsNone(ws.cell(3, col).value)
+            if target:
+              self.assertEqual(wb.active['C3'].value, '=B3*10')
+          finally:
+            wb.close()
+
+      # Without caches, keep the documented warning instead of pretending the
+      # text of the formula is a computed number. No model recalculation.
+      preview = self._run_tool(raw, 'filter', opts)
+      result = self._run_tool(raw, 'filter', opts, d / 'uncached-copy.xlsx')
+      self.assertEqual(preview['preview']['matchedRows'], result['preview']['matchedRows'])
+      self.assertTrue(preview['warnings'])
+      self.assertTrue(result['warnings'])
+
 
 if __name__ == '__main__':
   unittest.main()
