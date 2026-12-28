@@ -979,10 +979,21 @@ def _read_headers_xlsx(ws, header_row: int, min_col: int, max_col: int) -> list[
 _SLASH_DATE_RE = re.compile(r'(\d{1,2})([/.-])(\d{1,2})\2(\d{4})', re.ASCII)
 
 
+def _iso_date(value: Any) -> date | None:
+  if isinstance(value, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value.strip()):
+    try:
+      return date.fromisoformat(value.strip())
+    except ValueError:
+      pass
+  return None
+
+
 def _date_order(values: list[Any], column: str, warnings: list[str]) -> str | None:
   """Return 'dmy' or 'mdy' when the column itself shows which part is the day."""
   parts = [m for m in (_SLASH_DATE_RE.fullmatch(v.strip()) for v in values if isinstance(v, str)) if m]
-  if len({m.group(0) for m in parts}) < 2:
+  if not parts:
+    return None
+  if len({m.group(0) for m in parts}) < 2 and not any(isinstance(v, date) or _iso_date(v) for v in values):
     return None
   # A date that is not on the calendar, such as 31/02, proves nothing.
   day_first = any(int(m.group(1)) > 12 and _slash_date(m.group(0), 'dmy') for m in parts)
@@ -1013,7 +1024,8 @@ def _sort_key(value: Any, *, descending: bool = False, nulls_last: bool = True, 
   if is_empty:
     return (1 if nulls_last else -1, 0, '')
 
-  value = _slash_date(value, date_order) or value
+  if date_order:
+    value = _slash_date(value, date_order) or _iso_date(value) or value
   if isinstance(value, (datetime, date)):
     # Calendar position, not a timestamp: local time has gaps and a limited year range.
     ts = value.toordinal()
