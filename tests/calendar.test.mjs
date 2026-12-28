@@ -220,6 +220,8 @@ test('localized article clock quantities do not override shared or explicit dura
     ['às 15 horas', '15:00', 90], ['a las 15 horas', '15:00', 90],
     ['às 14h e 30min', '14:30', 90], ['a las 14h y 30min', '14:30', 90],
     ['às 15 horas por 45 minutos', '15:00', 45],
+    ['às 15 horas, dura 2 horas e meia', '15:00', 150],
+    ['a las 15 horas, dura 2 horas y media', '15:00', 150],
     ['às 14h e 30min (45 minutes)', '14:30', 45],
     ['14点30分', '14:30', 90],
   ]

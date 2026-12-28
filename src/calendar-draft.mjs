@@ -422,9 +422,9 @@ function extractArticleDuration(block, sharedDuration) {
 
   // An explicit quantity inside <time> can be a duration, but minute
   // components of clocks (such as 14h30min or 14点30分) cannot.
-  const quantity = String.raw`\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?|分钟|小时)(?:[\s,]+(?:(?:and|e|y)\s+)?\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|minutos?|分钟))?`
+  const quantity = String.raw`\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:minutes?|mins?|hours?|hrs?|minutos?|horas?(?:\s+(?:e meia|y media)(?!\s+(?:dúzia|docena)))?|分钟|小时)(?:[\s,]+(?:(?:and|e|y)\s+)?\d+(?:[.,]\d+)?\s*(?:minutes?|mins?|minutos?|分钟))?`
   const parseQuantity = value => {
-    const localized = /(?:minutos?|horas?)$/iu.test(value)
+    const localized = /(?:minutos?|horas?|meia|media)$/iu.test(value)
     return parse(localized ? 'por ' + value : value, localized)
   }
   const time = withoutOffsets(clock && block.time ? block.time.replace(clock, ' ') : block.time)
