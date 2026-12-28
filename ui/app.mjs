@@ -5810,6 +5810,10 @@ async function triggerQuickActionById(id) {
   const item = cachedQuickActions.find((a) => a.id === id)
   if (!item) return null
   const plan = planQuickActionExecution(item)
+  if (plan.status === 'workflow') {
+    if (item.scope === 'desktop' || item.requiresDesktop === true) throw Error('请切换到桌面后运行此工作流')
+    return call('workflowRun', { id: plan.workflowId, params: item.defaultParams || {}, source: 'ui' })
+  }
   if (plan.status === 'needs_input') {
     qaFillCardUi?.open({ ...plan, token: `local:${item.id}`, source: 'ui' })
     return { status: 'needs_form' }
@@ -6250,7 +6254,7 @@ function bindQuickActions() {
       onReadClipboard: () =>
         native
           ? call('quickActionReadClipboard')
-          : navigator.clipboard?.readText?.().then((text) => ({ text })).catch(() => ({ text: '' })),
+          : navigator.clipboard?.readText?.().catch(() => ''),
       onSubmit: async (payload) => {
         const action = qaFillCardUi.getState().action
         if (cfg.mode === 'local' && isStarterTemplate(action)) {
