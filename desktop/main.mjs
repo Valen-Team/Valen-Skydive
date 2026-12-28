@@ -2360,9 +2360,17 @@ function refreshPanelOrder() {
   }, 35)
 }
 
-let lastUndo, inputEpoch = 0
+let lastUndo, inputEpoch = 0, pendingSelectionReview = null
 const session = new Session(host, (state) => {
   const task = session.task
+  if (
+    state.phase === 'review' &&
+    pendingSelectionReview &&
+    task?.live === pendingSelectionReview.entry
+  ) {
+    timing('liveSelectionReview', pendingSelectionReview.at)
+    pendingSelectionReview = null
+  }
   if (state.phase === 'done' && task?.inverse && task.history.length === 1 && task.history[0].name === 'scroll') {
     lastUndo = { ...task.inverse, state, owner: control, epoch: inputEpoch }
     state = { ...state, text: state.text + ' · /undo ' + lastUndo.label }
@@ -3206,6 +3214,7 @@ function stopLive(reason = 'closed', disconnected = null) {
   if (disconnected && disconnected !== live) return
   liveRun++
   stopLiveFrameLoop()
+  pendingSelectionReview = null
   sharedLive = null
   openaiRealtime = null
   const hadLiveMic = liveMic
@@ -3398,6 +3407,13 @@ async function startLive(options = {}) {
         },
         onFreshFrame: () => sharedLive === live && captureLiveFrame(true),
         onSelectionFrame: () => sharedLive === live && captureLiveFrame(true, true),
+        onSelectionTiming(metrics, entry) {
+          if (process.env.SKYDIVE_TIMINGS !== '1' || sharedLive !== live) return
+          console.info('timing', 'liveSelection', JSON.stringify(metrics))
+          if (metrics?.outcome === 'matched' && entry) {
+            pendingSelectionReview = { entry, at: performance.now() }
+          }
+        },
         onProposeActions(entry) {
           if (sharedLive !== live || !live.isCallCurrent(entry)) {
             return { status: 'cancelled', reason: 'stale_turn', executed: false }

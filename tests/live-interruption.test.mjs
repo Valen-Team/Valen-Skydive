@@ -1339,3 +1339,109 @@ test('spoken Stop clears both the Gemini pause and the pending local approval', 
   assert.equal(session.task, null)
   assert.deepEqual(writes, ['Meet at ten'])
 })
+
+test('stale-frame selection lookup overlaps connect and capture and emits private stage timings', async (t) => {
+  const { live, session, frame, propose, opened, old } = await revisedSelection(t)
+  const order = []
+  const timings = []
+  const captureReady = Promise.withResolvers()
+  let tag
+  live.tagFrame = (image, id) => { tag = id; return { image, scaleY: 1 } }
+  live.handlers.onSelectionTiming = (metrics) => timings.push(metrics)
+  live.handlers.onSelectionFrame = async () => {
+    order.push('capture:start')
+    await captureReady.promise
+    frame()
+    order.push('capture:end')
+    return { context: live.frameContext, image: 'data:image/jpeg;base64,YWJj' }
+  }
+
+  await propose('corrected-overlap', 'Click Active', undefined, old)
+  const lookup = await opened
+  for (let i = 0; i < 20 && !order.includes('capture:start'); i++) await tick()
+  // Capture must start while lookup.connect() is still awaiting open + setupComplete.
+  assert.equal(order.includes('capture:start'), true)
+  assert.deepEqual(lookup.sent, [])
+
+  // Complete capture first, then finish lookup connection.
+  captureReady.resolve()
+  for (let i = 0; i < 20 && !order.includes('capture:end'); i++) await tick()
+  assert.equal(order.includes('capture:end'), true)
+  assert.deepEqual(lookup.sent.filter(m => m.realtimeInput), [])
+
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  const messages = () => lookup.sent.filter(m => m.realtimeInput).map(m => m.realtimeInput)
+  for (let i = 0; i < 80 && !messages().some(m => m.text); i++) await new Promise(r => setTimeout(r, 20))
+  assert.equal(messages().length, 2)
+  assert.ok(messages()[0].video)
+  assert.match(messages()[1].text, /"active"/)
+  await lookup.deliver({ toolCall: { functionCalls: [{
+    name: LIVE_TOOL_NAME, id: 'fresh-overlap', args: {
+      frameId: tag, goal: 'Active', actions: [{ name: 'click', x: 750, y: 430 }],
+    },
+  }] } })
+  for (let i = 0; i < 20 && !timings.length; i++) await tick()
+
+  assert.equal(session.state.phase, 'review')
+  assert.equal(timings.length, 1)
+  const m = timings[0]
+  assert.deepEqual(Object.keys(m).sort(), ['captureMs', 'connectMs', 'frameWaitMs', 'mode', 'modelMs', 'outcome', 'totalMs'])
+  assert.equal(m.mode, 'overlapped')
+  assert.equal(m.outcome, 'matched')
+  for (const key of ['connectMs', 'captureMs', 'frameWaitMs', 'modelMs', 'totalMs']) {
+    assert.equal(typeof m[key], 'number')
+    assert.ok(Number.isFinite(m[key]) && m[key] >= 0)
+  }
+  assert.doesNotMatch(JSON.stringify(m), /active|filters|completed|YWJj|data:image/i)
+})
+
+test('stale-frame selection lookup rejects a frame that expires during a slow connect', async (t) => {
+  const { live, frame, propose, opened, old } = await revisedSelection(t)
+  const timings = []
+  live.maxFrameAgeMs = 5000
+  live.handlers.onSelectionTiming = (metrics) => timings.push(metrics)
+  live.handlers.onSelectionFrame = () => {
+    frame()
+    // Simulate a frame captured earlier than maxFrameAgeMs before connect completes.
+    const expired = Object.create(Object.getPrototypeOf(live.frameContext), Object.getOwnPropertyDescriptors(live.frameContext))
+    expired.capturedAt = Date.now() - 5500
+    return { context: expired, image: 'data:image/jpeg;base64,YWJj' }
+  }
+
+  await propose('corrected-expired', 'Click Active', undefined, old)
+  const lookup = await opened
+  lookup.emit('open')
+  await lookup.deliver({ setupComplete: {} })
+  for (let i = 0; i < 20 && !timings.length; i++) await tick()
+
+  assert.equal(lookup.readyState, 3)
+  assert.deepEqual(lookup.sent.filter(m => m.realtimeInput), [])
+  assert.equal(live.pendingCalls.size, 0)
+  assert.equal(timings.length, 1)
+  assert.equal(timings[0].outcome, 'rejected')
+  assert.equal(timings[0].frameWaitMs, null)
+  assert.equal(timings[0].modelMs, null)
+})
+
+test('stale-frame selection lookup closes immediately when capture fails or returns null', async (t) => {
+  for (const mode of ['null', 'throw']) {
+    const { live, propose, opened, old } = await revisedSelection(t)
+    const timings = []
+    live.handlers.onSelectionTiming = (metrics) => timings.push(metrics)
+    live.handlers.onSelectionFrame = async () => {
+      if (mode === 'throw') throw Error('capture failed')
+      return null
+    }
+
+    await propose(`corrected-${mode}`, 'Click Active', undefined, old)
+    const lookup = await opened
+    for (let i = 0; i < 20 && !timings.length; i++) await tick()
+
+    assert.equal(lookup.readyState, 3, mode)
+    assert.deepEqual(lookup.sent.filter(m => m.realtimeInput), [], mode)
+    assert.equal(live.pendingCalls.size, 0, mode)
+    assert.equal(timings.length, 1, mode)
+    assert.equal(timings[0].outcome, mode === 'throw' ? 'error' : 'rejected', mode)
+  }
+})

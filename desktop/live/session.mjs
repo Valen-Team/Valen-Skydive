@@ -1185,6 +1185,14 @@ export class LiveSession {
   async #locateSelection(entry, label) {
     const { signal } = entry.abortController
     const done = Promise.withResolvers()
+    const startedAt = performance.now()
+    let outcome = 'rejected'
+    let connectMs = null
+    let captureMs = null
+    let frameWaitMs = null
+    let modelMs = null
+    let timedOut = false
+    const elapsed = (since = startedAt) => Math.max(0, Math.round(performance.now() - since))
     const lookup = new LiveSession({
       apiKey: this.#apiKey, model: this.model, endpoint: this.endpoint, Socket: this.Socket,
       tagFrame: this.tagFrame,
@@ -1199,38 +1207,146 @@ export class LiveSession {
       onClose: () => done.resolve(null),
     })
     const stop = () => lookup.close()
-    const timeout = setTimeout(stop, 8000)
+    const onTimeout = () => {
+      timedOut = true
+      stop()
+    }
+    const timeout = setTimeout(onTimeout, 8000)
+    timeout.unref?.()
     signal.addEventListener('abort', stop, { once: true })
     try {
-      await lookup.connect()
-      if (!this.isCallCurrent(entry)) return false
-      const capture = await Promise.race([this.handlers.onSelectionFrame(), done.promise])
+      // Overlap isolated connection setup and fresh-frame capture under the
+      // same call authorization. Freshness, frame ID, focus, display, region
+      // and policy checks still run before anything is sent to the lookup socket.
+      const connectStarted = performance.now()
+      const connectTask = lookup.connect().then(
+        () => {
+          connectMs = elapsed(connectStarted)
+        },
+        (err) => {
+          connectMs = elapsed(connectStarted)
+          throw err
+        },
+      )
+      connectTask.catch(() => {})
+
+      const captureStarted = performance.now()
+      let captureError
+      let hasCaptureError = false
+      let captureRejected = false
+      const captureTask = Promise.resolve()
+        .then(() => {
+          if (!this.isCallCurrent(entry)) return null
+          return this.handlers.onSelectionFrame()
+        })
+        .then(
+          (value) => {
+            captureMs = elapsed(captureStarted)
+            if (!value?.context?.reliable) {
+              captureRejected = true
+              lookup.close()
+            }
+            return value
+          },
+          (err) => {
+            captureMs = elapsed(captureStarted)
+            hasCaptureError = true
+            captureError = err
+            lookup.close()
+            return null
+          },
+        )
+
+      const settled = await Promise.race([
+        Promise.all([connectTask, captureTask]).then(([, capture]) => ({ capture })),
+        done.promise.then(() => ({ closed: true })),
+      ])
+      if (hasCaptureError) {
+        outcome = 'error'
+        throw captureError
+      }
+      if (captureRejected) {
+        outcome = timedOut ? 'timeout' : signal.aborted || !this.isCallCurrent(entry) ? 'cancelled' : 'rejected'
+        return false
+      }
+      if (settled.closed) {
+        outcome = timedOut ? 'timeout' : signal.aborted ? 'cancelled' : 'error'
+        return false
+      }
+      const capture = settled.capture
       const frame = capture?.context
       const before = entry.frameContext
-      if (!this.isCallCurrent(entry) || !frame?.reliable || frame.frameId === before.frameId ||
-          frame.frameId !== this.frameContext?.frameId || frame.hash !== frameDigest(parseLiveFrame(capture.image).data) ||
-          frame.focusToken !== before.focusToken || frame.displayId !== before.displayId ||
-          frame.regionKey !== before.regionKey || frame.policyRevision !== before.policyRevision) return false
+      if (!this.isCallCurrent(entry)) {
+        outcome = timedOut ? 'timeout' : signal.aborted ? 'cancelled' : 'rejected'
+        return false
+      }
+      if (
+        !frame?.reliable ||
+        frame.frameId === before.frameId ||
+        frame.frameId !== this.frameContext?.frameId ||
+        Date.now() - frame.capturedAt > this.maxFrameAgeMs ||
+        frame.hash !== frameDigest(parseLiveFrame(capture.image).data) ||
+        frame.focusToken !== before.focusToken ||
+        frame.displayId !== before.displayId ||
+        frame.regionKey !== before.regionKey ||
+        frame.policyRevision !== before.policyRevision
+      ) {
+        outcome = 'rejected'
+        return false
+      }
       lookup.setScreenSharing(true)
-      if (!lookup.sendFrame(capture.image)) return false
+      if (!lookup.sendFrame(capture.image)) {
+        outcome = 'error'
+        return false
+      }
       // Give the video stream one frame interval to ingest the still before
       // committing the text turn. Text sent alongside video can arrive first.
+      const waitStarted = performance.now()
       await delay(1000, undefined, { signal })
+      frameWaitMs = elapsed(waitStarted)
       if (!this.isCallCurrent(entry) || this.frameContext?.frameId !== frame.frameId ||
           !lookup.#sendJson({ realtimeInput: {
             text: 'Propose one click on the visible label ' + JSON.stringify(label) +
               '. Set goal to that exact label alone. If it is missing or ambiguous do not call any tool.',
-          } })) return false
+          } })) {
+        outcome = timedOut ? 'timeout' : signal.aborted ? 'cancelled' : 'rejected'
+        return false
+      }
+      const modelStarted = performance.now()
       const click = await done.promise
+      modelMs = elapsed(modelStarted)
       if (!click || !this.isCallCurrent(entry) || this.frameContext?.frameId !== frame.frameId ||
-          Date.now() - frame.capturedAt > this.maxFrameAgeMs) return false
+          Date.now() - frame.capturedAt > this.maxFrameAgeMs) {
+        outcome = timedOut ? 'timeout' : signal.aborted ? 'cancelled' : 'rejected'
+        return false
+      }
       entry.actions = [click]
       entry.frameContext = frame
+      outcome = 'matched'
       return true
+    } catch (err) {
+      if (timedOut) outcome = 'timeout'
+      else if (signal.aborted) outcome = 'cancelled'
+      else outcome = 'error'
+      throw err
     } finally {
       signal.removeEventListener('abort', stop)
       clearTimeout(timeout)
       lookup.close()
+      try {
+        this.handlers.onSelectionTiming?.(
+          {
+            mode: 'overlapped',
+            outcome,
+            connectMs,
+            captureMs,
+            frameWaitMs,
+            modelMs,
+            totalMs: elapsed(),
+          },
+          entry,
+        )
+      } catch {}
     }
   }
 
