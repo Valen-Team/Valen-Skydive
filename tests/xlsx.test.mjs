@@ -191,3 +191,30 @@ test('Python 500-row, formula-safety, macro-block, and external-text acceptance 
   assert.ok(existsSync(PY_TEST))
   assert.equal(typeof out, 'string')
 })
+
+test('CSV copies keep the UTF-8 BOM of the source and do not add one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-bom-'))
+  try {
+    const bom = Buffer.from([0xef, 0xbb, 0xbf])
+    const operations = [
+      ['sort', { column: 'name' }],
+      ['filter', { filters: [{ column: 'name', op: 'eq', value: 'ana' }] }],
+      ['highlight', { column: 'name', op: 'eq', value: 'ana', flagColumn: 'flag' }],
+      ['write', { cells: [{ cell: 'B2', value: '2' }] }],
+    ]
+    for (const prefix of [bom, Buffer.alloc(0)]) {
+      for (const [operation, options] of operations) {
+        const source = join(dir, `${operation}-${prefix.length}.csv`)
+        writeFileSync(source, Buffer.concat([prefix, Buffer.from('name,value\nana,1\nbia,3\n')]))
+        const output = join(dir, `${operation}-${prefix.length}-out.csv`)
+        const res = invokeSheet(operation, [source], output, options)
+        assert.equal(res.ok, true, operation + JSON.stringify(res.error))
+        const bytes = readFileSync(output)
+        assert.equal(bytes.subarray(0, 3).equals(bom), prefix.length === 3, operation)
+        assert.equal(bytes.subarray(prefix.length).toString('utf8').startsWith('name,value'), true, operation)
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

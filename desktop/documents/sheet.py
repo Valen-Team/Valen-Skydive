@@ -626,8 +626,19 @@ def _read_csv_file(path: Path, requested_encoding: str | None = None) -> tuple[l
   return rows, encoding, delimiter, warnings
 
 
-def _write_csv_file(path: Path, rows: list[list[Any]], delimiter: str = ',', warnings: list[str] | None = None) -> None:
-  with path.open('w', encoding='utf-8', newline='') as handle:
+def _write_csv_file(path: Path, rows: list[list[Any]], delimiter: str = ',', warnings: list[str] | None = None,
+                    source: Path | None = None) -> None:
+  # Excel relies on the BOM to read UTF-8, so a copy keeps the one its source had.
+  # A damaged source was read with replacement characters and does not keep it.
+  encoding = 'utf-8'
+  raw = source.read_bytes() if source is not None else b''
+  if raw.startswith(b'\xef\xbb\xbf'):
+    try:
+      raw.decode('utf-8')
+      encoding = 'utf-8-sig'
+    except UnicodeDecodeError:
+      pass
+  with path.open('w', encoding=encoding, newline='') as handle:
     writer = csv.writer(handle, delimiter=delimiter)
     for row in rows:
       writer.writerow([_csv_safe_cell(cell, warnings) for cell in row])
@@ -1769,7 +1780,7 @@ def _op_sort(inputs: list[Path], output: Path | None, options: dict[str, Any]) -
       _write_rows_to_new_xlsx(output, 'Sheet1', headers if has_header else None, sorted_body,
                              warnings=warnings, preamble=prefix[:-1])
     else:
-      _write_csv_file(output, out_rows, delimiter=delimiter, warnings=warnings)
+      _write_csv_file(output, out_rows, delimiter=delimiter, warnings=warnings, source=src)
 
     key_desc = ', '.join(f'{lbl}({"降序" if desc else "升序"})' for _, desc, lbl in sort_keys)
     return make_result(
@@ -2071,7 +2082,7 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
       output_sheet = 'Sheet1'
       output_header = header_row if has_header else 0
       output_rows = len(prefix) + len(matched)
-      _write_csv_file(output, prefix + matched, delimiter=delimiter, warnings=warnings)
+      _write_csv_file(output, prefix + matched, delimiter=delimiter, warnings=warnings, source=src)
     table_preview = _staged_table_preview(
       output_sheet, _format_range(1, 1, max(1, output_rows), max(1, len(headers))), output_header, headers, number_styles,
     )
@@ -2238,7 +2249,7 @@ def _op_highlight(inputs: list[Path], output: Path | None, options: dict[str, An
         matched_count += 1
       padded = list(r) + [''] * max(0, len(headers) - len(r))
       out_body.append([*padded, '; '.join(tags)])
-    _write_csv_file(output, [*preamble, out_headers, *out_body], delimiter=delimiter, warnings=warnings)
+    _write_csv_file(output, [*preamble, out_headers, *out_body], delimiter=delimiter, warnings=warnings, source=src)
     return make_result(
       f'CSV 异常标记完成：命中 {matched_count}/{len(body)} 行（已追加列 "{flag_col}"）',
       changes=[{'sheet': 'Sheet1', 'action': 'highlight-flag', 'matchedRows': matched_count}],
@@ -2690,7 +2701,7 @@ def _op_write(inputs: list[Path], output: Path | None, options: dict[str, Any]) 
     if output.suffix.lower() == '.xlsx':
       _write_rows_to_new_xlsx(output, options.get('sheet') or 'Sheet1', all_rows[0] if has_header and all_rows else None, all_rows[1:] if has_header else all_rows, warnings=warnings)
     else:
-      _write_csv_file(output, all_rows, delimiter=delimiter, warnings=warnings)
+      _write_csv_file(output, all_rows, delimiter=delimiter, warnings=warnings, source=src)
     return make_result(
       f'CSV 批量写入完成：当前共 {max(0, len(all_rows) - (1 if has_header else 0))} 行数据',
       changes=[{'sheet': 'Sheet1', 'action': 'write', 'appended': len(append_rows), 'updated': len(raw_updates)}],
@@ -2775,7 +2786,7 @@ def _op_quotes(inputs: list[Path], output: Path | None, options: dict[str, Any])
       [r['vendor'], r['unitPrice'], r['quantity'], r['shipping'], r['total'], r['leadTimeDays'], r['status']]
       for r in evaluation['ranked']
     ]
-    _write_csv_file(output, [out_headers, *out_rows], warnings=warnings)
+    _write_csv_file(output, [out_headers, *out_rows], warnings=warnings, source=src)
     return make_result(
       summary + f'，已导出评估表 {output.name}',
       changes=[{'sheet': '报价评估', 'action': 'quotes', 'winner': winner['vendor'] if winner else None}],
