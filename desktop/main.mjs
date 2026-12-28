@@ -5493,6 +5493,11 @@ function actionsControls() {
           stopMic('ipc-stop', { mute: true })
           return
         }
+        if (data.action === 'restart') {
+          // Mute as Stop does, so a task that already has its whole command keeps running.
+          if (mic) stopMic('mic-restart', { mute: true })
+          return await startMic(data.studio === true)
+        }
         if (data.action === 'commit') return await commitPttMic(data.pttId)
         if (data.action === 'cancel') {
           if (!ptt.isActive() || ptt.currentId() !== data.pttId) return { cancelled: false }

@@ -2094,10 +2094,11 @@ const pttController = createPttController({
   },
 })
 
-async function listen() {
+async function listen({ restart = false } = {}) {
+  if (restart && pttState !== 'idle') return
   if (settingsOpen || !$('launch').hidden || $('mic').disabled || globalPttState !== 'idle') return
   if (!native) return report('浏览器练习页只接收文字。桌面版支持本地中英语音输入。')
-  if (micOn) return call('mic', { action: 'mute' })
+  if (micOn && !restart) return call('mic', { action: 'mute' })
   if (!caps.voice) {
     if (studio.active) studio.close()
     return openSpeechSetup()
@@ -2107,7 +2108,8 @@ async function listen() {
   try {
     const inStudio = studio.active
     voiceReady = false
-    const rate = await call('mic', inStudio ? 'studio' : true)
+    const rate = await call('mic', restart ? { action: 'restart', studio: inStudio } : inStudio ? 'studio' : true)
+    $('mic').disabled = true // The stop half of a restart enables it again.
     if (settingsOpen || studio.active !== inStudio) return call('mic', false)
     if (
       rate &&
@@ -6526,12 +6528,12 @@ function bindMicStatus() {
   if ($('micStatusHost')) {
     micStatusUi = mountMicStatus($('micStatusHost'), {
       lang: en ? 'en' : 'zh',
-      onReconnect: () => void listen(),
+      onReconnect: () => void listen({ restart: true }),
       onUseDefault: () => {
         micDeviceId = ''
         saveMicDeviceId('')
         if ($('micDevice')) $('micDevice').value = ''
-        void listen()
+        void listen({ restart: true })
       },
       onStop: () => void call('mic', { action: 'mute' }).catch(report),
     })
