@@ -743,6 +743,7 @@ function applyEnglishMeridiem(hour, mer, explicitTwoDigit) {
 
 // "9-11 PM" shares its suffix. "11-1 PM" and "10-2 AM" start in the other half of the day.
 function rangeStartMeridiem(h1, min1, h2, min2, mer) {
+  if (h1 === 0) return ''
   if ((h1 % 12) * 60 + min1 < (h2 % 12) * 60 + min2) return mer
   return mer.toLowerCase() === 'am' ? 'pm' : ''
 }
@@ -917,15 +918,12 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
 
   // Single Chinese time: 下午3点半, 上午9点, 晚上8:15
   m = /(凌晨|早上|上午|中午|下午|傍晚|晚上|晚)?\s*(\d{1,2})(?:[:：](\d{2})|[点时](\d{1,2})?分?|[点时](半))/.exec(text)
-  // Without a Chinese period or clock unit, leave explicit AM/PM to
-  // the English rule. Otherwise its suffix is lost before we interpret it.
-  const englishClock = m && m[3] != null && !m[1] &&
-    !m[0].includes('：') && englishMeridiemSuffix(m)
-  if (m && (m[1] || m[3] != null || /[点时半]/.test(m[0])) && !englishClock) {
+  if (m && (m[1] || m[3] != null || /[点时半]/.test(m[0]))) {
+    const suffix = m[3] != null && !m[1] ? englishMeridiemSuffix(m) : null
     const hRaw = Number(m[2])
     const min = m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)
     if (hRaw <= 23 && min <= 59) {
-      const s = applyChinesePeriod(hRaw, m[1])
+      const s = suffix ? applyEnglishMeridiem(hRaw, suffix[1]) : applyChinesePeriod(hRaw, m[1])
       if (s.ambiguous && !m[2].startsWith('0')) {
         warnings.push({
           code: 'meridiem-ambiguous',
@@ -938,7 +936,7 @@ function extractTimes(text, durationMinutes, matchedDate = '') {
         endTime: null,
         durationMinutes: durationMinutes || 60,
         nextDayEnd: false,
-        matched: m[0],
+        matched: m[0] + (suffix?.[0] || ''),
         warnings,
       }
     }

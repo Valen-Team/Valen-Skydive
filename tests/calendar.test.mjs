@@ -1903,3 +1903,16 @@ test('a range ending after midnight starts the evening before', () => {
       ['2026-12-29', start, '2026-12-30', end], text)
   }
 })
+
+test('a shared suffix leaves midnight alone, and a clock glued to a word keeps its time', () => {
+  for (const [text, start, end] of [
+    ['Coverage tomorrow 00:00-12:30 PM', '00:00', '12:30'],
+    ['Coverage tomorrow from 0:30 to 2:00 PM', '00:30', '14:00'],
+    ['Meeting tomorrow at09:30 AM', '09:30', '10:30'],
+    ['Meeting tomorrow at3:30 PM', '15:30', '16:30'],
+    ['Meeting tomorrow 3：30 PM', '15:30', '16:30'],
+  ]) {
+    const [draft] = extractCalendarDrafts({ text, now: new Date('2026-12-28T12:00:00Z'), timeZone: 'UTC' })
+    assert.deepEqual([draft.allDay, draft.startTime, draft.endTime], [false, start, end], text)
+  }
+})
