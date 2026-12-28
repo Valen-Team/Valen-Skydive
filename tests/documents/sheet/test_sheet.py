@@ -1171,6 +1171,82 @@ class SheetToolTests(unittest.TestCase):
       res = run('V\n9.5\n5\n', 'filter', {'filters': [{'column': 'V', 'op': 'eq', 'value': '9,50'}]})
       self.assertEqual(res['preview']['matchedRows'], 1)
 
+  def test_numeric_filters_compare_exact_values_consistently(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      src = d / 'invoices.csv'
+      src.write_text('Invoice,Label\n1000000000,exact\n1000000001,next\n1000000100,other\n', encoding='utf-8')
+      for op, expected in [('eq', ['exact']), ('gt', ['next', 'other']), ('ne', ['next', 'other']),
+                           ('gte', ['exact','next','other']), ('lt', []), ('lte', ['exact']),
+                           ('between', ['exact'])]:
+        with self.subTest(op=op):
+          target = [1000000000, 1000000000] if op == 'between' else 1000000000
+          options = {'filters': [{'column': 'Invoice', 'op': op, 'value': target}]}
+          out = d / f'{op}.csv'
+          sheet.run('filter', [src], out, options)
+          with out.open(newline='', encoding='utf-8') as f:
+            self.assertEqual([row[1] for row in list(csv.reader(f))[1:]], expected)
+      # Decimal text can represent adjacent integers beyond double precision.
+      src.write_text('Invoice\n9007199254740992\n9007199254740993\n', encoding='utf-8')
+      for op, expected in [('eq', ['9007199254740992']), ('gt', ['9007199254740993'])]:
+        options = {'filters': [{'column': 'Invoice', 'op': op, 'value': '9007199254740992'}]}
+        self.assertEqual(sheet.run('filter', [src], None, options)['preview']['rows'], [[v] for v in expected])
+      for left, right in [('0,3', 0.3), ('12,5%', 0.125), ('R$ 1.234,56', '1234.56'), ('1,50', '1.5'),
+                          ('ALPHA', 'alpha'), (1.2, '1.20')]:
+        with self.subTest(left=left, right=right):
+          ctx = {'style': 'comma'}
+          self.assertTrue(sheet._match_condition(left, {'op': 'eq', 'value': right}, ctx))
+          self.assertFalse(sheet._match_condition(left, {'op': 'ne', 'value': right}, ctx))
+      # A workbook's actual numeric cells use the same comparisons in highlight.
+      xlsx, marked = d / 'invoice.xlsx', d / 'marked.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Invoice', 'Label'), (1000000000, 'exact'), (1000000001, 'next')]:
+        wb.active.append(row)
+      wb.save(xlsx)
+      wb.close()
+      result = sheet.run('highlight', [xlsx], marked, {'column': 'Invoice', 'rule': '= 1000000000'})
+      self.assertEqual(result['preview']['highlightedCells'], 1)
+      wb = openpyxl.load_workbook(marked)
+      try:
+        self.assertEqual(wb.active['A2'].fill.patternType, 'solid')
+        self.assertIsNone(wb.active['A3'].fill.patternType)
+      finally:
+        wb.close()
+      # Fractions must not become zero merely because they are small.
+      self.assertFalse(sheet._match_condition('0.0000000001', {'op': 'eq', 'value': 0}))
+      self.assertTrue(sheet._match_condition('0.0000000001', {'op': 'gt', 'value': 0}))
+
+  def test_numeric_filters_ignore_binary_noise_in_calculated_cells(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      src, out = d / 'totals.xlsx', d / 'copy.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Item', 'Total'), ('a', 4.35 * 100), ('b', 435), ('c', 436)]:
+        wb.active.append(row)
+      wb.save(src)
+      wb.close()
+      for op, target, expected in [('eq', 435, ['a', 'b']), ('ne', 435, ['c']), ('lt', 435, []),
+                                   ('gte', 435, ['a', 'b', 'c']), ('between', [435, 435], ['a', 'b'])]:
+        with self.subTest(op=op):
+          options = {'filters': [{'column': 'Total', 'op': op, 'value': target}]}
+          self.assertEqual([r[0] for r in sheet.run('filter', [src], None, options)['preview']['rows']], expected)
+      options = {'filters': [{'column': 'Total', 'op': 'eq', 'value': 435}]}
+      sheet.run('filter', [src], out, options)
+      wb = openpyxl.load_workbook(out)
+      try:
+        self.assertEqual([r[0] for r in list(wb.active.values)[1:]], ['a', 'b'])
+      finally:
+        wb.close()
+
+  def test_float_cells_keep_distinct_values_in_numeric_filters(self):
+    first, second = 1000000000000000.0, 1000000000000001.0
+    for value, op, target, expected in [
+      (second, 'gt', int(first), True), (second, 'eq', int(second), True), (first, 'eq', int(second), False),
+      (1.234567890123456, 'eq', '1.234567890123456', True), (1.234567890123456, 'gt', '1.234567890123456', False),
+    ]:
+      with self.subTest(value=value, op=op, target=target):
+        self.assertEqual(sheet._match_condition(value, {'op': op, 'value': target}), expected)
+
   def test_ambiguous_filter_threshold_requires_a_number_or_column_style(self):
     with tempfile.TemporaryDirectory() as tmp:
       src = Path(tmp) / 'prices.csv'

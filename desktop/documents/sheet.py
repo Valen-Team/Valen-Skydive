@@ -382,17 +382,23 @@ def _staged_number_styles(
   return result
 
 
-def _parse_number(value: Any, style: str | None = None) -> float | None:
+def _parse_number(value: Any, style: str | None = None, *, exact: bool = False) -> float | Decimal | None:
+  """Parse localized numbers; comparisons may request exact decimal values."""
   if value is None or isinstance(value, bool):
     return None
   if isinstance(value, (int, float, Decimal)):
+    if exact:
+      # A JSON/Excel float represents the decimal spelling available to the
+      # user; avoid exposing its binary representation in ordinary comparisons.
+      num = Decimal(str(value)) if isinstance(value, float) else Decimal(value)
+      return num if num.is_finite() else None
     num = float(value)
     return num if math.isfinite(num) else None
   text = str(value).strip()
   if not text:
     return None
   if text.lower() in {'free', '免费', '包邮', '免运费'}:
-    return 0.0
+    return Decimal(0) if exact else 0.0
   m = _CURRENCY_NUM_RE.match(text)
   if not m or style == 'mixed':
     return None
@@ -405,18 +411,32 @@ def _parse_number(value: Any, style: str | None = None) -> float | None:
     digits = digits.replace(',', '')
   else:
     return None
+  if exact:
+    num = Decimal(digits)
+    if m.group(2) == '%':
+      # Adjust the exponent without rounding long decimal literals through
+      # the process-wide Decimal arithmetic context.
+      parts = num.as_tuple()
+      num = Decimal((parts.sign, parts.digits, parts.exponent - 2))
+    return num
   num = float(digits)
   if m.group(2) == '%':
     num = num / 100.0
   return num if math.isfinite(num) else None
 
 
-def _parse_target(value: Any, style: str | None, name: str = '比较值') -> float | None:
+def _settle_noise(num: Decimal, target: Decimal, value: Any) -> Decimal:
+  """Excel compares 15 digits: a calculated 434.99999999999994 is the 435 it is compared with."""
+  noisy = isinstance(value, float) and not value.is_integer()
+  return target if noisy and Decimal(format(num, '.15g')) == Decimal(format(target, '.15g')) else num
+
+
+def _parse_target(value: Any, style: str | None, name: str = '比较值', *, exact: bool = False) -> float | Decimal | None:
   """Parse a caller-supplied number: its own format wins, the column only settles ambiguous ones."""
   seen = _decimal_evidence(value)
   if style in (None, 'mixed') and _ambiguous_number(value):
     raise DocumentToolError('INVALID_OPTIONS', f'{name} 的小数格式不明确，请使用 JSON 数字或通过 options.numberStyles 确认列格式')
-  return _parse_number(value, 'comma' if 'comma' in seen or (not seen and style == 'comma') else None)
+  return _parse_number(value, 'comma' if 'comma' in seen or (not seen and style == 'comma') else None, exact=exact)
 
 
 def _lead_time_number(value: Any) -> str | None:
@@ -1246,19 +1266,20 @@ def _match_condition(value: Any, spec: dict[str, Any], col_ctx: dict[str, Any] |
     return False
 
   if op in {'gt', 'gte', 'lt', 'lte', 'between'}:
-    lhs = _parse_number(value, style)
+    lhs = _parse_number(value, style, exact=True)
     if lhs is None:
       return False
     if op == 'between':
       if not isinstance(target, (list, tuple)) or len(target) != 2:
         raise DocumentToolError('INVALID_OPTIONS', 'between 规则需要 [min, max] 两个数值')
-      lo, hi = _parse_target(target[0], style), _parse_target(target[1], style)
+      lo, hi = _parse_target(target[0], style, exact=True), _parse_target(target[1], style, exact=True)
       if lo is None or hi is None:
         raise DocumentToolError('INVALID_OPTIONS', 'between 规则边界必须是有效数字')
-      return lo <= lhs <= hi
-    rhs = _parse_target(target, style)
+      return lo <= _settle_noise(lhs, lo, value) and _settle_noise(lhs, hi, value) <= hi
+    rhs = _parse_target(target, style, exact=True)
     if rhs is None:
       raise DocumentToolError('INVALID_OPTIONS', f'比较规则 {op} 需要数值参数，实际收到: {target}')
+    lhs = _settle_noise(lhs, rhs, value)
     if op == 'gt':
       return lhs > rhs
     if op == 'gte':
@@ -1270,10 +1291,11 @@ def _match_condition(value: Any, spec: dict[str, Any], col_ctx: dict[str, Any] |
   lhs_text = str(value).strip()
   lhs_cf = lhs_text.casefold()
   if op in {'eq', 'ne'}:
-    lhs_num = _parse_number(value, style)
-    rhs_num = _parse_target(target, style) if lhs_num is not None else None
+    lhs_num = _parse_number(value, style, exact=True)
+    rhs_num = _parse_target(target, style, exact=True) if lhs_num is not None else None
     if lhs_num is not None and rhs_num is not None:
-      eq = math.isclose(lhs_num, rhs_num, rel_tol=1e-9, abs_tol=1e-9)
+      # Equality must agree with lt/gt and not erase distinct large identifiers.
+      eq = _settle_noise(lhs_num, rhs_num, value) == rhs_num
     else:
       eq = lhs_cf == str(target if target is not None else '').strip().casefold()
     return eq if op == 'eq' else not eq
