@@ -628,8 +628,12 @@ export function createUpdater({
       const href = parsed.href.replace(/\/+$/, '')
       if (seenBases.has(href)) continue
       seenBases.add(href)
-      const id = (typeof item === 'object' && item?.id) || parsed.host
-      const label = (typeof item === 'object' && item?.label) || parsed.host
+      // Distinct release paths may share a host (or a configured ID). Keep
+      // each source selectable and eligible for fallback.
+      const baseId = (typeof item === 'object' && item?.id) || parsed.host
+      let id = baseId
+      for (let n = 2; sources.some((s) => s.id === id); n++) id = `${baseId}#${n}`
+      const label = (typeof item === 'object' && item?.label) || parsed.host + parsed.pathname.replace(/\/+$/, '')
       sources.push({ id, label, baseHref: href, basePrefix: href + '/' })
     } catch {}
   }
