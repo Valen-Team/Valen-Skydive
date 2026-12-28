@@ -3457,7 +3457,7 @@ function stopMic(reason = 'mic-stop', { mute = false } = {}) {
     !session.voiceHold && !turns.acoustic && flow?.ended && flow.finalText && !flow.closed &&
     (turns.current
       ? turns.current.committed && !turns.current.interrupted && flow === turns.current.flow
-      : !mic && mutedFinalFlows.has(flow))
+      : mutedFinalFlows.has(flow))
   if (preserveFinalFlow) mutedFinalFlows.add(flow)
   // Keep only the active, committed task's visual lease. Stopping an unrelated
   // or speculative lease still revokes its capture. Audio is always stopped.

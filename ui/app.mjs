@@ -2140,7 +2140,7 @@ async function listen({ restart = false } = {}) {
       refresh()
     }
   } catch (e) {
-    await call('mic', false)
+    await call('mic', restart ? { action: 'mute' } : false)
     const message = e.name === 'NotAllowedError' ? '请允许使用麦克风并重试' : e.message
     if (studio.active) studio.status(t(message))
     else report(message)

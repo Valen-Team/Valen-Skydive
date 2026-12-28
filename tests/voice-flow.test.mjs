@@ -1105,7 +1105,11 @@ test('muting preserves only a finished voice task, while Stop and partial speech
     }
     const mute = runInNewContext(source + '\nstopMic', scope)
     mute(reason, { mute: explicitMute })
-    if (preserve) mute(reason, { mute: explicitMute })
+    if (preserve) {
+      mute(reason, { mute: explicitMute })
+      scope.mic = true // Reopened while the same request still runs.
+      mute(reason, { mute: explicitMute })
+    }
     assert.equal(scope.mic, false)
     assert.equal(stopped, !preserve, reason)
     assert.equal(turn.flow.closed, !preserve, reason)

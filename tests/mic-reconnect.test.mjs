@@ -77,6 +77,16 @@ test('a second click while the microphone reopens is ignored', async () => {
   assert.deepEqual(f.opened, ['chosen'])
 })
 
+test('a device that cannot reopen is closed without cancelling the running task', async () => {
+  const f = fixture()
+  f.ui.openMic = async () => { throw Object.assign(Error('Device busy'), { name: 'NotReadableError' }) }
+  f.click('Reconnect')
+  await flush()
+  assert.deepEqual(f.native, [['stop', true], ['start', false], ['stop', true]])
+  assert.equal(f.errors.length, 1)
+  assert.equal(f.ui.micOn, false)
+})
+
 test('Reconnect also starts a microphone that was already closed', async () => {
   const f = fixture()
   f.host.mic = f.ui.micOn = false
