@@ -1472,6 +1472,97 @@ test(
   },
 )
 
+test('date-only reminders can change to timed reminders in the calendar session', async () => {
+  for (const initial of ['Submit report tomorrow', 'Submit report tomorrow at 09:00']) {
+    const saved = []
+    const session = createCalendarSession({
+      platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+      now: () => new Date('2026-12-27T16:00:00Z'),
+      saveFile: async (payload) => { saved.push(payload); return { canceled: false, filePath: 'memory-only.ics' } },
+    })
+    let p = await session.request({ action: 'extract', text: initial, defaultKind: 'reminder' })
+    if (!p.draft.allDay) p = await session.request({ action: 'update', patch: { allDay: true } })
+    assert.equal(p.draft.allDay, true)
+    assert.match(p.ics, /DUE;VALUE=DATE:20261228/)
+    p = await session.request({ action: 'update', patch: { allDay: false } })
+    assert.equal(p.draft.allDay, false)
+    assert.ok(p.draft.errors.some(e => e.code === 'INVALID_TIME'))
+    assert.equal(p.ics, '')
+    await assert.rejects(session.request({ action: 'commit', mode: 'ics', revision: p.revision, approved: true }), { code: 'VALIDATION_ERROR' })
+    p = await session.request({ action: 'update', patch: { title: 'New report title' } })
+    assert.equal(p.draft.allDay, false)
+    assert.ok(p.draft.errors.length)
+    p = await session.request({ action: 'update', patch: { dueTime: '16:45' } })
+    assert.equal(p.draft.allDay, false)
+    assert.deepEqual(p.draft.errors, [])
+    assert.match(p.ics, /DUE:20261228T164500Z/)
+    p = await session.request({ action: 'update', patch: { dueTime: '' } })
+    assert.ok(p.draft.errors.some(e => e.code === 'INVALID_TIME'))
+    p = await session.request({ action: 'update', patch: { dueTime: '16:45' } })
+    const receipt = await session.request({ action: 'commit', mode: 'ics', revision: p.revision, approved: true })
+    assert.match(receipt.ics, /DUE:20261228T164500Z/)
+    assert.equal(saved.length, 1)
+  }
+  // Omitted allDay remains backward-compatible with a date-only input.
+  const legacy = normalizeCalendarDraft({ kind: 'reminder', title: 'Report', dueDate: '2026-12-28', timeZone: 'UTC' })
+  assert.equal(legacy.allDay, true)
+  assert.deepEqual(legacy.errors, [])
+})
+
+test('calendar preview can enter a clock after toggling a reminder off all-day', {
+  skip: !chromiumPath ? 'No local Chromium binary found' : false,
+}, async (t) => {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  await page.route('**/*', route => route.abort())
+  const saved = []
+  const session = createCalendarSession({
+    platform: 'linux', provider: { available: false }, timeZone: 'UTC',
+    now: () => new Date('2026-12-27T16:00:00Z'),
+    saveFile: async payload => { saved.push(payload); return { canceled: false, filePath: 'memory-only.ics' } },
+  })
+  await page.exposeFunction('calendarCall', data => session.request(data))
+  await page.setContent('<body></body>')
+  const source = readFileSync(join(here, '../ui/calendar-preview.mjs'), 'utf8')
+  await page.addScriptTag({
+    type: 'module',
+    content: source + '\nwindow.preview = openCalendarPreview((op, data) => window.calendarCall(data), { text: "Submit report tomorrow", defaultKind: "reminder" })',
+  })
+  const field = name => page.locator('[data-field="' + name + '"]')
+  const button = page.locator('[data-action="commit-ics"]')
+  await field('allDay').waitFor()
+  await page.waitForFunction(() => window.preview.getState().statusInfo, undefined, { timeout: 5000 })
+  assert.equal(await field('allDay').isChecked(), true)
+  await field('allDay').uncheck()
+  await page.waitForFunction(() => window.preview.getState().revision >= 2, undefined, { timeout: 5000 })
+  assert.equal(await field('allDay').isChecked(), false)
+  assert.equal(await field('dueTime').count(), 1)
+  assert.equal(await button.isDisabled(), true)
+  await field('dueTime').fill('16:45')
+  await field('title').focus()
+  await page.waitForFunction(() => !document.querySelector('[data-action="commit-ics"]').disabled)
+  await button.click()
+  await page.locator('[data-testid="notice"]').waitFor({ state: 'visible' })
+  assert.equal(saved.length, 1)
+  assert.match(saved[0].content, /DUE:20261228T164500Z/)
+})
+
+test('legacy reminder inputs retain the startTime alias when allDay is omitted', () => {
+  const base = { kind: 'reminder', title: 'Report', dueDate: '2026-12-28', timeZone: 'UTC', startTime: '16:30' }
+  for (const dueTime of [null, '', undefined]) {
+    const draft = normalizeCalendarDraft({ ...base, dueTime })
+    assert.equal(draft.allDay, false)
+    assert.equal(draft.dueTime, '16:30')
+    assert.equal(draft.dueIso, '2026-12-28T16:30:00.000Z')
+    assert.deepEqual(draft.errors, [])
+  }
+  const draft = normalizeCalendarDraft({ ...base, allDay: false, dueTime: '' })
+  assert.equal(draft.allDay, false)
+  assert.ok(draft.errors.some(e => e.code === 'INVALID_TIME'))
+})
+
 test('correcting a rejected date before Save uses the corrected date on the first click', {
   skip: !chromiumPath ? 'No local Chromium binary found' : false,
 }, async (t) => {

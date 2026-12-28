@@ -1067,8 +1067,12 @@ export function normalizeCalendarDraft(input = {}, { now = new Date(), defaultTz
   if (kind === 'reminder') {
     const dueDate = input.dueDate ?? input.startDate ?? todayStr
     const dp = parseDateString(dueDate)
-    const hasDueTime = !allDay && Boolean(input.dueTime || input.startTime)
-    let dueTime = hasDueTime ? (input.dueTime || input.startTime) : null
+    // Turning off all-day explicitly must expose the clock even before a
+    // time is chosen. Keep that incomplete draft invalid until repaired.
+    const requestedTime = input.allDay === false && input.dueTime !== undefined
+      ? input.dueTime : (input.dueTime || input.startTime)
+    const hasDueTime = !allDay && (input.allDay === false || Boolean(requestedTime))
+    let dueTime = hasDueTime ? (requestedTime ?? null) : null
     let dueIso = null
     let dstStatus = 'exact'
     let dstAlternatives = []
