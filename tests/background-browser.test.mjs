@@ -257,6 +257,9 @@ test('verifyBackgroundSnapshot distinguishes all 5 canonical states and blocks p
     req,
   )
   assert.equal(echoOnly.status, 'unrelated')
+  const url = 'https://docs.example.com/guide'
+  const punctuated = normalizeBackgroundSearchRequest({ url, query: 'git.' })
+  assert.equal(verifyBackgroundSnapshot({ url, text: 'Search results for git', signals: {} }, punctuated).status, 'unrelated')
 
   // 4. blocked (captcha, login wall, HTTP 401/403, hardBlock redirect/download/POST)
   const captcha = verifyBackgroundSnapshot(

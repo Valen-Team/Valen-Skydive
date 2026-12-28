@@ -431,7 +431,7 @@ function isEchoOnlyLine(line, normalizedQuery) {
   const lower = line.toLowerCase().normalize('NFC')
   if (lower === normalizedQuery) return true
   const stripped = lower.replace(QUERY_ECHO_ONLY_PATTERN, '').replace(/^["'“”「」]|["'“”「」]$/g, '').trim()
-  return stripped === normalizedQuery || stripped === ''
+  return stripped === '' || stripped.replace(/[.-]+$/, '') === normalizedQuery.replace(/[.-]+$/, '')
 }
 
 function splitSubstantiveBlocks(text, normalizedQuery) {
