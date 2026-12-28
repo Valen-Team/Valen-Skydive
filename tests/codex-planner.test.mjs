@@ -1335,3 +1335,23 @@ test('the Codex probe shares its timeout with the isolated retry', async (t) => 
   assert.equal(fake.spawns.length, 2)
   assert(!fake.spawns.some((s) => s.received.some((m) => m.method === 'turn/start')))
 })
+
+test('a summary revoked while the Codex thread starts is not sent in the turn', async (t) => {
+  let allowed = true
+  const base = defaultRpcHandler()
+  const { spawn, spawns } = createFakeCodexSpawn((msg, ctx) => {
+    if (msg.method === 'thread/start') allowed = false
+    return base(msg, ctx)
+  })
+  const runtime = createCodexRuntime({ binary: 'mock', spawn })
+  t.after(() => runtime.close())
+  const task = {
+    goal: 'Task', config: {}, history: [], memory: [], rounds: 1,
+    savedSummary: () => ({ title: 'T', text: 'FIXTURE-SAVED-TEXT' }),
+    checkSummary() {
+      if (!allowed) throw Object.assign(Error('revoked'), { code: 'SUMMARY_REVOKED' })
+    },
+  }
+  await assert.rejects(runtime.plan({ slot: 'codex' }, task, BLUE_PNG, new AbortController().signal), { code: 'SUMMARY_REVOKED' })
+  assert.equal(spawns.flatMap((s) => s.received).some((m) => m.method === 'turn/start'), false)
+})

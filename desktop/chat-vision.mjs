@@ -359,6 +359,7 @@ export async function planChatVision(provider, task, image, signal, send = fetch
     try {
       const request = ({ omit, ...options }) => {
         if (omit) for (const name of omit) delete baseBody[name]
+        task.checkSummary?.()
         return send(url.toString(), {
           method: 'POST',
           headers,

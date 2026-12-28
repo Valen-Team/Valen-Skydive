@@ -1,3 +1,4 @@
+import { installTaskMemory } from './task-memory.mjs'
 import { createRehearsalButton } from './workflow-rehearsal.mjs'
 import { mountWorkflowLibrary } from './workflow-library.mjs'
 import { installStudio } from './studio.mjs'
@@ -1483,6 +1484,7 @@ function showSettings(desktop = cfg.desktop) {
   if (native) {
     void appPolicyUi?.refresh?.()
     if (caps.sessionMemory) void call('sessionMemory', { action: 'status' }).then(refreshSessionMemoryUi).catch(() => {})
+    if (caps.taskMemory) void call('taskMemory', { action: 'status' }).then(taskMemory?.update).catch(() => {})
     void refreshUpdateSources()
     void call('preferences', { action: 'snapshot' })
       .then((snap) => syncPreferencesUi(snap))
@@ -2506,6 +2508,10 @@ function event(op, data) {
     case 'sessionMemoryChanged':
       refreshSessionMemoryUi(data)
       break
+    case 'taskMemoryChanged':
+      // The message only says something changed; the text is read on request.
+      void call('taskMemory', { action: 'status' }).then(taskMemory?.update).catch(() => {})
+      break
     case 'quickActionsChanged':
       syncQuickActionsList(Array.isArray(data) ? data : [])
       break
@@ -2595,6 +2601,7 @@ function fitLaunchPanel() {
     call('layout', document.querySelector('.launchPane').offsetHeight + document.querySelector('header').offsetHeight + 2)
 }
 
+let taskMemory
 let sessionMemoryBusy = false
 function refreshSessionMemoryUi(value) {
   if (!native) return
@@ -2649,6 +2656,7 @@ const workflowExport = installExportParts({
   clear: clearWorkflowMessages,
 })
 if (native) {
+  taskMemory = installTaskMemory({ call, t, $, manage: () => openSettingsAt('permissions', $('taskMemoryBox')) })
   $('sessionMemoryEnabled').onchange = () =>
     changeSessionMemory({ action: 'setEnabled', enabled: $('sessionMemoryEnabled').checked })
   $('sessionMemoryClear').onclick = () => changeSessionMemory({ action: 'clear' })
