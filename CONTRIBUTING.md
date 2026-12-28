@@ -9,6 +9,7 @@ A short reproduction, a translation fix or a test for a platform you use can all
 - **Possible security or privacy vulnerability?** [Report it privately](SECURITY.md). This includes an action taken without approval or content captured outside the shared area.
 - **Bug or accessibility barrier?** [Search existing issues](https://github.com/Valen-Team/open-skydive/issues) and [open a report](https://github.com/Valen-Team/open-skydive/issues/new/choose) if needed. Tell us whether you used the practice canvas or the real desktop, what you tried and what happened. A short example with fictional data is enough.
 - **Feature idea?** Describe the task, the step that gets in your way and what success would look like. For changes to permissions, storage or desktop control, discussing the design first can save rework.
+- **New platform, standalone client or major architectural change?** Open Skydive focuses on desktop apps. Describe the scope and design in an existing issue or [open a feature request](https://github.com/Valen-Team/open-skydive/issues/new?template=feature_request.yml). Wait for a maintainer to approve the proposal in that issue before submitting an implementation PR.
 
 You can write in English or Chinese. Remove keys, tokens, personal details and private window contents before posting logs or screenshots.
 
@@ -29,6 +30,7 @@ You can write in English or Chinese. Remove keys, tokens, personal details and p
 - **可能涉及安全或隐私漏洞**，例如未经批准执行操作、截取共享区域外的内容，请[私下报告](SECURITY.md)。
 - **遇到故障或无障碍使用困难**，请先[查找已有 Issue](https://github.com/Valen-Team/open-skydive/issues)。如果还没有人报告，可以[新建 Issue](https://github.com/Valen-Team/open-skydive/issues/new/choose)，说明使用的是练习画布还是真实桌面、操作步骤和实际结果。用虚构数据举一个简短的例子即可。
 - **想提新功能**，请介绍你要完成的任务、卡在哪一步，以及希望得到什么结果。涉及权限、存储或桌面控制的改动，建议先讨论设计，减少返工。
+- **想支持新平台、开发独立客户端或大幅调整架构**，请先在已有 Issue 中说明改动范围和设计方案，或[新建功能建议](https://github.com/Valen-Team/open-skydive/issues/new?template=feature_request.yml)。Open Skydive 目前聚焦桌面应用。请等维护者在该 Issue 中明确同意方案后，再提交实现 PR。
 
 中英文都可以。公开日志或截图前，请移除密钥、令牌、个人信息和其他窗口的私密内容。
 
