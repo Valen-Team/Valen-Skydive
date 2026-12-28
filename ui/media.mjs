@@ -244,6 +244,7 @@ async function attachStream(rate, options, run, requestedId, acquired) {
   silent.gain.value = 0
 
   let readyEmitted = false
+  let staleMarkers = 0
   const initialMuted = Boolean(track.muted)
   const openedAt = Date.now()
   emitHealth(options, {
@@ -300,7 +301,9 @@ async function attachStream(rate, options, run, requestedId, acquired) {
   }
 
   processor.port.onmessage = ({ data }) => {
-    if (run !== deviceRun || context.state === 'suspended' || context.state === 'interrupted') return
+    if (run !== deviceRun) return
+    if (data === null) return void staleMarkers--
+    if (staleMarkers) return
     const nonZero = hasNonZeroSample(data)
     micHealth.lastFrameAt = Date.now()
     if (nonZero) {
@@ -338,6 +341,9 @@ async function attachStream(rate, options, run, requestedId, acquired) {
     if (run !== deviceRun) return
     if (context.state === 'suspended' || context.state === 'interrupted') {
       readyEmitted = false
+      // Audio queued before the interruption may arrive after the resume.
+      staleMarkers++
+      processor.port.postMessage(null)
       emitHealth(options, { ready: false, state: 'warming-device', reason: 'context-' + context.state })
       armReadinessTimeout()
       context.resume?.().catch?.(() => {})

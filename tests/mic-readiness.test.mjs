@@ -5,7 +5,7 @@ import { openMic, endMic, getMicHealth } from '../ui/media.mjs'
 async function withMockMic(run, { acceptZeroPcm = false, addModule = async () => {} } = {}) {
   const keys = ['navigator', 'AudioContext', 'AudioWorkletNode']
   const previous = Object.fromEntries(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
-  let worklet, context
+  let worklet, context, markers = 0
   const track = { readyState: 'live', muted: false, label: 'fixture', getSettings: () => ({ deviceId: 'fixture' }), stop() {} }
   class Context {
     constructor() { context = this; this.audioWorklet = { addModule }; this.destination = {}; this.state = 'running' }
@@ -14,7 +14,7 @@ async function withMockMic(run, { acceptZeroPcm = false, addModule = async () =>
     async resume() { this.state = 'running' }
     async close() { this.state = 'closed' }
   }
-  class Worklet { constructor() { worklet = this; this.port = {} } connect(x) { return x } }
+  class Worklet { constructor() { worklet = this; this.port = { postMessage: () => { markers++ } } } connect(x) { return x } }
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } } })
   globalThis.AudioContext = Context
   globalThis.AudioWorkletNode = Worklet
@@ -22,7 +22,9 @@ async function withMockMic(run, { acceptZeroPcm = false, addModule = async () =>
   try {
     assert.equal(await openMic(16000, { onSamples: (data) => sent.push(data), onReady: (info) => ready.push(info), onStalled: (info) => stalled.push(info), acceptZeroPcm, readinessTimeoutMs: 4000 }), true)
     const sample = (value = 0.05) => worklet.port.onmessage({ data: Float32Array.of(value) })
-    await run({ context, track, sample, ready, stalled, sent })
+    // The worklet answers a marker after the frames it had already queued.
+    const drain = () => { for (; markers; markers--) worklet.port.onmessage({ data: null }) }
+    await run({ context, track, sample, drain, ready, stalled, sent })
   } finally {
     endMic()
     for (const k of keys) if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else delete globalThis[k]
@@ -30,7 +32,7 @@ async function withMockMic(run, { acceptZeroPcm = false, addModule = async () =>
 }
 
 test('AudioContext interruption relinquishes the readiness latch and re-emits on fresh samples', async () => {
-  await withMockMic(async ({ context, sample, ready }) => {
+  await withMockMic(async ({ context, sample, drain, ready }) => {
     sample()
     assert.equal(getMicHealth().ready, true)
     context.state = 'interrupted'
@@ -38,6 +40,10 @@ test('AudioContext interruption relinquishes the readiness latch and re-emits on
     assert.equal(getMicHealth().ready, false)
     assert.equal(ready.length, 1)
     await Promise.resolve()
+    assert.equal(context.state, 'running')
+    sample() // captured before the interruption, delivered after the resume
+    assert.equal(getMicHealth().ready, false)
+    drain()
     for (let i = 0; i < 5; i++) sample()
     assert.equal(getMicHealth().state, 'ready')
     assert.equal(ready.length, 2)
@@ -66,7 +72,7 @@ test('mute/unmute never reuses pre-mute PCM, even if zero-valued samples are acc
 
 test('suspended context ignores queued readiness frames, times out, and recovers when PCM resumes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  await withMockMic(async ({ context, sample, ready, stalled, sent }) => {
+  await withMockMic(async ({ context, sample, drain, ready, stalled, sent }) => {
     sample()
     assert.equal(ready.length, 1)
     const resumed = Promise.withResolvers()
@@ -81,6 +87,7 @@ test('suspended context ignores queued readiness frames, times out, and recovers
     assert.equal(stalled.length, 1)
     resumed.resolve()
     await Promise.resolve()
+    drain()
     sample()
     assert.equal(getMicHealth().state, 'ready')
     assert.equal(ready.length, 2)
