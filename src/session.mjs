@@ -1345,8 +1345,8 @@ export class Session {
     }
     if (this.task?.approvedFocus != null && this.state.approvedApp) extra.approvedApp = this.state.approvedApp
     if (extra.report?.budget && phase === 'done') text += ' · ' + extra.report.budget
-    this.state = { phase, text, step: this.task?.history.length ?? 0, ...extra }
-    if (this.task?.restoredScope) this.state.step = this.task.spentSteps ?? this.state.step
+    const step = Math.max(this.task?.history.length ?? 0, this.task?.spentSteps ?? 0)
+    this.state = { phase, text, step, ...extra }
     if (this.memoryStore && ['paused', 'done', 'error', 'idle'].includes(phase)) {
       this.#markMemoryPolicy()
       if (phase === 'paused') {
@@ -2349,7 +2349,9 @@ export class Session {
     const carriedRecoveryToken = revisions ? (prev.inputRecoveryToken ?? carriedInterrupted?.token ?? null) : null
     const carriedRecoveryAuth = revisions ? (prev.inputRecoveryAuth ?? carriedInterrupted?.authorization ?? null) : null
     this.task = {
-      activity: (voice && !revisions && !navigation && voiceActivity) || new Activity(),
+      activity: revisions
+        ? prev.activity.continueRevision()
+        : (voice && !navigation && voiceActivity) || new Activity(),
       goal,
       ...(displayGoal ? { displayGoal: String(displayGoal).slice(0, 120) } : {}),
       ...(historyLabel ? { historyLabel: String(historyLabel).slice(0, 120) } : {}),
@@ -2403,8 +2405,6 @@ export class Session {
     // A local follow-up can only use the immediately preceding scroll. Never
     // include its direction or timestamp in the task given to a model planner.
     if (revisions) {
-      prev.activity.interruptStep()
-      this.task.activity.timeline = prev.activity.report().timeline
       if (this.task.interruptedInput || this.task.inputInFlight) {
         return this.recoverInterruptedInput({ allowActive: true })
       }

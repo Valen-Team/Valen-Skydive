@@ -142,6 +142,7 @@ export function buildCompactedHistoryPayload(
     return {
       ...(compactedMilestones.length ? { compactedMilestones } : {}),
       completedActions: list,
+      ...(stepOffset > 0 ? { totalCompletedActions: stepOffset + list.length } : {}),
     }
   }
 
@@ -149,14 +150,14 @@ export function buildCompactedHistoryPayload(
   const kept = earlier.slice(-summaryLimit)
   const offset = earlier.length - kept.length
   const earlierActionsSummary = [
-    ...(offset > 0 ? [`(${offset} earlier steps omitted)`] : []),
-    ...kept.map((item, i) => `${offset + i + 1}. ${describe(item)}${item.note ? ' [' + item.note + ']' : ''}`),
+    ...(stepOffset + offset > 0 ? [`(${stepOffset + offset} earlier steps omitted)`] : []),
+    ...kept.map((item, i) => `${stepOffset + offset + i + 1}. ${describe(item)}${item.note ? ' [' + item.note + ']' : ''}`),
   ]
 
   return {
     ...(compactedMilestones.length ? { compactedMilestones } : {}),
     earlierActionsSummary,
     completedActions: list.slice(-recentLimit),
-    totalCompletedActions: list.length,
+    totalCompletedActions: stepOffset + list.length,
   }
 }

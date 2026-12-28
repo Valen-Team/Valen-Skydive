@@ -458,6 +458,32 @@ export class Activity {
     this.answerUnverified = false
     this.finalMeta = null
   }
+  // A correction starts a new execution identity (voice and yield use the
+  // Activity object as their task token), but still meters the same task.
+  continueRevision() {
+    this.interruptStep()
+    const now = this.clock()
+    const next = new Activity(this.#rawClock)
+    next.#lastNow = Math.max(next.#lastNow, now)
+    next.start = this.start
+    next.route = this.route
+    next.retryCount = this.retryCount
+    next.events = this.events.map((event) => ({
+      ...event,
+      ms: event.ms ?? Math.max(0, Math.round(now - event.started)),
+    }))
+    // Existing request closures may still settle usage after cancellation.
+    // Keep their records, but not the old run's mutable history or new calls.
+    next.calls = this.calls.slice()
+    next.#stepSeq = this.#stepSeq
+    next.timeline = this.timeline.map((step) => {
+      const carried = { ...step }
+      const meta = this.#stepMeta.get(step)
+      if (meta) next.#stepMeta.set(carried, { ...meta })
+      return carried
+    })
+    return next
+  }
   propose(kind) {
     if (this.finished) return null
     const safeKind = sanitizeActionKind(kind)
