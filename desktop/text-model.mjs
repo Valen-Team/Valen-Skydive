@@ -294,6 +294,7 @@ export async function textPlan(config, task, labels, signal, send = fetch) {
         destinationTargets = destination.flat().map(([id]) => targets[id])
         input.screenText = destination
         delete input.screenColumns
+        if (input.savedSummary && !task.savedSummary?.()) delete input.savedSummary
         req.messages.at(-1).content = JSON.stringify(input)
       }
     }
@@ -305,6 +306,7 @@ export async function textPlan(config, task, labels, signal, send = fetch) {
     try {
       let res
       try {
+        task.checkSummary?.()
         res = await send(url, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
@@ -365,6 +367,7 @@ export async function textPlan(config, task, labels, signal, send = fetch) {
         input.format = 'Use comparisonResult and return the next action, or done when the requested result is visible.'
         delete input.validationFeedback
         req.messages[0].content = executionInstructions + comparisonResultInstructions
+        if (input.savedSummary && !task.savedSummary?.()) delete input.savedSummary
         req.messages.at(-1).content = JSON.stringify(input)
         retriedOcr = false
         continue
@@ -387,6 +390,7 @@ export async function textPlan(config, task, labels, signal, send = fetch) {
         previous: content.slice(0, 700),
       }
       req.messages[0].content += '\nThe previous proposal was invalid and no action ran. Read validationFeedback and propose a different action. If a control is already focused, enter its value without clicking again. If its value has already been set correctly, edit the next field.'
+      if (input.savedSummary && !task.savedSummary?.()) delete input.savedSummary
       req.messages.at(-1).content = JSON.stringify(input)
       continue
     }

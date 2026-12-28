@@ -909,7 +909,7 @@ function selectTargetModel(modelsData, requestedModel, effort) {
 
 async function runIsolatedTurn(
   server,
-  { model, effort = 'low', baseInstructions, promptText, image, outputSchema, signal, timeoutMs = 45000, handoff },
+  { model, effort = 'low', baseInstructions, promptText, image, outputSchema, signal, timeoutMs = 45000, handoff, beforeSend },
 ) {
   signal?.throwIfAborted()
   const imageUrl = validateImageDataUrl(image)
@@ -1041,6 +1041,7 @@ async function runIsolatedTurn(
         onDisconnect: (err) => finish(reject, err),
       })
 
+      beforeSend?.()
       server
         .request(
           'turn/start',
@@ -1192,6 +1193,7 @@ export function createCodexRuntime({
           effort,
           baseInstructions,
           promptText: requestText(task),
+          beforeSend: task.checkSummary,
           image,
           outputSchema: ACTION_OUTPUT_SCHEMA,
           signal,
@@ -1202,6 +1204,7 @@ export function createCodexRuntime({
     } catch (err) {
       signal?.throwIfAborted()
       if (myGen !== generation) throw codedError('cancelled')
+      if (err?.code === 'SUMMARY_REVOKED') throw err
       if (retryWithoutNetwork(ready, err)) return plan(provider, task, image, signal)
       throw codedError(classifyCodexError(err))
     } finally {

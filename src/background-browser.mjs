@@ -367,7 +367,9 @@ function splitTargetAndQuery(body) {
 
 export function parseBackgroundSearchRequest(text, options = {}) {
   if (typeof text !== 'string') return null
+  // Long whitespace runs make the patterns below backtrack for seconds.
   const raw = text.trim().replace(/[。.!！]$/, '').trim()
+    .replace(/\s+/g, run => (/[\r\n\u2028\u2029]/.test(run) ? '\n' : ' '))
   if (!raw) return null
 
   const command = raw.replace(/^(?:请\s*(?:帮我\s*)?|帮我\s*|(?:can|could|would) you\s+(?:please\s+)?|please\s+)/i, '')
