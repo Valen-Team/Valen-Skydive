@@ -487,6 +487,37 @@ test('a sequence-bound stop receipt only measures the exact renderer queue and i
 })
 
 
+test('a fresh VAD reply is audible when a stopped tool follow-up is still in flight', async t => {
+  const chunks = []
+  const live = new OpenAiRealtimeSession({ apiKey: 'test-only', Socket: FakeSocket }, {
+    onAudioChunk: chunk => chunks.push(chunk),
+  })
+  t.after(() => live.close())
+  const ready = live.connect()
+  const socket = live.socket
+  socket.emit('open')
+  await socket.deliver({ type: 'session.updated' })
+  await ready
+  const audio = async id => {
+    await socket.deliver({ type: 'response.created', response: { id } })
+    await socket.deliver({ type: 'response.output_audio.delta', response_id: id, item_id: 'audio-' + id, delta: pcm })
+  }
+  await audio('old')
+  assert.equal(live.notifyPlaybackStopped(chunks[0]), true)
+  await socket.deliver({ type: 'response.done', response: { id: 'old', status: 'completed', output: [
+    { type: 'function_call', call_id: 'invalid', name: 'unknown', arguments: '{}' },
+  ] } })
+  const followUp = socket.sent.find(m => m.type === 'response.create' && m.response?.metadata?.skydive_follow_up)
+  assert.ok(followUp)
+  await socket.deliver({ type: 'input_audio_buffer.speech_started', item_id: 'question' })
+  await socket.deliver({ type: 'input_audio_buffer.committed', item_id: 'question' })
+  await audio('fresh')
+  await socket.deliver({ type: 'response.created', response: { id: 'late', metadata: followUp.response.metadata } })
+  assert.equal(chunks.length, 2)
+  assert.notEqual(chunks[0].turnId, chunks[1].turnId)
+  assert.equal(live.activeResponseId, 'fresh')
+})
+
 test('a delayed stop receipt is not applied after reconnection', async (t) => {
   const chunks = []
   const pending = Promise.withResolvers()

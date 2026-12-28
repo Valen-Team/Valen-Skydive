@@ -1130,6 +1130,9 @@ export class OpenAiRealtimeSession {
         this.#ignoredFollowUpIds.add(this.activeResponseId)
         this.#rememberCancelledResponse(this.activeResponseId)
       }
+      // Fresh VAD can supersede a stopped turn before its tool follow-up arrives.
+      if (this.#stoppedPlaybackTurnId === this.turnId && !this.pendingCalls.size &&
+          !this.#followUpRequestId && event.response?.metadata?.skydive_follow_up == null) this.#advanceTurn()
       this.activeResponseId = responseId
       this.#responseSuperseded = staleFollowUp
       // Transcription may finish after response.created. Only the matching
