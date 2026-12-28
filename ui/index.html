@@ -494,6 +494,10 @@
           <label class="setting" id="globalPttEnabledRow" for="globalPttEnabled">启用全局按住说话（不抢焦点）<input type="checkbox" id="globalPttEnabled" autocomplete="off" aria-describedby="globalPttNote"></label>
           <p id="globalPttNote" role="status"></p>
           <div class="shortcutList">
+            <div class="setting shortcutRow" id="shortcutRowToggle">
+              <label for="recordToggle">显示 / 隐藏面板</label>
+              <button id="recordToggle" type="button" class="outline shortcutBtn" data-shortcut-slot="toggle"></button>
+            </div>
             <div class="setting shortcutRow" id="shortcutRowGlobalPtt">
               <label for="recordGlobalPtt">全局按住说话</label>
               <button id="recordGlobalPtt" type="button" class="outline shortcutBtn" data-shortcut-slot="globalPtt"></button>

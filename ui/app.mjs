@@ -3673,6 +3673,7 @@ function refreshShortcuts() {
   $('shortcutRowControlNumbers').hidden = !st.controlNumbersSupported
 
   const slotButtons = [
+    ['toggle', $('recordToggle')],
     ['globalPtt', $('recordGlobalPtt')],
     ['voiceToggle', $('recordVoiceToggle')],
     ['emergencyStop', $('recordEmergencyStop')],
@@ -3683,7 +3684,7 @@ function refreshShortcuts() {
     const recording = recordingShortcutSlot === slot
     btn.dataset.recording = recording ? 'yes' : 'no'
     btn.dataset.conflict = st.conflicts[slot] ? 'yes' : 'no'
-    const accelerator = st.registered[slot] || st.values[slot]
+    const accelerator = slot === 'toggle' ? caps.hotkey : st.registered[slot] || st.values[slot]
     btn.dataset.accelerator = accelerator || ''
     btn.textContent = recording ? t('请按下组合键…') : formatAccelerator(accelerator, st.platform) || '—'
   }
@@ -4876,6 +4877,24 @@ if (native) {
         setRecordingSlot(null)
         shortcutErrorText = t(single.message)
         refreshShortcuts()
+        return
+      }
+      if (slot === 'toggle') {
+        setRecordingSlot(null)
+        shortcutErrorText = ''
+        call('setHotkey', { hotkey: single.normalized })
+          .then((res) => {
+            if (!res?.ok) {
+              shortcutErrorText = t(res?.reason === 'save'
+                ? '快捷键设置未能保存到磁盘，重启后可能恢复默认值'
+                : '此快捷键不可用，请选择其他按键组合')
+            }
+            syncShortcutsPayload({ hotkey: res?.hotkey })
+          })
+          .catch((err) => {
+            shortcutErrorText = t(err?.message || String(err))
+            refreshShortcuts()
+          })
         return
       }
       const nextMap = { ...st.values, [slot]: single.normalized }

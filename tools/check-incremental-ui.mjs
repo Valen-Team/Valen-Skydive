@@ -376,6 +376,10 @@ export async function checkIncrementalUI(browser, origin, lang) {
           current.trayActive = current.trayEnabled
           return current
         }
+        if (op === 'setHotkey') {
+          window.hotkeyCalls = [...(window.hotkeyCalls || []), data.hotkey]
+          return data.hotkey === 'Alt+Shift+T' ? { ok: false, reason: 'conflict' } : { ok: true, hotkey: data.hotkey }
+        }
         if (op === 'setShortcuts' || op === 'resetShortcuts') {
           window.shortcutCalls ??= []
           window.shortcutCalls.push({ op, data })
@@ -2958,9 +2962,25 @@ export async function checkIncrementalUI(browser, origin, lang) {
   assert(await $('shortcutError').isHidden())
   assert.equal(await $('recordGlobalPtt').getAttribute('data-accelerator'), 'Alt+Shift+V')
 
+  // The show/hide shortcut can be changed here too, not only in the setup guide.
+  assert.equal(await $('recordToggle').getAttribute('data-accelerator'), 'Control+Space')
+  await page.evaluate(() => (window.shortcutRecordingCalls = []))
+  await $('recordToggle').click()
+  await page.keyboard.press('Alt+Shift+KeyT')
+  await page.waitForFunction(() => window.hotkeyCalls?.length === 1)
+  assert.match(await $('shortcutError').innerText(), lang === 'en' ? /unavailable/i : /不可用/)
+  assert.deepEqual(await page.evaluate(() => window.shortcutRecordingCalls), [true, false])
+  assert.equal(await $('recordToggle').getAttribute('data-accelerator'), 'Control+Space')
+  await $('recordToggle').click()
+  await page.keyboard.press('Alt+Shift+KeyP')
+  await page.waitForFunction(() => document.querySelector('#recordToggle').dataset.accelerator === 'Alt+Shift+P')
+  assert(await $('shortcutError').isHidden())
+  assert.deepEqual(await page.evaluate(() => window.hotkeyCalls), ['Alt+Shift+T', 'Alt+Shift+P'])
+
   // Reset defaults restores recommended shortcuts and turns Global PTT off.
   await $('resetShortcuts').click()
   await page.waitForFunction(() => window.shortcutCalls?.at(-1)?.op === 'resetShortcuts')
+  assert.equal(await $('recordToggle').getAttribute('data-accelerator'), 'Control+Space')
   assert.equal(await $('globalPttEnabled').isChecked(), false)
   assert.equal(await $('recordGlobalPtt').getAttribute('data-accelerator'), 'CommandOrControl+Shift+Space')
   await $('closeSettings').click()

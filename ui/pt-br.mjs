@@ -890,6 +890,8 @@ export const ptBR = {
   'Click the pointed control': 'Clicar no controle apontado',
   'Drag the pointed control': 'Arrastar o controle apontado',
   'Point to two distinct visible controls in one window. Keep the pointer still after releasing the shortcut.': 'Aponte para dois controles visíveis diferentes na mesma janela. Mantenha o ponteiro parado depois de soltar o atalho.',
+  'Show / hide panel': 'Mostrar / ocultar painel',
+  'This shortcut is unavailable. Choose another combination.': 'Este atalho não está disponível. Escolha outra combinação.',
   'Start / stop voice': 'Iniciar / parar voz',
   'Emergency stop': 'Parada de emergência',
   'Control numbers': 'Números dos controles',
