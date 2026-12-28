@@ -58,3 +58,21 @@ test('mirrors on the same host retain distinct update sources when an offer is a
     })
   }
 })
+
+test('a suffix for a repeated mirror ID never takes an ID configured for another mirror', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'skydive-sources-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const base = 'https://mirror.example.test/'
+  const updater = createUpdater({
+    currentVersion: '0.6.7', directory, env: {}, fetchImpl: async () => new Response('', { status: 503 }),
+    mirrors: ['backup', 'backup', 'backup#2'].map((id, i) => ({ id, url: base + 'releases-' + i })),
+  })
+  t.after(() => updater.dispose())
+  assert.deepEqual(updater.listSources().slice(1).map(s => s.id), ['backup', 'backup#3', 'backup#2'])
+  const named = createUpdater({
+    currentVersion: '0.6.7', directory, env: {}, fetchImpl: async () => new Response('', { status: 503 }),
+    mirrors: [base + 'a', { id: 'mirror.example.test', url: base + 'b' }],
+  })
+  t.after(() => named.dispose())
+  assert.deepEqual(named.listSources().slice(1).map(s => s.id), ['mirror.example.test#2', 'mirror.example.test'])
+})
