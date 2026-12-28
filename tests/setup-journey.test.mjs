@@ -402,6 +402,8 @@ test('slow source switches to faster mirror mid-download and preserves partial p
   const fastUrl = 'https://fast.example/' + modelUrl
   const sourceEvents = []
   const rangesByUrl = []
+  // A busy machine can take longer than the grace period to deliver the first chunk.
+  t.mock.timers.enable({ apis: ['Date'] })
 
   const result = await downloadVoiceArchive({
     url: modelUrl,
@@ -416,15 +418,17 @@ test('slow source switches to faster mirror mid-download and preserves partial p
     resume: true,
     minSpeedBytesPerSecond: 100000, // 100 KB/s threshold
     slowGraceMs: 25,
+    onProgress: (received) => {
+      if (received === 32) t.mock.timers.tick(40)
+    },
     onSourceChange: (ev) => sourceEvents.push(ev.source.id),
     log: () => {},
     fetchImpl: async (url, init) => {
       rangesByUrl.push([url, init.headers?.range ?? null])
       if (url === slowUrl) {
         const stream = new ReadableStream({
-          async start(controller) {
+          start(controller) {
             controller.enqueue(fixturePayload.subarray(0, 16))
-            await new Promise((r) => setTimeout(r, 40))
             controller.enqueue(fixturePayload.subarray(16, 32))
           },
         })
