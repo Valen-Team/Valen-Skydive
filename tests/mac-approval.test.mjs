@@ -90,6 +90,17 @@ test('approval is bound to the preview and detaches the dialog signal after Allo
   assert.equal(f.executed, 1)
 })
 
+test('a stalled foreground check cannot outlive approval', async t => {
+  const f = setup()
+  let elapsed = 0
+  t.mock.method(performance, 'now', () => elapsed)
+  f.owner.driver.foreground = () => { elapsed = 15_000; return 42 }
+  const result = f.flow.handle({ action: 'workflow', request })
+  f.dialog.resolve({ response: 1 })
+  await assert.rejects(result, /未回到原应用/)
+  assert.equal(f.executed, 0)
+})
+
 test('guide and dry-run modes cannot open the prompt or reuse pending approval', async () => {
   for (const flag of ['guide', 'dryRun']) {
     const f = setup()

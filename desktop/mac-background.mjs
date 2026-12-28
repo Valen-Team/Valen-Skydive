@@ -963,13 +963,17 @@ function findMatchingControls({
           }
         }
 
-        if (depth < maxDepth) {
+        if (depth < maxDepth || selector.requireComplete) {
           const childRes = readElements(api, ref, 'AXChildren', budget.apply)
           if (childRes.err === AX_ERR_CANNOT_COMPLETE) {
             timedOut = true
             break
           }
           children = childRes.refs
+          if (depth >= maxDepth && children?.length) {
+            timedOut = true
+            break
+          }
           if (children) {
             for (const c of children) {
               queue.push({ ref: c, owned: true, depth: depth + 1, context: nextContext })
@@ -1842,7 +1846,11 @@ export async function performMacBackgroundWorkflow(input, context, injectedApi) 
   }
   const deadline = now() + 8000
   const timeout = (ref) => api.setTimeout?.(ref, 0.1)
-  const value = (ref, key) => readScalar(api, ref, key, timeout).value
+  const value = (ref, key) => {
+    const result = readScalar(api, ref, key, timeout)
+    if (result.err === AX_ERR_CANNOT_COMPLETE) halt('workflow-timeout')
+    return result.value
+  }
   function guard() {
     if (signal?.aborted) halt('stopped')
     if (now() >= deadline) halt('workflow-timeout')

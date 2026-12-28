@@ -75,10 +75,12 @@ export function createNativeApproval({ getControl, getConfig, getPrivacyGate, ca
       const signal = AbortSignal.any([pending.signal, owner.abortController.signal])
       try {
         await confirm({ action: '后台工作流 · 允许后请在 10 秒内返回原应用', ...preview }, pending.signal)
-        for (let i = 0; i < 100; i++) {
+        const deadline = performance.now() + 10_000
+        while (performance.now() < deadline) {
           await delay(100, signal)
           if (!available() || signal.aborted) throw Error('桌面授权已变化')
           if (getWindow().isFocused() || owner.driver.foreground() !== front) continue
+          if (performance.now() >= deadline) break
           return await runner.workflow(preview, {
             signal,
             scope() {

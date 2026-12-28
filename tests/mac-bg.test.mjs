@@ -1231,7 +1231,7 @@ function draftRequest() {
   }
 }
 
-function draftFixture() {
+function draftFixture({ deepDuplicate = false } = {}) {
   const request = draftRequest()
   const clock = makeClock()
   const stop = new AbortController()
@@ -1246,9 +1246,18 @@ function draftFixture() {
     AXValue: '',
     AXNumberOfCharacters: () => field.AXValue.length,
   }
+  const windowChildren = ['draft', 'cb1', 'btn1', 'lbl1', 'pwd1']
+  const extraNodes = { draft: field }
+  if (deepDuplicate) {
+    windowChildren.push('group1')
+    for (let i = 1; i <= 8; i++) {
+      extraNodes['group' + i] = { AXRole: 'AXGroup', AXChildren: [i === 8 ? 'duplicate' : 'group' + (i + 1)] }
+    }
+    extraNodes.duplicate = { ...field }
+  }
   const api = makeFakeMacBgApi({
-    windowChildren: ['draft', 'cb1', 'btn1', 'lbl1', 'pwd1'],
-    extraNodes: { draft: field },
+    windowChildren,
+    extraNodes,
   })
   api.textWritable = () => true
   api.setTextValue = (ref, text) => {
@@ -1354,6 +1363,25 @@ test('workflow preflights every selector and refuses unsafe or stale targets bef
     assert.equal((await fixture.run()).attempts, 0)
     assert.equal(fixture.api.performCalls.length, 0)
   }
+})
+
+test('workflow refuses a truncated tree with an unseen duplicate identifier', async () => {
+  const f = draftFixture({ deepDuplicate: true })
+  assert.equal((await f.run()).attempts, 0)
+  assert.equal(f.field.AXValue, '')
+})
+
+test('workflow refuses a visibility timeout during dispatch revalidation', async () => {
+  const f = draftFixture()
+  const copy = f.api.copyAttribute
+  const sleep = f.context.sleep
+  f.context.sleep = async (...args) => {
+    await sleep(...args)
+    f.api.copyAttribute = (ref, attr) =>
+      ref === 'draft' && attr === 'AXHidden' ? { err: -25204, value: null } : copy(ref, attr)
+  }
+  assert.equal((await f.run()).attempts, 0)
+  assert.equal(f.field.AXValue, '')
 })
 
 test('workflow stops on a field edit, revocation or focus loss between steps', async () => {
