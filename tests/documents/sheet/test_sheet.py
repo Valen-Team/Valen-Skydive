@@ -1781,6 +1781,28 @@ class SheetToolTests(unittest.TestCase):
       self.assertTrue(preview['warnings'])
       self.assertTrue(result['warnings'])
 
+  def test_filter_keeps_style_hint_when_only_a_formula_had_the_evidence(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      d = Path(tmp)
+      raw, src, out = d / 'raw.xlsx', d / 'cached.xlsx', d / 'copy.xlsx'
+      wb = openpyxl.Workbook()
+      for row in [('Item', 'Valor'), ('keep', '1.234'), ('keep', '="1,20"'), ('drop', '2,20')]:
+        wb.active.append(row)
+      wb.save(raw)
+      wb.close()
+      with zipfile.ZipFile(raw) as original, zipfile.ZipFile(src, 'w') as cached:
+        for name in original.namelist():
+          data = original.read(name)
+          if name == 'xl/worksheets/sheet1.xml':
+            data, n = re.subn(rb'<c r="B3"([^>]*)><f>(.*?)</f><v ?/?>(</v>)?', rb'<c r="B3" t="str"><f>\2</f><v>1,20</v>', data)
+            self.assertEqual(n, 1)
+          cached.writestr(name, data)
+      options = {'filters': [{'column': 'Item', 'op': 'eq', 'value': 'keep'}]}
+      preview = sheet.run('filter', [src], out, options)['preview']
+      # Saving drops the calculated "1,20", so the copy alone reads 1.234 as a dot decimal.
+      stats = sheet.run('summarize', [out], None, {'numberStyles': preview['numberStyles']})['preview']['stats']
+      self.assertEqual(stats['Valor']['sum'], 1234)
+
 
 if __name__ == '__main__':
   unittest.main()

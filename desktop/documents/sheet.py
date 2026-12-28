@@ -2226,7 +2226,8 @@ def _op_filter(inputs: list[Path], output: Path | None, options: dict[str, Any])
         comparison_matrix = _merge_cached_formula_values(body_matrix, cached_rows, warnings)
       prepared, logic = _prepare_filters_for_matrix(headers, comparison_matrix, options, min_col=min_col, warnings=warnings)
       matched_rows = [data_start + i for i, row_vals in enumerate(comparison_matrix) if _evaluate_row_filters(row_vals, prepared, logic)]
-      number_styles = _staged_number_styles(headers, comparison_matrix, [comparison_matrix[r - data_start] for r in matched_rows], options, warnings)
+      # Saving drops cached values, so judge the kept evidence by the cells actually written.
+      number_styles = _staged_number_styles(headers, comparison_matrix, [body_matrix[r - data_start] for r in matched_rows], options, warnings)
 
       if target_sheet_name:
         # Non-destructive: keep source sheet untouched, write filtered copy to new sheet.
