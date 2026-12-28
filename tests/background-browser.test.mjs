@@ -1156,3 +1156,16 @@ test('notices stop background navigation without claiming suggested links as res
     assert.deepEqual(loads, [entry])
   }
 })
+
+test('a long run of whitespace does not stall the search request parser', () => {
+  const gap = ' '.repeat(2400)
+  for (const text of ['search' + gap + 'x', 'find docs in' + gap + 'x', 'search' + ' \n'.repeat(1200) + 'x']) {
+    const started = performance.now()
+    parseBackgroundSearchRequest(text)
+    assert.ok(performance.now() - started < 500, 'parser took too long')
+  }
+  assert.deepEqual(
+    parseBackgroundSearchRequest('search    example.com    in    the    background    for    release notes'),
+    parseBackgroundSearchRequest('search example.com in the background for release notes'),
+  )
+})

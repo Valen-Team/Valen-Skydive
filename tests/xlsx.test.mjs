@@ -225,3 +225,19 @@ test('Python 500-row, formula-safety, macro-block, and external-text acceptance 
   assert.ok(existsSync(PY_TEST))
   assert.equal(typeof out, 'string')
 })
+
+test('a CSV cell over the parser limit is a handled document error', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-long-'))
+  try {
+    const source = join(dir, 'long.csv')
+    writeFileSync(source, 'name,value\n' + 'x'.repeat(200_000) + ',1\n')
+    for (const [operation, output] of [['inspect', null], ['sort', join(dir, 'out.csv')]]) {
+      const res = invokeSheet(operation, [source], output, { column: 'name' })
+      assert.equal(res.ok, false)
+      assert.equal(res.error.code, 'INVALID_INPUT')
+    }
+    assert.equal(existsSync(join(dir, 'out.csv')), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -16,6 +16,16 @@ const ENABLED_FILE = 'checkpoint-recovery.enabled'
 // Never inspect or delete unrelated files, even in the dedicated directory.
 const STAGING_NAME = /^\.checkpoint-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
 const activeWrites = new Set()
+
+// The same private-file rules serve other small stores, each in its own directory.
+const CHECKPOINT_FORMAT = {
+  dataFile: CHECKPOINT_FILE,
+  enabledFile: ENABLED_FILE,
+  maxBytes: MAX_SESSION_MEMORY_BYTES,
+  empty: emptySessionMemory,
+  normalize: normalizeSessionMemory,
+  isEmpty: state => !state.checkpoint,
+}
 const ERROR = 'SESSION_MEMORY_STORAGE_UNAVAILABLE'
 const deny = () => { throw Error(ERROR) }
 const sameFile = (a, b) => !!a && !!b && a.ino !== 0n && a.dev === b.dev && a.ino === b.ino
@@ -36,6 +46,7 @@ export function createSessionStore({
   now = Date.now,
   onWarning,
   fs = nodeFs, // deterministic race/ACL failure fixtures
+  format = CHECKPOINT_FORMAT,
 } = {}) {
   if (typeof directory !== 'string' || !isAbsolute(directory) || directory.includes('\0')) deny()
   directory = resolve(directory)
@@ -325,13 +336,15 @@ export function createSessionStore({
     }, true)
   }
 
+  const { dataFile, enabledFile, maxBytes, empty, normalize, isEmpty } = format
+
   function clearCheckpoint() {
     if (activeWrites.has(directoryKey)) deny()
     // Still attempt removal of the canonical checkpoint if cleaning up staging
     // fails. Never claim clear succeeded when a possible residue remains.
     let failed = false
     try { discardInterruptedStaging() } catch { failed = true }
-    try { remove(CHECKPOINT_FILE) } catch { failed = true }
+    try { remove(dataFile) } catch { failed = true }
     if (failed) deny()
     return true
   }
@@ -345,31 +358,31 @@ export function createSessionStore({
       lastLoadStatus = 'uncertain'
       try {
         discardInterruptedStaging()
-        const snapshot = readBounded(CHECKPOINT_FILE, MAX_SESSION_MEMORY_BYTES, true)
+        const snapshot = readBounded(dataFile, maxBytes, true)
         if (!snapshot) {
           lastLoadStatus = 'ok'
-          return emptySessionMemory()
+          return empty()
         }
         const parsed = JSON.parse(snapshot.raw)
-        const checked = normalizeSessionMemory(parsed, { now: now() })
+        const checked = normalize(parsed, { now: now() })
         // Never restore an expired checkpoint. Physically discard empty or
         // expired state on read, only if the verified file is still the same.
         // Corrupt or untrusted data remains unavailable and is never restored.
-        if (!checked.checkpoint) remove(CHECKPOINT_FILE, snapshot.stat)
+        if (isEmpty(checked)) remove(dataFile, snapshot.stat)
         lastLoadStatus = 'ok'
         return checked
       } catch {
         try { onWarning?.(ERROR) } catch {}
-        return emptySessionMemory()
+        return empty()
       }
     },
     save(state) {
       try {
-        const checked = normalizeSessionMemory(state, { now: now() })
-        if (!checked.checkpoint) clearCheckpoint()
+        const checked = normalize(state, { now: now() })
+        if (isEmpty(checked)) clearCheckpoint()
         else {
           discardInterruptedStaging()
-          atomicWrite(CHECKPOINT_FILE, JSON.stringify(checked) + '\n', MAX_SESSION_MEMORY_BYTES)
+          atomicWrite(dataFile, JSON.stringify(checked) + '\n', maxBytes)
         }
         return checked
       } catch {
@@ -380,12 +393,12 @@ export function createSessionStore({
       try { return clearCheckpoint() } catch { deny() }
     },
     isEnabled() {
-      try { return readBounded(ENABLED_FILE, 2) === '1\n' } catch { return false }
+      try { return readBounded(enabledFile, 2) === '1\n' } catch { return false }
     },
     setEnabled(value) {
       try {
-        if (value === true) atomicWrite(ENABLED_FILE, '1\n', 2)
-        else if (value === false) remove(ENABLED_FILE)
+        if (value === true) atomicWrite(enabledFile, '1\n', 2)
+        else if (value === false) remove(enabledFile)
         else deny()
         return value
       } catch {

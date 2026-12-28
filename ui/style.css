@@ -3420,3 +3420,23 @@ footer.studio .shortcuts button {
     row-gap: 6px;
   }
 }
+
+#taskMemoryForm label,
+#taskMemoryForm input,
+#taskMemoryForm textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+#taskMemoryList p,
+#taskMemoryPreviewText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#taskMemoryForm input,
+#taskMemoryForm textarea {
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin: 4px 0 8px;
+}

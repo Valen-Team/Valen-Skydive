@@ -700,6 +700,7 @@ async function modelPlan(host, task, config, memory, signal, { focus, inputHeld,
     },
     config,
     applicationPreferences: task.applicationPreferences?.forRequest,
+    ...(task.attachment && summaryAccess(task.attachment, config)),
     memory: memory.slice(),
     ...(restoredHistory ? { restoredHistory } : {}),
     unchanged: (hash) => before != null && hash === before,
@@ -921,6 +922,24 @@ function buildRecordedStep(a, approvalContext, cfg, host) {
 
 // One owner of the actuator at a time. Every await that can outlive its request
 // is followed by an abort check, even for providers that ignore cancellation.
+// Adapters build a body once and may send it again. checkSummary stops a resend
+// whose body still carries a summary that is no longer allowed.
+function summaryAccess(attachment, config) {
+  let included = false
+  return {
+    savedSummary() {
+      const value = attachment.read(config)
+      included = Boolean(value)
+      return value
+    },
+    checkSummary() {
+      if (included && !attachment.read(config)) {
+        throw Object.assign(Error('附加的摘要已撤销，请求未重新发送'), { code: 'SUMMARY_REVOKED' })
+      }
+    },
+  }
+}
+
 export class Session {
   constructor(
     host,
@@ -950,6 +969,7 @@ export class Session {
     this.config = { ...defaults }
     this.state = { phase: 'idle', text: '', step: 0 }
     this.memory = []
+    this.pendingAttachment = null
     this.lastCompletedTask = null
     this.workflowPatterns = new Map()
     this.seq = 0
@@ -1096,6 +1116,7 @@ export class Session {
       restoredScope: cp.scope, restoredPending: true, sourceCheckpoint: cp,
     }
     if (!this.#memoryPolicyAllowed(task, this.config, { restoring: true })) return false
+    this.detachSummary()
     this.task = task
     this.scroll = null
     this.approval = null
@@ -1211,6 +1232,8 @@ export class Session {
   }
 
   update(phase, text, extra = {}) {
+    // Consent covers one task. A finished or stopped one gives it back.
+    if (phase === 'done' || phase === 'idle' || phase === 'error') this.task?.attachment?.revoke()
     if (phase === 'paused' && this.config.reviseGoal && canReviseTask(this.task) && !this.task.walkthrough)
       extra.canRevise = true
     if (phase === 'paused' && this.task?.goal && extra.runningTaskTitle === undefined)
@@ -1274,6 +1297,24 @@ export class Session {
       this.update(result.ok ? 'done' : 'error', result.message)
     }
     return result
+  }
+
+  // A saved summary chosen by the person, for the next new task only. The
+  // handle decides on every request whether it may still be sent.
+  attachSummary(handle) {
+    this.detachSummary()
+    this.pendingAttachment = handle
+  }
+
+  // The owner of a pending summary dropped it: the next task is an ordinary one.
+  discardAttachment(handle) {
+    if (this.pendingAttachment === handle) this.pendingAttachment = null
+  }
+
+  detachSummary() {
+    this.pendingAttachment?.revoke()
+    this.pendingAttachment = null
+    this.task?.attachment?.revoke()
   }
 
   interrupt(reason = 'cancelled') {
@@ -1372,6 +1413,7 @@ export class Session {
     const store = this.memoryStore
     if (preserveStored) this.memoryStore = null
     try {
+      this.detachSummary()
       this.stop('已重置记忆', 'cancelled')
       this.memory.length = 0
       this.workflowPatterns.clear()
@@ -1412,6 +1454,7 @@ export class Session {
   async observeRegion(observe) {
     if (this.task || this.approval) throw Error('请先停止当前任务')
     if (!this.#invalidateStoredCheckpoint()) throw Error('Could not clear the saved task safely.')
+    this.detachSummary()
     const controller = this.controller = new AbortController()
     const task = this.task = {
       activity: new Activity(), local: true, external: true, observing: true,
@@ -1814,6 +1857,7 @@ export class Session {
 
   submitBackgroundSearch(input, options = {}) {
     const prev = this.task
+    this.detachSummary()
     this.interrupt('superseded')
     if (prev) this.remember(prev, '已被新指令打断')
     const allowLoopbackHttp =
@@ -1831,6 +1875,7 @@ export class Session {
     if (!this.host.isolatedWorkflow) throw Error('当前环境不支持临时隔离工作流')
     if (!this.#invalidateStoredCheckpoint()) throw Error('Could not clear the saved task safely.')
     const prev = this.task
+    this.detachSummary()
     this.interrupt('superseded')
     if (prev) this.remember(prev, '已被新指令打断')
     const controller = (this.controller = new AbortController())
@@ -1989,6 +2034,7 @@ export class Session {
 
   startTutorial(title, reader) {
     if (!this.config.guide || this.task) throw Error('请先结束任务并开启只标注模式')
+    this.detachSummary()
     this.interrupt()
     this.scroll = null
     this.task = {
@@ -2163,6 +2209,14 @@ export class Session {
         return
       }
     }
+    // A correction keeps the attachment of its own task; anything new does not.
+    // A summary still waiting for the next new task stays through a correction.
+    const carried = revisions && this.state.phase !== 'done'
+    const attachment = carried ? prev.attachment : this.pendingAttachment
+    if (!carried) this.pendingAttachment = null
+    // Live and voice preplanning never receive a saved summary.
+    if (live || flow || bgRequest) attachment?.revoke()
+    if (prev?.attachment !== attachment) prev?.attachment?.revoke()
     this.interrupt(revisions ? 'revise' : 'superseded')
     if (prev && !revisions) this.remember(prev, '已被新指令打断')
     const previous = this.scroll
@@ -2212,6 +2266,8 @@ export class Session {
           (options.command && options.command.trim() !== text) || displayGoal || historyLabel ? { memoryExcluded: true } : {}),
       ...(revisions && prev.memoryHadType ? { memoryHadType: true } : {}),
       ...(revisions && prev.skipMemory ? { skipMemory: true } : {}),
+      // Attached text must not come back through recent tasks or a checkpoint.
+      ...(attachment && !live && !flow && { attachment, skipMemory: true }),
       ...(revisions && prev.memoryUncertain ? { memoryUncertain: true } : {}),
       ...(revisions && prev.restoredScope ? { restoredScope: prev.restoredScope, restoredHistory: prev.restoredHistory } : {}),
       progress: createTaskProgress(),
@@ -2334,6 +2390,7 @@ export class Session {
     }
     onAccepted?.()
     const prev = this.task
+    this.detachSummary()
     this.interrupt()
     if (prev) this.remember(prev, '已被新指令打断')
     this.scroll = null
@@ -2367,6 +2424,7 @@ export class Session {
       throw Error('工作流缺少可执行步骤')
     }
     const prev = this.task
+    this.detachSummary()
     this.interrupt('superseded')
     if (prev) this.remember(prev, '已被新指令打断')
     this.scroll = null
@@ -3089,7 +3147,7 @@ export class Session {
         const cleanDone = scrubAxText(a.text, task)
         this.remember(task, cleanDone)
         let canSaveWorkflow = false
-        if (!task.workflow && task.recordedSteps?.length) {
+        if (!task.workflow && !task.attachment && task.recordedSteps?.length) {
           const focusNow = cfg.desktop && !cfg.guide ? this.host.focusToken?.() : undefined
           const appName = focusNow != null ? focusName(this.host, focusNow) : ''
           this.lastCompletedTask = {

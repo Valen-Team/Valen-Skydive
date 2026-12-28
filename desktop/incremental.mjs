@@ -4,6 +4,18 @@ import { quickPlan } from '../src/fast.mjs'
 import { resolveLabel } from './ocr.mjs'
 import { voiceDraft, voiceIntent, voicePreview } from './voice-intent.mjs'
 
+// The plan made while the person is still speaking. It is built field by field
+// so that nothing attached to a task can reach it.
+export function speechDraft({ goal, settings, memory, activity, controls }) {
+  return { goal, config: settings, history: [], rounds: 1, memory, activity, voice: true, controls }
+}
+
+// Stands in for the plan made while speaking when nothing may be planned early:
+// SpeechTurns still needs a draft to hold back a dangling "click" or "then".
+export function gateOnlyDraft() {
+  return { gateOnly: true, cancel() {}, partial() {}, seal() {} }
+}
+
 export function speechRoute(settings, provider) {
   if (!settings.incremental || settings.verifyGoal || settings.mode !== 'vision') return null
   if (provider?.textOnly) return ['primary', 'alternate'].includes(settings.modelSlot) ? 'text' : null

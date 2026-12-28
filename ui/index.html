@@ -660,6 +660,35 @@
         </div>
         <p id="sessionMemoryStatus" role="status" aria-live="polite"></p>
       </div>
+      <details id="taskMemoryBox" hidden>
+        <summary>已保存的摘要</summary>
+        <label class="setting" for="taskMemoryEnabled">启用已保存的摘要<input type="checkbox" id="taskMemoryEnabled" autocomplete="off" aria-describedby="taskMemoryNote"></label>
+        <p id="taskMemoryNote">默认关闭。摘要只保存在本机，直到你删除。只有在你查看并确认后，才会随一个任务发送给所示模型。请勿保存密码或密钥。</p>
+        <ul id="taskMemoryList"></ul>
+        <div id="taskMemoryPreview" role="group" aria-labelledby="taskMemoryPreviewHeading" hidden>
+          <strong id="taskMemoryPreviewHeading">将发送以下内容</strong>
+          <pre id="taskMemoryPreviewText"></pre>
+          <p><span>发送目标</span> <span id="taskMemoryPreviewTo"></span></p>
+          <p id="taskMemoryPreviewCheckpoint">附加后，此任务不会保存恢复检查点，即使之后移除附加也一样。</p>
+          <div class="row">
+            <button id="taskMemoryConfirm" type="button" class="solid">确认附加</button>
+            <button id="taskMemoryCancel" type="button" class="outline">取消</button>
+          </div>
+        </div>
+        <p id="taskMemoryAttached" hidden><span>已附加到下一个任务：</span> <strong id="taskMemoryAttachedTitle"></strong> <button id="taskMemoryDetach" type="button" class="outline">移除附加</button></p>
+        <div id="taskMemoryForm" hidden>
+          <label for="taskMemoryTitle">标题</label>
+          <input id="taskMemoryTitle" type="text" maxlength="120" autocomplete="off">
+          <label for="taskMemorySummary">摘要内容</label>
+          <textarea id="taskMemorySummary" maxlength="800" rows="4"></textarea>
+          <div class="row">
+            <button id="taskMemorySave" type="button" class="outline">保存摘要</button>
+            <button id="taskMemoryCancelEdit" type="button" class="outline" hidden>取消编辑</button>
+          </div>
+        </div>
+        <button id="taskMemoryClear" type="button" class="outline">删除全部摘要</button>
+        <p id="taskMemoryStatus" role="status" aria-live="polite"></p>
+      </details>
       <details id="doctorBox" hidden>
         <summary>环境与权限自检</summary>
         <div id="doctorList"></div>
@@ -919,6 +948,7 @@
       </div>
       </section>
       <div class="disclosure" id="notice" aria-live="polite"></div>
+      <p id="taskMemoryResetNote" class="launchNote" hidden><span>重置记忆不会删除已保存的摘要。</span> <button id="taskMemoryManage" type="button" class="outline">管理已保存的摘要</button></p>
       <div class="between">
         <button id="forget"><i data-icon="reset"></i>重置记忆</button>
         <button class="solid" id="apply">应用</button>

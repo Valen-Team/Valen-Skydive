@@ -566,6 +566,7 @@ export async function requestPlan(
         ...(stream ? { stream: true } : {}),
         ...(omitted.size ? { omit: [...omitted] } : {}),
       }
+      task.checkSummary?.()
       const res = await send(options)
       const remaining = (optionalParams ?? []).filter((p) => !omitted.has(p))
       if (!emitted && !res.ok && (stream || (remaining.length && optionalRetries < 2))) {
