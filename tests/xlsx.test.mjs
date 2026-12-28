@@ -191,3 +191,27 @@ test('Python 500-row, formula-safety, macro-block, and external-text acceptance 
   assert.ok(existsSync(PY_TEST))
   assert.equal(typeof out, 'string')
 })
+
+test('CSV output keeps comma-decimal signed numbers and still neutralizes formulas', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-comma-'))
+  try {
+    const source = join(dir, 'ledger.csv')
+    const numbers = ['-5,50', '-1.234,56', '+3,00', '-5%', '-$3', '-R$ 1.000,00', '-12,5 €']
+    writeFileSync(source, 'conta;saldo\n' + numbers.map((v, i) => `c${i};${v}`).join('\n') + '\n')
+    const sorted = join(dir, 'sorted.csv')
+    assert.equal(invokeSheet('sort', [source], sorted, { column: 'conta', order: 'asc' }).ok, true)
+    assert.equal(readFileSync(sorted, 'utf8'),
+      'conta;saldo\r\n' + numbers.map((v, i) => `c${i};${v}`).join('\r\n') + '\r\n')
+
+    const formulas = ['-1+cmd|\' /C calc\'!A0', '=1+1', '+1+1', '@SUM(A1)', '-(1)', '-A1',
+      '-1,5+A1', '+55 88 99999-0000', '\t=1', '\r=1', '-1.234,56)']
+    const guarded = join(dir, 'guarded.csv')
+    assert.equal(invokeSheet('write', [], guarded, { headers: ['v'], rows: formulas.map((v) => [v]) }).ok, true)
+    const cells = JSON.parse(execFileSync(python, ['-c',
+      "import csv,json,sys; print(json.dumps([r[0] for r in csv.reader(open(sys.argv[1],encoding='utf-8',newline=''))]))",
+      guarded], { env: PY_ENV, encoding: 'utf8' })).slice(1)
+    assert.deepEqual(cells, formulas.map((v) => "'" + v))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

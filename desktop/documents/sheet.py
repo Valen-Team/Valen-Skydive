@@ -136,6 +136,14 @@ CSV_EXTENSIONS = frozenset({'.csv', '.tsv'})
 # External text starting with any of these characters could be parsed by Excel as a formula.
 _FORMULA_TRIGGER_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
 _NUMERIC_LITERAL_RE = re.compile(r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$')
+# Signed amounts such as "-1.234,56", "-5%" or "-R$ 5,00". Only digits, grouping,
+# one currency mark and a percent sign, so there is nothing a spreadsheet could run.
+_SIGNED_AMOUNT_RE = re.compile(
+  r'[+-](?:(?:R\$|US\$|[¥$€£￥]) ?)?'
+  r'(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)'
+  r'(?: ?[%€])?',
+  re.ASCII,
+)
 _CURRENCY_NUM_RE = re.compile(r'^\s*(?:R\$|US\$|[¥$€£￥])?\s*([+-]?(?:[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|[\d.,]*\d))\s*(%|€|USD|CNY|RMB|EUR|元|美元)?\s*$', re.IGNORECASE)
 _THOUSANDS_SPACE_RE = re.compile(r'[ \u00a0\u202f]')
 # Looks like an amount even when it cannot be read, e.g. "-R$ 5" or "1'000".
@@ -465,7 +473,7 @@ def _needs_formula_neutralization(text: str) -> bool:
   first = text[0]
   if first in _FORMULA_TRIGGER_PREFIXES or stripped_left[0] == '=':
     # Real negative/positive numbers like "-12.5" are numbers, not formulas.
-    if _NUMERIC_LITERAL_RE.match(text.strip()):
+    if _NUMERIC_LITERAL_RE.match(text.strip()) or _SIGNED_AMOUNT_RE.fullmatch(text.strip()):
       return False
     return True
   return False
