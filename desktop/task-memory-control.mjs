@@ -29,6 +29,8 @@ export function fullDestination(to, selected) {
 }
 
 const keyOf = to => (to ? JSON.stringify([to.slot, to.model, to.endpoint]) : null)
+const matchesPreview = (item, shown) => item && item.revision === shown.revision &&
+  item.title === shown.title && item.summary === shown.summary
 
 export function createTaskMemoryControl({ session, store, destination, onChange = () => {} }) {
   let grant = null
@@ -49,7 +51,7 @@ export function createTaskMemoryControl({ session, store, destination, onChange 
       if (enabled() && keyOf(destination()) === candidate.to &&
           (!config || keyOf(destination(config)) === candidate.to)) {
         const item = load().items.find(entry => entry.id === candidate.id)
-        if (item?.revision === candidate.revision) return item
+        if (matchesPreview(item, candidate)) return item
       }
     } catch {}
     session.discardAttachment(candidate.handle)
@@ -104,12 +106,12 @@ export function createTaskMemoryControl({ session, store, destination, onChange 
       return status()
     },
     // `shownTo` is the destination the person was looking at when they agreed.
-    attach({ id, revision, shownTo } = {}) {
+    attach({ id, revision, title, summary, shownTo } = {}) {
       if (!enabled()) throw Error('TASK_MEMORY_DISABLED')
       const to = keyOf(destination())
       const item = load().items.find(entry => entry.id === id)
-      if (!to || keyOf(shownTo) !== to || item?.revision !== revision) throw Error('TASK_MEMORY_CHANGED')
-      const candidate = { id, revision, to }
+      const candidate = { id, revision, title, summary, to }
+      if (!to || keyOf(shownTo) !== to || !matchesPreview(item, candidate)) throw Error('TASK_MEMORY_CHANGED')
       candidate.handle = {
         read(config) {
           const current = valid(candidate, config)

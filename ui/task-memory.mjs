@@ -81,7 +81,9 @@ export function installTaskMemory({ call, t, $, manage }) {
     if (previewing) {
       const item = state?.items.find(entry => entry.id === previewing.id)
       const to = state?.destination
-      if (item?.revision !== previewing.revision || !to || destinationText(to) !== destinationText(previewing.shownTo))
+      if (item?.revision !== previewing.revision || item.title !== previewing.title ||
+          item.summary !== previewing.summary || !to || to.slot !== previewing.shownTo.slot ||
+          destinationText(to) !== destinationText(previewing.shownTo))
         previewing = null
     }
     render()
@@ -135,9 +137,9 @@ export function installTaskMemory({ call, t, $, manage }) {
     void run({ action: 'clearAll' }).then(ok => ok && resetForm())
   }
   $('taskMemoryConfirm').onclick = async () => {
-    const { id, revision, shownTo } = previewing
+    const { id, revision, title, summary, shownTo } = previewing
     previewing = null
-    await run({ action: 'attach', id, revision, shownTo })
+    await run({ action: 'attach', id, revision, title, summary, shownTo })
   }
   $('taskMemoryCancel').onclick = () => { previewing = null; render() }
   $('taskMemoryDetach').onclick = () => void run({ action: 'detach' })

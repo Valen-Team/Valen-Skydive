@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Session } from '../src/session.mjs'
@@ -17,7 +17,7 @@ const draft = { title: 'Saved title', summary: 'FIXTURE-SAVED-TEXT' }
 const posix = process.platform !== 'win32'
 
 function rig(t, { root, script = () => [done], memoryStore } = {}) {
-  root ??= mkdtempSync(join(tmpdir(), 'skydive-summaries-'))
+  root ??= mkdtempSync(join(realpathSync(tmpdir()), 'skydive-summaries-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const directory = join(root, 'saved-summaries')
   const current = { ...model }
@@ -37,7 +37,7 @@ function rig(t, { root, script = () => [done], memoryStore } = {}) {
     control.setEnabled(true)
     return control.add(draft).items[0]
   }
-  const attach = item => control.attach({ id: item.id, revision: item.revision, shownTo: control.status().destination })
+  const attach = item => control.attach({ ...item, shownTo: control.status().destination })
   const run = async text => {
     await session.submit(text)
     return sent.at(-1)
@@ -70,8 +70,30 @@ test('saving does not send; attaching sends the exact text to the next new task 
 test('a destination or revision other than the one shown cannot be attached', { skip: !posix }, t => {
   const r = rig(t)
   const item = r.save()
-  assert.throws(() => r.control.attach({ id: item.id, revision: 1, shownTo: { ...model, model: 'other' } }), /CHANGED/)
-  assert.throws(() => r.control.attach({ id: item.id, revision: 2, shownTo: model }), /CHANGED/)
+  assert.throws(() => r.control.attach({ ...item, shownTo: { ...model, model: 'other' } }), /CHANGED/)
+  assert.throws(() => r.attach({ ...item, revision: 2 }), /CHANGED/)
+  assert.throws(() => r.attach({ ...item, title: 'Different title' }), /CHANGED/)
+  assert.throws(() => r.attach({ ...item, summary: 'Different text' }), /CHANGED/)
+  assert.equal(r.control.status().attached, null)
+})
+
+test('a replacement with the same revision cannot reuse consent', { skip: !posix }, async t => {
+  const r = rig(t)
+  const item = r.save()
+  r.attach(item)
+  const file = join(r.directory, 'summaries.json')
+  const state = JSON.parse(readFileSync(file, 'utf8'))
+  state.items[0].summary = 'Other words'
+  writeFileSync(file, JSON.stringify(state))
+  assert.equal((await r.run('Next task')).savedSummary, undefined)
+  assert.equal(r.control.status().attached, null)
+})
+
+test('a failed plan releases its attachment', { skip: !posix }, async t => {
+  const r = rig(t, { script() { throw Error('Planner unavailable') } })
+  r.attach(r.save())
+  await r.run('Example task')
+  assert.equal(r.session.state.phase, 'error')
   assert.equal(r.control.status().attached, null)
 })
 
@@ -91,6 +113,7 @@ for (const [name, invalidate] of Object.entries(invalidations)) {
     const item = r.save()
     r.attach(item)
     invalidate(r, item)
+    assert.equal(r.session.pendingAttachment, null)
     Object.assign(r.current, model)
     const request = await r.run('Next task')
     assert.equal(request.savedSummary, undefined)
@@ -371,6 +394,8 @@ test('revising a paused task keeps a summary waiting for the next one', { skip: 
   await r.run('Revise: inspect the second sample')
   assert.notEqual(r.control.status().attached, null)
   assert.notEqual(r.session.pendingAttachment, null)
+  await r.session.resume()
+  assert.equal(r.sent.at(-1).savedSummary, undefined)
   const next = await r.run('New task: unrelated work')
   assert.equal(next.savedSummary.text, draft.summary)
 })

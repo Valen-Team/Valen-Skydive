@@ -1233,7 +1233,7 @@ export class Session {
 
   update(phase, text, extra = {}) {
     // Consent covers one task. A finished or stopped one gives it back.
-    if (phase === 'done' || phase === 'idle') this.task?.attachment?.revoke()
+    if (phase === 'done' || phase === 'idle' || phase === 'error') this.task?.attachment?.revoke()
     if (phase === 'paused' && this.config.reviseGoal && canReviseTask(this.task) && !this.task.walkthrough)
       extra.canRevise = true
     if (phase === 'paused' && this.task?.goal && extra.runningTaskTitle === undefined)
