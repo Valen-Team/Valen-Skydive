@@ -285,7 +285,7 @@ export function createFollowUpRouter({
       return outcome
     }
 
-    if (!modelClassifier) {
+    if (task.restoredPending || !modelClassifier) {
       recordFinal(key, task, task)
       notifyManual({ utterance: text, reason: 'no-classifier' })
       return { handled: true, choice: 'wait', manual: true, reason: 'no-classifier', source: 'fallback' }

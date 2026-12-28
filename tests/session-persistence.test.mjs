@@ -202,6 +202,21 @@ test('revision does not regain persistent-memory eligibility after typed history
   assert.deepEqual(store.load(), emptySessionMemory())
 })
 
+test('a keyboard correction cannot make a spoken goal eligible for storage', async () => {
+  const store = fixture()
+  const s = new Session({
+    canPersistMemory: () => true,
+    plan({ observe }) { observe({ hash: 'fresh' }); return [mark] },
+    perform() {},
+  }, () => {}, { memoryStore: store, roundsPerCheckpoint: 1, maxRounds: 5 })
+  configure(s)
+  await s.submit('Inspect sample layout', { voice: true })
+  assert.equal(s.state.phase, 'paused')
+  await s.submit('Revise: inspect footer')
+  assert.equal(s.task.memoryExcluded, true)
+  assert.deepEqual(store.load(), emptySessionMemory())
+})
+
 test('six completed tasks leave only the last four in RAM and none on restart', async () => {
   const store = fixture()
   const host = { canPersistMemory: () => true,

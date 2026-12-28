@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Session } from '../src/session.mjs'
+import { createFollowUpRouter } from '../desktop/follow-up-router.mjs'
 import { emptySessionMemory, normalizeSessionMemory, SESSION_MEMORY_TTL_MS } from '../src/session-memory.mjs'
 
 function fixture(t, options = {}) {
@@ -48,6 +49,22 @@ function fixture(t, options = {}) {
     planned() { return observedPlan },
   }
 }
+
+test('the desktop router keeps restored follow-ups local and spoken edits off disk', async t => {
+  const f = fixture(t)
+  const router = createFollowUpRouter({
+    session: f.session,
+    classifyFollowUp() { f.calls.classify++ },
+  })
+  const result = await router.handleUtterance('inspect another fixture', { voice: false })
+  assert.equal(result.manual, true)
+  const spoken = await router.handleUtterance('Actually, inspect the fixture footer', { voice: true })
+  await spoken.work
+  assert.equal(spoken.choice, 'revise')
+  assert.equal(f.calls.save, 0)
+  assert.deepEqual(f.store.load().checkpoint, f.original)
+  passive(f.calls)
+})
 
 function passive(calls) {
   assert.equal(calls.plan, 0)

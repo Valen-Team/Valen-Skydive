@@ -2146,7 +2146,7 @@ export class Session {
         const { awaitingRevision: _awaitingRevision, checkpointStatus: _checkpointStatus, ...state } = this.state
         this.state = state
         if (!this.#validateRestoredCheckpoint(prev)) return
-        const checkpoint = projectCheckpoint(this.#memoryTask({ ...prev, revisions }), {
+        const checkpoint = projectCheckpoint(this.#memoryTask({ ...prev, revisions, voice }), {
           scope: prev.restoredScope, now: prev.sourceCheckpoint.savedAt,
           // The synchronous validation above already checked live policy and
           // re-read the exact source; projection itself does not acquire authority.
@@ -2208,7 +2208,7 @@ export class Session {
       ...(displayGoal ? { displayGoal: String(displayGoal).slice(0, 120) } : {}),
       ...(historyLabel ? { historyLabel: String(historyLabel).slice(0, 120) } : {}),
       revisions,
-      ...((revisions && (prev.memoryExcluded || prev.memoryHadType)) ||
+      ...((revisions && (prev.voice || prev.memoryExcluded || prev.memoryHadType)) ||
           (options.command && options.command.trim() !== text) || displayGoal || historyLabel ? { memoryExcluded: true } : {}),
       ...(revisions && prev.memoryHadType ? { memoryHadType: true } : {}),
       ...(revisions && prev.skipMemory ? { skipMemory: true } : {}),
