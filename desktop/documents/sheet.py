@@ -1851,6 +1851,10 @@ def _excel_a1_range_match(ref: str) -> re.Match[str] | None:
   return match
 
 
+# openpyxl uses float(), which also accepts Excel names such as Inf and NaN.
+_EXCEL_NUMBER = re.compile(r'(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+
+
 def _is_static_workbook_name(ws, name: str) -> bool:
   """Recognize only global names that keep their meaning on another sheet."""
   from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
@@ -1876,12 +1880,12 @@ def _is_static_workbook_name(ws, name: str) -> bool:
   # A numeric literal (including a signed number) is independent of the
   # current sheet and the cell holding the formula.
   if len(tokens) == 2 and tokens[0].type == 'OPERATOR-PREFIX' and tokens[0].value in ('+', '-'):
-    return tokens[1].type == 'OPERAND' and tokens[1].subtype == 'NUMBER'
+    return tokens[1].subtype == 'NUMBER' and bool(_EXCEL_NUMBER.fullmatch(tokens[1].value))
   if len(tokens) != 1 or tokens[0].type != 'OPERAND':
     return False
   token = tokens[0]
   if token.subtype == 'NUMBER':
-    return True
+    return bool(_EXCEL_NUMBER.fullmatch(token.value))
   if token.subtype != 'RANGE' or '!' not in token.value or '[' in token.value or ']' in token.value:
     return False
 
@@ -1941,6 +1945,8 @@ def _relocate_filtered_formula(cell, row_map: dict[int, int], min_col: int, max_
     if token.type == 'FUNC' and token.subtype == 'OPEN':
       if ':' in ref or '$' in ref.rsplit('!', 1)[-1]:
         unsupported(ref)
+    if token.subtype == 'NUMBER' and not _EXCEL_NUMBER.fullmatch(ref):
+      unsupported(ref)
     if token.type != 'OPERAND' or token.subtype != 'RANGE':
       parts.append(ref)
       continue
