@@ -386,17 +386,23 @@ function replaceMixedHotwords(text, mixedHotwords) {
     // For 1-char CJK prefixes, require the literal CJK char (京) so unrelated words (e.g. 精密) are never altered.
     const suffixSyllables = SHORT_ASCII_SYLLABLES[asciiLower]
     if (suffixSyllables) {
-      const cjkPhoneticRe = new RegExp(`([\\u4e00-\\u9fa5]{${cjkChars.length}})([\\u4e00-\\u9fa5])`, 'g')
-      out = out.replace(cjkPhoneticRe, (full, prefix, tailChar) => {
-        if (cjkChars.length === 1) {
-          if (prefix !== cjkPart) return full
-        } else {
-          const pChars = Array.from(prefix)
-          for (let i = 0; i < cjkChars.length; i++) {
-            if (!sharesExactSyllable(cjkPinyin(pChars[i]), cjkSyllables[i])) return full
+      out = out.replace(/[\u4e00-\u9fa5]+/g, (segment) => {
+        let result = ''
+        // A failed candidate must advance by one character, not the entire
+        // name length, or adding an unrelated prefix offsets valid matches.
+        for (let i = 0; i < segment.length;) {
+          const tail = i + cjkChars.length
+          const matchesPrefix = tail < segment.length && (cjkChars.length === 1
+            ? segment[i] === cjkPart
+            : cjkSyllables.every((syllables, k) => sharesExactSyllable(cjkPinyin(segment[i + k]), syllables)))
+          if (matchesPrefix && sharesExactSyllable(cjkPinyin(segment[tail]), suffixSyllables)) {
+            result += hw
+            i = tail + 1
+          } else {
+            result += segment[i++]
           }
         }
-        return sharesExactSyllable(cjkPinyin(tailChar), suffixSyllables) ? hw : full
+        return result
       })
     }
   }
