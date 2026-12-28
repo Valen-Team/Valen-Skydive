@@ -1537,6 +1537,7 @@ test('calendar preview can enter a clock after toggling a reminder off all-day',
   assert.equal(await field('allDay').isChecked(), true)
   await field('allDay').uncheck()
   await page.waitForFunction(() => window.preview.getState().revision >= 2, undefined, { timeout: 5000 })
+  await field('dueTime').waitFor({ timeout: 5000 })
   assert.equal(await field('allDay').isChecked(), false)
   assert.equal(await field('dueTime').count(), 1)
   assert.equal(await button.isDisabled(), true)
