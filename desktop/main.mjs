@@ -22,7 +22,7 @@ import {
   resolveOpenAiRealtimeApiKey,
   submitRealtimeProposal,
 } from './openai-realtime.mjs'
-import { IncrementalPlan, speechDraft, speechRoute, VoiceOnset } from './incremental.mjs'
+import { gateOnlyDraft, IncrementalPlan, speechDraft, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
@@ -797,10 +797,11 @@ async function textScene(signal, task) {
 
 function prepareSpeech(turn) {
   const settings = session.config
-  if (!settings.incremental || session.state.phase === 'paused' || session.pendingAttachment) return
+  if (!settings.incremental || session.state.phase === 'paused') return
   const provider = selectModel(config, settings.modelSlot)
   const route = speechRoute(settings, provider)
   if (!route) return
+  if (session.pendingAttachment) return gateOnlyDraft()
   const memory = session.memory.slice()
   // If another task was just paused, submit() will change the conversation
   // history. Only prelocate in this case, never plan against old history.
@@ -2798,7 +2799,7 @@ const turns = new SpeechTurns({
     const settings = session.config
     if (
       !settings.continuous ||
-      !turn.draft ||
+      !turn.draft || turn.draft.gateOnly ||
       !getSpeechPack(activeSpeechConfig().pack).streaming ||
       (settings.fastDecision && session.task)
     )

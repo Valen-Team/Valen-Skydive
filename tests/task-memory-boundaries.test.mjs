@@ -317,7 +317,7 @@ test('a pending summary keeps the incomplete-speech gate and starts no voice flo
   const submitted = []
   const turns = new SpeechTurns({
     prepare: () => gateOnlyDraft(),
-    preview() {}, takeover() {}, transcript() {}, incomplete() {},
+    preview: { cancel() {}, partial() {}, seal() {} }, timing() {}, takeover() {}, transcript() {}, incomplete() {},
     submit: text => submitted.push(text),
   })
   turns.local('Click Help then', true)

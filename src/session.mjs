@@ -1116,6 +1116,7 @@ export class Session {
       restoredScope: cp.scope, restoredPending: true, sourceCheckpoint: cp,
     }
     if (!this.#memoryPolicyAllowed(task, this.config, { restoring: true })) return false
+    this.detachSummary()
     this.task = task
     this.scroll = null
     this.approval = null
@@ -1305,6 +1306,11 @@ export class Session {
     this.pendingAttachment = handle
   }
 
+  // The owner of a pending summary dropped it: the next task is an ordinary one.
+  discardAttachment(handle) {
+    if (this.pendingAttachment === handle) this.pendingAttachment = null
+  }
+
   detachSummary() {
     this.pendingAttachment?.revoke()
     this.pendingAttachment = null
@@ -1448,6 +1454,7 @@ export class Session {
   async observeRegion(observe) {
     if (this.task || this.approval) throw Error('请先停止当前任务')
     if (!this.#invalidateStoredCheckpoint()) throw Error('Could not clear the saved task safely.')
+    this.detachSummary()
     const controller = this.controller = new AbortController()
     const task = this.task = {
       activity: new Activity(), local: true, external: true, observing: true,
@@ -2203,8 +2210,10 @@ export class Session {
       }
     }
     // A correction keeps the attachment of its own task; anything new does not.
-    const attachment = revisions && this.state.phase !== 'done' ? prev.attachment : this.pendingAttachment
-    this.pendingAttachment = null
+    // A summary still waiting for the next new task stays through a correction.
+    const carried = revisions && this.state.phase !== 'done'
+    const attachment = carried ? prev.attachment : this.pendingAttachment
+    if (!carried) this.pendingAttachment = null
     // Live and voice preplanning never receive a saved summary.
     if (live || flow || bgRequest) attachment?.revoke()
     if (prev?.attachment !== attachment) prev?.attachment?.revoke()

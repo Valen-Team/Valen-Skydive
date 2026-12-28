@@ -52,6 +52,7 @@ export function createTaskMemoryControl({ session, store, destination, onChange 
         if (item?.revision === candidate.revision) return item
       }
     } catch {}
+    session.discardAttachment(candidate.handle)
     grant = null
     onChange()
     return null
@@ -109,7 +110,7 @@ export function createTaskMemoryControl({ session, store, destination, onChange 
       const item = load().items.find(entry => entry.id === id)
       if (!to || keyOf(shownTo) !== to || item?.revision !== revision) throw Error('TASK_MEMORY_CHANGED')
       const candidate = { id, revision, to }
-      session.attachSummary({
+      candidate.handle = {
         read(config) {
           const current = valid(candidate, config)
           return current && { title: current.title, text: current.summary }
@@ -119,7 +120,8 @@ export function createTaskMemoryControl({ session, store, destination, onChange 
           grant = null
           onChange()
         },
-      })
+      }
+      session.attachSummary(candidate.handle)
       grant = candidate
       onChange()
       return status()
