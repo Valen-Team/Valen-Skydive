@@ -204,7 +204,7 @@ test('CSV output keeps comma-decimal signed numbers and still neutralizes formul
       'conta;saldo\r\n' + numbers.map((v, i) => `c${i};${v}`).join('\r\n') + '\r\n')
 
     const formulas = ['-1+cmd|\' /C calc\'!A0', '=1+1', '+1+1', '@SUM(A1)', '-(1)', '-A1',
-      '-1,5+A1', '+55 88 99999-0000', '\t=1', '\r=1', '-1.234,56)']
+      '-1,5+A1', '-R$5', '+US$7', '-R$5%', '-US$7,00', '+55 88 99999-0000', '\t=1', '\r=1', '-1.234,56)']
     const guarded = join(dir, 'guarded.csv')
     assert.equal(invokeSheet('write', [], guarded, { headers: ['v'], rows: formulas.map((v) => [v]) }).ok, true)
     const cells = JSON.parse(execFileSync(python, ['-c',

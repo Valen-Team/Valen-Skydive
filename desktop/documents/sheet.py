@@ -137,9 +137,10 @@ CSV_EXTENSIONS = frozenset({'.csv', '.tsv'})
 _FORMULA_TRIGGER_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
 _NUMERIC_LITERAL_RE = re.compile(r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$')
 # Signed amounts such as "-1.234,56", "-5%" or "-R$ 5,00". Only digits, grouping,
-# one currency mark and a percent sign, so there is nothing a spreadsheet could run.
+# one currency mark and a percent sign. "R$5" and "US$7" are also cell references,
+# so those two marks need the space.
 _SIGNED_AMOUNT_RE = re.compile(
-  r'[+-](?:(?:R\$|US\$|[¥$€£￥]) ?)?'
+  r'[+-](?:(?:R\$|US\$) |[¥$€£￥] ?)?'
   r'(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)'
   r'(?: ?[%€])?',
   re.ASCII,
