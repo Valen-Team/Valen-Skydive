@@ -233,3 +233,27 @@ test('XLSX sorting orders text slash dates together with real date cells', { ski
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('date sorting ignores impossible dates as evidence and does not depend on the time zone', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-xlsx-date-edge-'))
+  try {
+    let n = 0
+    const sort = (values, TZ) => {
+      const source = join(dir, `in-${++n}.csv`)
+      writeFileSync(source, 'due,id\n' + values.map((v, i) => `${v},${i}`).join('\n') + '\n')
+      const out = JSON.parse(execFileSync(python, ['-c', [
+        'import json,sys', `sys.path.insert(0, ${JSON.stringify(join(process.cwd(), 'desktop', 'documents'))})`,
+        'import sheet', 'w=[]', 'v=json.loads(sys.argv[1])', "o=sheet._date_order(v,'due',w)",
+        'print(json.dumps([sorted(v,key=lambda x: sheet._sort_key(x,date_order=o)), len(w)]))',
+      ].join('\n'), JSON.stringify(values)], { env: { ...PY_ENV, ...(TZ && { TZ }) }, encoding: 'utf8' }))
+      return { values: out[0], warned: out[1] > 0 }
+    }
+    const invalid = sort(['01/02/2026', '02/01/2026', '31/02/2026'])
+    assert.equal(invalid.warned, true)
+    assert.deepEqual(invalid.values.slice(0, 2), ['01/02/2026', '02/01/2026'])
+    assert.deepEqual(sort(['31/12/2011', '30/12/2011'], 'Pacific/Apia').values, ['30/12/2011', '31/12/2011'])
+    assert.deepEqual(sort(['13/01/0001', '01/01/0001']).values, ['01/01/0001', '13/01/0001'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

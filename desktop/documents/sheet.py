@@ -984,8 +984,9 @@ def _date_order(values: list[Any], column: str, warnings: list[str]) -> str | No
   parts = [m for m in (_SLASH_DATE_RE.fullmatch(v.strip()) for v in values if isinstance(v, str)) if m]
   if len({m.group(0) for m in parts}) < 2:
     return None
-  day_first = any(int(m.group(1)) > 12 for m in parts)
-  month_first = any(int(m.group(3)) > 12 for m in parts)
+  # A date that is not on the calendar, such as 31/02, proves nothing.
+  day_first = any(int(m.group(1)) > 12 and _slash_date(m.group(0), 'dmy') for m in parts)
+  month_first = any(int(m.group(3)) > 12 and _slash_date(m.group(0), 'mdy') for m in parts)
   if day_first != month_first:
     return 'dmy' if day_first else 'mdy'
   message = f'列 "{column}" 的日期无法确定是日/月还是月/日，已按文本排序，请统一为 YYYY-MM-DD 后重试'
@@ -1014,7 +1015,10 @@ def _sort_key(value: Any, *, descending: bool = False, nulls_last: bool = True, 
 
   value = _slash_date(value, date_order) or value
   if isinstance(value, (datetime, date)):
-    ts = value.timestamp() if isinstance(value, datetime) else datetime(value.year, value.month, value.day).timestamp()
+    # Calendar position, not a timestamp: local time has gaps and a limited year range.
+    ts = value.toordinal()
+    if isinstance(value, datetime):
+      ts += (value.hour * 3600 + value.minute * 60 + value.second + value.microsecond / 1e6) / 86400
     return (0, 0, -ts if descending else ts)
 
   num = _parse_number(value, style)
