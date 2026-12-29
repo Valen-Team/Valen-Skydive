@@ -925,6 +925,33 @@
           <button id="diagnoseMacBgBtn" type="button" class="outline">诊断后台能力</button>
         </div>
         <p id="macBgSummary" class="launchNote" role="status"></p>
+        <div id="macBgWorkflowSection" hidden>
+          <label class="setting" for="macBgWorkflowOptIn">
+            <span class="settingTitle"><span>开发者后台工作流试用</span><em class="expBadge">实验功能</em></span>
+            <input type="checkbox" id="macBgWorkflowOptIn" autocomplete="off" aria-describedby="macBgWorkflowNote">
+          </label>
+          <p id="macBgWorkflowNote" class="launchNote">默认关闭。仅针对一次性 AppKit 表单（org.valenteam.open-skydive.mac-bg-target），复用系统原生确认框，不重试、不回退前台。</p>
+          <div id="macBgWorkflowTrial" class="macBgWorkflowTrial" hidden>
+            <p class="launchNote">目标 Bundle ID：<code>org.valenteam.open-skydive.mac-bg-target</code></p>
+            <div class="macBgWorkflowGrid">
+              <label for="macBgWorkflowPid">目标 PID
+                <input id="macBgWorkflowPid" type="text" inputmode="numeric" autocomplete="off" placeholder="PID">
+              </label>
+              <label for="macBgWorkflowWindowId">窗口 ID
+                <input id="macBgWorkflowWindowId" type="text" inputmode="numeric" autocomplete="off" placeholder="Window ID">
+              </label>
+            </div>
+            <label for="macBgWorkflowText">填入文本（单行，≤200 字符）
+              <input id="macBgWorkflowText" type="text" maxlength="200" autocomplete="off" value="周五计划 🚀">
+            </label>
+            <ol id="macBgWorkflowPreview" class="macBgWorkflowPreview"></ol>
+            <div class="row">
+              <button id="runMacBgWorkflowBtn" type="button" class="outline">预览并请求确认</button>
+              <button id="stopMacBgWorkflowBtn" type="button" class="outline" disabled>停止</button>
+            </div>
+            <p id="macBgWorkflowStatus" class="launchNote" role="status"></p>
+          </div>
+        </div>
       </div>
       <div id="isolatedWorkflowBox" class="settingsSubcard" hidden>
         <div class="between">

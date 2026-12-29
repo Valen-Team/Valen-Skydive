@@ -1,4 +1,11 @@
 import { installTaskMemory } from './task-memory.mjs'
+import {
+  DEFAULT_MAC_BG_FILL_TEXT,
+  createMacWorkflowTrialController,
+  formatMacWorkflowDraftError,
+  formatMacWorkflowOutcome,
+  formatMacWorkflowSteps,
+} from './mac-workflow-trial.mjs'
 import { createRehearsalButton } from './workflow-rehearsal.mjs'
 import { mountWorkflowLibrary } from './workflow-library.mjs'
 import { installStudio } from './studio.mjs'
@@ -210,6 +217,7 @@ let acting,
   companionPreviewUi = null,
   oneShotGuideUi = null,
   micStatusUi = null,
+  macBgWorkflowController = null,
   docToolsUi = null,
   setupJourneyUi = null,
   modelEffortUi = null,
@@ -5408,6 +5416,9 @@ $('stop').onclick = () => {
   if (native && currentKind === 'isolated-workflow') {
     call('isolatedWorkflow', { action: 'stop' }).catch(() => {})
   }
+  if (native && macBgWorkflowController?.getState().running) {
+    macBgWorkflowController.stop()
+  }
   if (qaFillCardUi?.getState?.()) {
     qaFillCardUi.close()
     if (native) call('quickActionCancelPending', { reason: 'stop' }).catch(() => {})
@@ -5706,12 +5717,67 @@ function refreshPrivacyStatus(next) {
   }
 }
 
+function renderMacBgWorkflowTrial(state) {
+  const section = $('macBgWorkflowSection')
+  const toggle = $('macBgWorkflowOptIn')
+  const panel = $('macBgWorkflowTrial')
+  const preview = $('macBgWorkflowPreview')
+  const runBtn = $('runMacBgWorkflowBtn')
+  const stopBtn = $('stopMacBgWorkflowBtn')
+  const status = $('macBgWorkflowStatus')
+  if (!section || !toggle || !panel || !preview || !runBtn || !stopBtn || !status) return
+  section.hidden = !native || !state.supported
+  toggle.checked = state.optedIn
+  panel.hidden = !native || !state.supported || !state.optedIn
+  const steps = formatMacWorkflowSteps(state.draft.text || DEFAULT_MAC_BG_FILL_TEXT, pick)
+  preview.replaceChildren(
+    ...steps.map((line) => {
+      const li = document.createElement('li')
+      li.textContent = line
+      return li
+    }),
+  )
+  runBtn.disabled = state.running || !state.supported || !state.optedIn
+  stopBtn.disabled = !state.running || state.stopRequested
+  if ($('macBgWorkflowPid')) $('macBgWorkflowPid').disabled = state.running
+  if ($('macBgWorkflowWindowId')) $('macBgWorkflowWindowId').disabled = state.running
+  if ($('macBgWorkflowText')) $('macBgWorkflowText').disabled = state.running
+  if (state.running) {
+    status.textContent = state.stopRequested
+      ? pick(
+          'Stopping background workflow…',
+          '正在停止后台工作流……',
+          'Deteniendo el flujo en segundo plano…',
+        )
+      : pick(
+          'Waiting for native confirmation and background run. Return to the foreground app within 10 seconds after Allow.',
+          '等待系统原生确认并执行后台步骤。允许后请在 10 秒内返回原前台应用。',
+          'Esperando confirmación nativa y ejecución en segundo plano. Vuelve a la app en primer plano en 10 segundos tras permitir.',
+        )
+  } else if (state.errorCode) {
+    status.textContent = formatMacWorkflowDraftError(state.errorCode, pick)
+  } else {
+    status.textContent = formatMacWorkflowOutcome(state.lastResult, pick).text
+  }
+}
+
+function ensureMacBgWorkflowController() {
+  if (!macBgWorkflowController) {
+    macBgWorkflowController = createMacWorkflowTrialController({
+      call,
+      onChange: renderMacBgWorkflowTrial,
+    })
+  }
+  return macBgWorkflowController
+}
+
 function refreshMacBackground(data) {
   const box = $('macBackgroundBox')
   const summary = $('macBgSummary')
   if (!box || !summary) return
   if (!native || !data) {
     box.hidden = true
+    ensureMacBgWorkflowController().setSupported(false)
     return
   }
   box.hidden = false
@@ -5726,6 +5792,9 @@ function refreshMacBackground(data) {
         `Compatible${verified ? ' · Controles verificados: ' + verified : ''}.`,
       )
     : reasonText || pick('Not supported on this platform.', '当前平台不支持 macOS 后台辅助操作。', 'No compatible en esta plataforma.')
+  const ctrl = ensureMacBgWorkflowController()
+  ctrl.setSupported(Boolean(data.supported))
+  renderMacBgWorkflowTrial(ctrl.getState())
 }
 
 function refreshIsolatedWorkflow(data) {
@@ -6580,6 +6649,34 @@ function bindBackgroundControls() {
         report(e)
       }
     }
+  }
+  const macWorkflowCtrl = ensureMacBgWorkflowController()
+  if ($('macBgWorkflowOptIn')) {
+    $('macBgWorkflowOptIn').onchange = () => {
+      macWorkflowCtrl.setOptedIn($('macBgWorkflowOptIn').checked)
+    }
+  }
+  for (const [id, key] of [
+    ['macBgWorkflowPid', 'pid'],
+    ['macBgWorkflowWindowId', 'windowId'],
+    ['macBgWorkflowText', 'text'],
+  ]) {
+    if ($(id)) {
+      $(id).oninput = () => macWorkflowCtrl.updateDraft({ [key]: $(id).value })
+    }
+  }
+  if ($('runMacBgWorkflowBtn')) {
+    $('runMacBgWorkflowBtn').onclick = () => {
+      if (!native) return
+      macWorkflowCtrl.start({
+        pid: $('macBgWorkflowPid')?.value ?? '',
+        windowId: $('macBgWorkflowWindowId')?.value ?? '',
+        text: $('macBgWorkflowText')?.value ?? DEFAULT_MAC_BG_FILL_TEXT,
+      })
+    }
+  }
+  if ($('stopMacBgWorkflowBtn')) {
+    $('stopMacBgWorkflowBtn').onclick = () => macWorkflowCtrl.stop()
   }
   $('openIsolatedPractice').onclick = () => openSettingsAt('extensions', $('isolatedActionLimit'))
   for (const [id, workflow] of [['startIsolatedAgenda', 'agenda'], ['startIsolatedQuotes', 'quotes']]) {

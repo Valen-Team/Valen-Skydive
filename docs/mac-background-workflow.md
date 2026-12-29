@@ -27,6 +27,15 @@ const result = await window.sky.call('macBackground', {
 
 Use Stop or call `window.sky.call('macBackground', { action: 'stopWorkflow' })` to cancel. Stopping does not undo completed edits.
 
+## Settings developer trial
+
+On macOS with full-display control and local Accessibility access enabled, **Settings → macOS 后台辅助操作** shows an opt-in (default off) **Developer background workflow trial** card that reuses the same `macBackground` (`workflow` / `stopWorkflow`) IPC API and native confirmation sheet.
+
+1. Launch the disposable AppKit form (`tests/fixtures/mac-bg/launch.mjs` or `SKYDIVE_MAC_WORKFLOW_LIVE=1 node --test tests/mac-background-workflow.test.mjs`) and note its live `pid` and `windowId`. The target bundle identifier is fixed to `org.valenteam.open-skydive.mac-bg-target`.
+2. Toggle **Developer background workflow trial** on, enter `pid`, `windowId`, and optional single-line fill text (up to 200 UTF-16 code units, default `周五计划 🚀`), and review the three-step preview (`fill` → `toggle` → `press` + `verifyId`).
+3. Click **Preview and request approval** (`预览并请求确认`). Approve once in the native confirmation sheet and return to the foreground app within ten seconds. Use **Stop** (`停止`) or the global Stop control to abort before approval or between steps.
+4. Read the status readout: it reports `verified` / `stopped` / `unknown`, verified step count (`completed/3`), dispatched actions (`attempts`), `reason`, and `fallback: none`. Cancelling before approval performs zero writes. Stopping after `fill` prevents `toggle` and `press`. An `unknown` result warns you to inspect the target window and never triggers a retry or foreground fallback.
+
 All controls must exist before the first write. Each step requires a distinct AXIdentifier. A fill accepts an empty writable plain AXTextField and up to 200 UTF-16 code units on one line. A checkbox already in its desired state counts as complete without a press. An optional final button requires an independent AXStaticText value that changes to the expected string. Choose a reversible action and inspect the title before approving. A label change alone cannot establish file persistence.
 
 The runner checks previous effects again before each new action. Accessibility checks and writes are separate calls, so an edit racing the last check can still be overwritten. Use disposable data for experiments. There is no clipboard, global input injection, document write, foreground fallback or action retry.

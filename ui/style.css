@@ -3170,6 +3170,36 @@ body:not(.desktop) #status {
   background: color-mix(in srgb, var(--surface) 92%, var(--line) 8%);
   min-width: 0;
 }
+.macBgWorkflowTrial {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.macBgWorkflowGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.macBgWorkflowTrial label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.macBgWorkflowTrial input[type='text'] {
+  width: 100%;
+  min-width: 0;
+}
+.macBgWorkflowPreview {
+  margin: 2px 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 .extToolbar {
   gap: 6px;
   margin: 4px 0 8px;
