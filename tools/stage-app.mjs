@@ -176,6 +176,7 @@ const sources = {
     'screen-events.mjs',
     'session.mjs',
     'session-memory.mjs',
+    'summary-recall.mjs',
     'task-memory.mjs',
     'shortcuts.mjs',
     'task-progress.mjs',

@@ -1,4 +1,6 @@
 // Settings panel for saved summaries. Saved text is only ever set as textContent.
+import { rankSavedSummaries } from '../src/summary-recall.mjs'
+
 export function installTaskMemory({ call, t, $, manage }) {
   let state = null
   let editing = null
@@ -6,6 +8,7 @@ export function installTaskMemory({ call, t, $, manage }) {
   let confirmingClear = false
   let busy = false
   let failure = ''
+  let searchQuery = ''
   const messages = {
     TASK_MEMORY_INVALID: '无法保存：标题或内容为空、过长，或看起来包含密钥或密码。',
     TASK_MEMORY_FULL: '已达到摘要数量上限，请先删除一项。',
@@ -37,7 +40,18 @@ export function installTaskMemory({ call, t, $, manage }) {
     $('taskMemoryCancelEdit').hidden = !editing
     $('taskMemoryClear').disabled = busy
     $('taskMemoryClear').textContent = t(confirmingClear ? '确认全部删除' : '删除全部摘要')
-    $('taskMemoryList').replaceChildren(...state.items.map(item => {
+    const searchRow = $('taskMemorySearchRow')
+    const searchInput = $('taskMemorySearch')
+    if (searchRow) searchRow.hidden = !state.enabled || !state.items.length
+    if (!state.enabled && searchQuery) {
+      searchQuery = ''
+      if (searchInput) searchInput.value = ''
+    }
+    const activeQuery = searchQuery.trim()
+    const visibleItems = activeQuery
+      ? rankSavedSummaries(state.items, { query: activeQuery, limit: state.items.length }).map(entry => entry.item)
+      : state.items
+    $('taskMemoryList').replaceChildren(...visibleItems.map(item => {
       const row = document.createElement('li')
       const title = document.createElement('strong')
       title.textContent = item.title
@@ -76,7 +90,8 @@ export function installTaskMemory({ call, t, $, manage }) {
     $('taskMemoryAttachedTitle').textContent = attached?.title ?? ''
     $('taskMemoryStatus').textContent = failure ? t(failure)
       : state.warning ? t(messages.TASK_MEMORY_UNAVAILABLE)
-        : state.enabled && !state.destination ? t('当前模型模式不支持附加摘要。') : ''
+        : state.enabled && !state.destination ? t('当前模型模式不支持附加摘要。')
+          : activeQuery && !visibleItems.length ? t('没有匹配的已保存摘要。') : ''
   }
 
   function update(value) {
@@ -120,6 +135,13 @@ export function installTaskMemory({ call, t, $, manage }) {
     render()
   }
 
+  const searchInput = $('taskMemorySearch')
+  if (searchInput) {
+    searchInput.oninput = () => {
+      searchQuery = searchInput.value
+      render()
+    }
+  }
   $('taskMemoryEnabled').onchange = () => {
     previewing = null
     void run({ action: 'setEnabled', enabled: $('taskMemoryEnabled').checked })

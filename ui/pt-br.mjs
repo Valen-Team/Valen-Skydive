@@ -26,6 +26,8 @@ export const ptBR = {
   "The summary or model changed. Review it again before confirming.": "O resumo ou o modelo mudou. Revise de novo antes de confirmar.",
   "The summaries file cannot be read. Delete all to start again.": "Não foi possível ler o arquivo de resumos. Apague tudo para recomeçar.",
   "Title": "Título",
+  "Filter or match summaries": "Filtrar ou combinar resumos",
+  "No matching saved summaries.": "Nenhum resumo salvo corresponde.",
   "Checkpoint recovery is not supported with Valen. Select a supported model before resuming.": "O Valen não oferece recuperação de pontos de retomada. Escolha um modelo compatível antes de retomar.",
   "Checkpoint recovery is not supported with Valen. Select a supported model to save or restore a checkpoint.": "O Valen não oferece recuperação de pontos de retomada. Escolha um modelo compatível para salvar ou restaurar um ponto de retomada.",
   "Current target or privacy authorization is unavailable.": "O alvo atual ou a autorização de privacidade está indisponível.",

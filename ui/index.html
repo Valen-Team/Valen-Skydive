@@ -664,6 +664,10 @@
         <summary>已保存的摘要</summary>
         <label class="setting" for="taskMemoryEnabled">启用已保存的摘要<input type="checkbox" id="taskMemoryEnabled" autocomplete="off" aria-describedby="taskMemoryNote"></label>
         <p id="taskMemoryNote">默认关闭。摘要只保存在本机，直到你删除。只有在你查看并确认后，才会随一个任务发送给所示模型。请勿保存密码或密钥。</p>
+        <div id="taskMemorySearchRow" hidden>
+          <label for="taskMemorySearch">筛选或匹配摘要</label>
+          <input id="taskMemorySearch" type="search" maxlength="120" autocomplete="off">
+        </div>
         <ul id="taskMemoryList"></ul>
         <div id="taskMemoryPreview" role="group" aria-labelledby="taskMemoryPreviewHeading" hidden>
           <strong id="taskMemoryPreviewHeading">将发送以下内容</strong>
