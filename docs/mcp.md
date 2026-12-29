@@ -108,7 +108,7 @@ After either setup method, run `opencode mcp list` from the same project. Look f
 
 | Tool | What it does |
 | --- | --- |
-| `skydive_observe` | Captures the desktop shared area when bridged (`desktop-shared`), the primary display when standalone (`full-screen`), or reads `image_path` / `image_url` (`supplied-image`), returning an MCP image block, optional offline Tesseract OCR labels (`include_ocr: true`), and opt-in acknowledged OCR frame deltas (`frame_delta: true`, `base_frame_ids`; see [standalone-frame-delta.md](standalone-frame-delta.md)). |
+| `skydive_observe` | Captures the desktop shared area when bridged (`desktop-shared`), the primary display when standalone (`full-screen`), or reads `image_path` / `image_url` (`supplied-image`), returning an MCP image block, optional offline Tesseract OCR labels (`include_ocr: true`), and opt-in acknowledged standalone frame deltas (`frame_delta: true`, `base_frame_ids`; additional `frame_delta_scroll: true` for scroll-capable clients with or without OCR; see [protocol / 滚动差分说明](standalone-frame-delta.md)). |
 | `skydive_locate` | Locates any UI element, icon or button by description via **Valen-Decision** `bbox` and returns normalized `0..1000` coordinates `(x, y, width, height)` plus confidence. Set `annotate: true` to circle it on screen when connected to the desktop bridge. |
 | `skydive_decide` | Asks 1–8 typed questions (`predicate`, `choice`, `score`, `bbox`) about the current screen or text in a single forward pass via **Valen-Decision**. |
 | `skydive_annotate` | Draws click-through visual overlays (`mark`, `arrow`, `draw`, `clear`) without clicking or expanding screen sharing. Dry-run when standalone; live on screen when connected to the desktop bridge. |

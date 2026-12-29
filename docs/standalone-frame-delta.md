@@ -33,6 +33,79 @@ desktop actions are proposed, approved, or executed.
   bridge scope restrictions, approvals, guide-only mode, cancellation and
   actual execution checks are unchanged.
 
+## Optional scroll-aware protocol (vertical scrolling logs)
+
+Experimental clients that reconstruct pixels can additionally send
+`frame_delta_scroll: true` with `frame_delta: true`. This is a separate
+opt-in; legacy clients never receive scroll operations. In this mode
+`include_ocr` may be omitted or false. Native capture requests PNG rather
+than JPEG to preserve exact row matches regardless of line height.
+
+Optional `scroll_region: {"x":12,"y":30,"width":900,"height":500}` is a
+hint for where vertical scrolling occurs, in **decoded full-frame pixels**,
+not 0..1000 normalized action coordinates. It does not crop the observation,
+expand sharing, or suppress changes outside the region. Omit it to consider
+the entire captured image. A new hint, OCR language/mode or geometry
+requires a compatible acknowledged base; a missing/invalid base falls back
+to an independent full observation.
+
+An additional `frame_delta.kind = "scroll"` can be returned with
+`baseFrameId`, `move: {source: {x,y,width,height}, x,y}`, and `rects`.
+The outer x/y are the destination top-left, in full-frame pixels. To
+reconstruct:
+
+1. Copy the entire immutable named base.
+2. Copy the rectangular **source pixels from that original base** to the
+   destination x/y. Do not read from an already modified destination (source
+   and destination may overlap).
+3. Apply the PNG patches from the ordered image items to their respective
+   `rects`. Pixels outside these operations retain their base values.
+
+Always apply the move before the patches. A move can have zero patches if
+all remaining pixels were already identical. A full result is independent
+and has no move or base ID. Never acknowledge a frame that could not be
+reconstructed exactly; request another full observation instead.
+
+The matcher considers only bounded integer vertical offsets. Unique row
+fingerprints nominate possible offsets; repeated-row ambiguity and poor
+exact overlap are rejected. The selected move is checked by comparing the
+**entire** reconstructed full bitmap against the current frame with the
+existing exact tile comparator, including new bands, cursor changes and
+pixels outside the hint. Resulting patches cover every differing pixel.
+If the candidate is ambiguous, does not materially reduce dirty area, or
+the exact serialized tool result is no cheaper than a full PNG, it falls
+back to an ordinary delta or full observation. A scroll decision is a
+transport optimization, not proof that content belongs to the same app
+or that an action remains safe; refresh fully before consequential actions.
+
+OCR off returns no OCR field and `ocrMode: "none"`, `scannedPixels: 0`.
+When OCR is on, a scroll result contains a fresh full-image OCR scan and
+`ocrMode: "full"`; it does not reuse or translate old boxes. Ordinary
+non-scroll deltas continue the existing regional OCR policy. This release
+optimizes image transfer, not OCR time for scrolling frames. PNG capture,
+matching and exact patches can cost CPU time; there is no guarantee of a
+latency or model-token saving. The same native standalone-only scope,
+privacy revision, stop, expiration and observation admission guards apply.
+Bridged captures and supplied-image observations remain conventional full
+responses even with these options.
+
+### 中文使用说明
+
+连续终端日志滚动时，如客户端能保存并精确重建画面，可同时传
+`frame_delta: true, frame_delta_scroll: true`，OCR 可按需开关。
+`scroll_region` 可指定滚动区域的完整截图像素坐标（非操作归一化坐标），
+不会裁剪或扩大截图权限；未指定时尝试整幅图。首次/丢失基帧时返回
+完整图，之后只能确认确实已重建的 `base_frame_ids`。
+
+收到 `kind: "scroll"` 时先复制整个基帧，再从**原始不可变基帧**
+复制 `move.source` 矩形到 `move.x,move.y`，最后按 `rects` 顺序
+粘贴 PNG 补丁。移位前后均做精确像素校验，重复行导致歧义、大面积变化、
+几何或范围变化、补丁无收益时自动回退普通差分或完整图。不使用历史 OCR
+坐标猜测；启用 OCR 时滚动帧重新全图识别，关闭 OCR 时零识别。
+仅适用于显式选择的原生 standalone 截图，不影响旧客户端、桌面桥、
+上传图像、共享权限、操作审批及隐私保护。重要操作前仍需完整刷新。
+该方案只降低传输冗余，实际耗时、模型 Token 需独立测量。
+
 ## Local implementation
 
 The server compares decoded RGBA pixels in fixed tiles and merges adjacent
@@ -89,3 +162,19 @@ node tests/ocr-cache.test.mjs
 
 The optional-codec tests skip when Python/Pillow are unavailable. No real
 screenshots, account state, or external-model calls are needed.
+
+### Scroll tests and synthetic native terminal replay
+
+```sh
+node --test tests/scroll-frame-delta.test.mjs tests/scroll-observe-delta.test.mjs
+# Linux: Xvfb, xterm, xdotool, ImageMagick, Python/Pillow and Tesseract
+node tools/benchmark-scroll-delta.mjs
+```
+
+The benchmark starts its own Xvfb and xterm with generated log lines, captures
+both original JPEG and opt-in PNG from that display, and replays the same
+frames for each mode. It measures serialized tool response bytes, replay
+time, capture time, scanned pixels and exact SHA-256 reconstruction checks.
+It never reads the user's terminal or uploads screenshots. It does not
+measure LLM tokens. Windows/macOS PNG capture arguments are unit-tested;
+native replay is Linux-only.
