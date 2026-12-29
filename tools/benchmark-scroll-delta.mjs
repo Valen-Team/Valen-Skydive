@@ -24,7 +24,9 @@ const deadline = async (fn, ms = 8000) => {
 }
 const dir = await mkdtemp(join(tmpdir(), 'skydive-scroll-benchmark-'))
 const control = join(dir,'control'), ack = join(dir,'ack')
+const inset = process.argv.includes('--inset')
 let xvfb, terminal
+const staticWindows=[]
 try {
   // -displayfd lets the server allocate its own unused display. Do not reuse
   // DISPLAY or any pre-existing X server (including an existing test server).
@@ -61,8 +63,23 @@ while True:
     ack.write_text(str(i))
   time.sleep(.02)
 `
+  if(inset){
+    // Fixed chrome, nonuniform sidebars and adjacent terminal windows. These
+    // are intentionally not horizontally scrollable with the target content.
+    const panel = `import sys,time,hashlib
+label,count=sys.argv[1:]
+for j in range(int(count)):
+ print(label+' '+str(j)+' '+hashlib.sha256((label+str(j)).encode()).hexdigest()[:12],flush=True)
+time.sleep(300)
+`
+    for(const [label,geometry,count] of [['LEFT','18x24+6+108','24'],['MENU','94x3+8+8','3'],['RIGHT','20x25+816+110','25']]){
+      const title='Skydive static '+label
+      staticWindows.push(spawn('xterm',['-title',title,'-geometry',geometry,'-fa','DejaVu Sans Mono','-fs','11','-xrm','XTerm*cursorBlink: false','-e','python3','-u','-c',panel,label,count],{env,stdio:'ignore'}))
+      await deadline(async()=> (await isolatedExec('xdotool',['search','--onlyvisible','--name','^'+title+'$'],{timeout:2000})).stdout.trim())
+    }
+  }
   await writeFile(control,'42')
-  terminal = spawn('xterm',['-title','Skydive synthetic terminal','-geometry','84x30+12+12',
+  terminal = spawn('xterm',['-title','Skydive synthetic terminal','-geometry',inset?'66x22+192+116':'84x30+12+12',
     '-fa','DejaVu Sans Mono','-fs','11','-xrm','XTerm*cursorBlink: false',
     '-e','python3','-u','-c',fixture,control,ack],{env,stdio:'ignore'})
   const window = await deadline(async()=> (await isolatedExec('xdotool',['search','--onlyvisible','--name','^Skydive synthetic terminal$'],{timeout:2000})).stdout.trim().split(/\s+/)[0])
@@ -88,9 +105,10 @@ while True:
   terminal.kill()
   const modes=[['full-no-ocr',false,false,false],['full-ocr',false,false,true],
     ['full-png-no-ocr',false,false,false],['full-png-ocr',false,false,true],
-    ['legacy-delta-ocr',true,false,true],['scroll-no-ocr',true,true,false],['scroll-ocr',true,true,true]]
+    ['legacy-delta-ocr',true,false,true],['scroll-no-ocr',true,true,false],['scroll-ocr',true,true,true],
+    ['auto-no-ocr',true,true,false],['auto-ocr',true,true,true]]
   const modeArg=process.argv.find(arg=>arg.startsWith('--mode='))?.slice(7)
-  const selected=modeArg?modes.filter(([label])=>label===modeArg):modes
+  const selected=modeArg?modes.filter(([label])=>modeArg.split(',').includes(label)):modes
   if(!selected.length)throw Error('Unknown benchmark mode '+modeArg)
   const percentile=(values,p)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1]
   const stats=[]
@@ -104,7 +122,7 @@ while True:
         const t=performance.now()
         const response=await server.runTool('skydive_observe',{
           include_ocr:ocr,frame_delta:delta,frame_delta_scroll:scroll,
-          ...(scroll?{scroll_region:region}:{}),...(base?{base_frame_ids:[base]}:{}),
+          ...(scroll&&!label.startsWith('auto-')?{scroll_region:region}:{}),...(base?{base_frame_ids:[base]}:{}),
         })
         const ms=performance.now()-t
         const meta=JSON.parse(response.content.at(-1).text), d=meta.frame_delta
@@ -134,7 +152,7 @@ while True:
         if(scroll&&ocr&&d?.kind==='scroll') assert.equal(d.scannedPixels,target.width*target.height)
         obs.push({kind:d?.kind??'classic-full',wireBytes:Buffer.byteLength(JSON.stringify(response)),ms,
           captureMs:timeline[index][format].ms,scannedPixels:d?.scannedPixels??(ocr?target.width*target.height:0),
-          ocrBoxes:meta.ocr?.length??0})
+          ocrBoxes:meta.ocr?.length??0,...(d?.move?{move:d.move}:{})})
       }
       stats.push({rep,label,observations:obs.length,kinds:Object.fromEntries([...new Set(obs.map(a=>a.kind))].map(k=>[k,obs.filter(a=>a.kind===k).length])),
         wireBytes:obs.reduce((n,o)=>n+o.wireBytes,0),replayMs:obs.reduce((n,o)=>n+o.ms,0),
@@ -142,9 +160,10 @@ while True:
         scannedPixels:obs.reduce((n,o)=>n+o.scannedPixels,0),hashMatches:obs.length,obs})
     }
   }
-  console.log(JSON.stringify({fixture:'isolated Xvfb xterm synthetic log',region,stats},null,2))
+  console.log(JSON.stringify({fixture:inset?'isolated Xvfb inset xterm with static neighboring windows':'isolated Xvfb xterm synthetic log',region,stats},null,2))
 }finally{
   terminal?.kill()
+  for(const child of staticWindows)child.kill()
   xvfb?.kill()
   if(xvfb&&xvfb.exitCode===null)await Promise.race([once(xvfb,'exit'),sleep(1000)]).catch(()=>{})
   await rm(dir,{recursive:true,force:true})

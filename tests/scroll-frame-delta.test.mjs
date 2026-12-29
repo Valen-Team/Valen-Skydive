@@ -105,3 +105,75 @@ test('history sends scroll only for explicit same-scope acknowledged base, respe
   assert.equal(s.observe(next,{scope:'native:2',baseFrameId:full.frameId,scrollAware:true}).kind,'full')
   assert.equal(s.observe(next,{scope:'native:1',baseFrameId:full.frameId,scrollAware:true,forceFull:true}).kind,'full')
 })
+
+test('automatic ROI detects a terminal inset with fixed menus, sidebar and other windows', () => {
+  const old = fixture(frame(704, 528))
+  const viewport = {x: 143, y: 89, width: 417, height: 342}
+  const next = shift(old, -21, viewport)
+  assert.equal(diffScrollFrame(old,next),null)
+  const s = new FrameDeltaSession()
+  const base = s.observe(old,{scope:'native:1',scrollAware:true})
+  const d = s.observe(next,{scope:'native:1',baseFrameId:base.frameId,scrollAware:true})
+  assert.equal(d.kind,'scroll')
+  assert.equal(d.move.y-d.move.source.y,-21)
+  assert.ok(d.move.source.x>=viewport.x && d.move.source.x+d.move.source.width<=viewport.x+viewport.width)
+  assert.ok(d.move.source.y>=viewport.y && d.move.source.y+d.move.source.height<=viewport.y+viewport.height)
+  assert.ok(d.rects.reduce((n,r)=>n+r.width*r.height,0)<viewport.width*viewport.height*.7)
+  reconstruct(old,next,d)
+})
+
+test('automatic ROI reconstructs small nested reverse scroll, cursor edits and multiple regions safely', () => {
+  const old = fixture(frame(880, 640))
+  const roi={x:35,y:133,width:275,height:252}
+  let next=shift(old,27,roi)
+  next.pixels[(215*next.width+152)*4]^=255
+  next.pixels[(25*next.width+780)*4]^=255
+  const s=new FrameDeltaSession({tileSize:32})
+  const base=s.observe(old,{scope:'native:1',scrollAware:true})
+  let d=s.observe(next,{scope:'native:1',baseFrameId:base.frameId,scrollAware:true})
+  assert.equal(d.kind,'scroll')
+  assert.equal(d.move.y-d.move.source.y,27)
+  reconstruct(old,next,d)
+  const other={x:540,y:210,width:296,height:320}
+  next=shift(next,-39,other)
+  d=s.observe(next,{scope:'native:1',baseFrameId:base.frameId,scrollAware:true})
+  if(d.kind==='full') assert.equal(d.move,undefined)
+  else reconstruct(old,next,d)
+})
+
+test('automatic ROI rejects unrelated or ambiguous content, limits huge displacements', () => {
+  const old=fixture(frame(640,480)), s=new FrameDeltaSession()
+  const base=s.observe(old,{scope:'native:1',scrollAware:true})
+  for(const next of [frame(640,480), shift(old,-190,{x:100,y:60,width:400,height:320})]){
+    const d=s.observe(next,{scope:'native:1',baseFrameId:base.frameId,scrollAware:true})
+    assert.notEqual(d.kind,'scroll')
+    if(d.kind==='delta')reconstruct(old,next,d)
+  }
+})
+
+test('automatic ROI excludes repeated local logs, fixed-only cursor changes and changes of geometry', () => {
+ const W=704,H=528, old=fixture(frame(W,H))
+ const roi={x:128,y:64,width:320,height:320}
+ for(let y=roi.y;y<roi.y+roi.height;y++)line(old,y,y%16,roi.x,roi.width)
+ const s=new FrameDeltaSession({tileSize:32})
+ const first=s.observe(old,{scope:'native:1',scrollAware:true})
+ const repetitive=shift(old,-16,roi)
+ let d=s.observe(repetitive,{scope:'native:1',baseFrameId:first.frameId,scrollAware:true})
+ assert.notEqual(d.kind,'scroll');if(d.kind!=='full')reconstruct(old,repetitive,d)
+ const cursor=clone(old);cursor.pixels[(100*W+200)*4]^=255
+ d=s.observe(cursor,{scope:'native:1',baseFrameId:first.frameId,scrollAware:true})
+ assert.equal(d.kind,'delta');reconstruct(old,cursor,d)
+ d=s.observe(frame(W+1,H),{scope:'native:1',baseFrameId:first.frameId,scrollAware:true})
+ assert.equal(d.kind,'full')
+})
+
+test('automatic local inference does not cross frame scopes and explicit ROI remains authoritative',()=>{
+ const old=fixture(frame(704,528)),roi={x:143,y:89,width:417,height:342}, next=shift(old,-21,roi)
+ const s=new FrameDeltaSession()
+ const first=s.observe(old,{scope:'native:1',scrollAware:true})
+ assert.equal(s.observe(next,{scope:'native:masked',baseFrameId:first.frameId,scrollAware:true}).kind,'full')
+ let d=s.observe(next,{scope:'native:1',baseFrameId:first.frameId,scrollAware:true,scrollRegion:{x:0,y:0,width:128,height:528}})
+ assert.notEqual(d.kind,'scroll')
+ d=s.observe(next,{scope:'native:1',baseFrameId:first.frameId,scrollAware:true,scrollRegion:roi})
+ assert.equal(d.kind,'scroll');reconstruct(old,next,d)
+})

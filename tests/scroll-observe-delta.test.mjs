@@ -142,3 +142,36 @@ test('native capture PNG opt-in keeps the same screen target on Linux, macOS and
     }
   }
 })
+
+test('omitted ROI auto-detects inset scroll; explicit ROI mode resets base',{skip:!pillowAvailable},async()=>{
+ const W=704,H=528, old={width:W,height:H,pixels:Buffer.alloc(W*H*4,255)}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const n=((y+13)*2654435761^(x+5)*2246822519)>>>0, at=(y*W+x)*4
+  old.pixels[at]=n&255;old.pixels[at+1]=n>>>8&255;old.pixels[at+2]=n>>>16&255
+ }
+ const current={...old,pixels:Buffer.from(old.pixels)}, roi={x:143,y:89,width:417,height:342}
+ for(let y=roi.y;y<roi.y+roi.height;y++){
+  const at=(y*W+roi.x)*4
+  if(y+21<roi.y+roi.height)old.pixels.copy(current.pixels,at,at+21*W*4,at+21*W*4+roi.width*4)
+  else current.pixels.fill(123,at,at+roi.width*4)
+ }
+ const {server,scans}=serverFor([old,current,current])
+ const a=metadata(await server.runTool('skydive_observe',args(false))).frame_delta
+ const result=await server.runTool('skydive_observe',args(false,[a.frameId]))
+ const d=metadata(result).frame_delta
+ assert.equal(d.kind,'scroll');assert.equal(d.move.y-d.move.source.y,-21)
+ const out=Buffer.from(old.pixels)
+ const {source,x,y}=d.move
+ for(let j=0;j<source.height;j++){
+  const at=((source.y+j)*W+source.x)*4
+  old.pixels.copy(out,((y+j)*W+x)*4,at,at+source.width*4)
+ }
+ for(let i=0;i<d.rects.length;i++){
+  const r=d.rects[i],im=result.content[i],p=await decode('data:'+im.mimeType+';base64,'+im.data)
+  for(let j=0;j<p.height;j++)p.pixels.copy(out,((r.y+j)*W+r.x)*4,j*r.width*4,(j+1)*r.width*4)
+ }
+ assert.deepEqual(out,current.pixels)
+ assert.equal(scans(),0)
+ const switched=metadata(await server.runTool('skydive_observe',{...args(false,[d.frameId]),scroll_region:roi})).frame_delta
+ assert.equal(switched.kind,'full')
+})

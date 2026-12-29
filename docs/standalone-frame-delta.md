@@ -44,8 +44,9 @@ than JPEG to preserve exact row matches regardless of line height.
 Optional `scroll_region: {"x":12,"y":30,"width":900,"height":500}` is a
 hint for where vertical scrolling occurs, in **decoded full-frame pixels**,
 not 0..1000 normalized action coordinates. It does not crop the observation,
-expand sharing, or suppress changes outside the region. Omit it to consider
-the entire captured image. A new hint, OCR language/mode or geometry
+expand sharing, or suppress changes outside the region. Omit it for automatic
+scroll-region inference. Switching between automatic and explicit hints,
+a new hint, OCR language/mode or geometry
 requires a compatible acknowledged base; a missing/invalid base falls back
 to an independent full observation.
 
@@ -65,6 +66,20 @@ Always apply the move before the patches. A move can have zero patches if
 all remaining pixels were already identical. A full result is independent
 and has no move or base ID. Never acknowledge a frame that could not be
 reconstructed exactly; request another full observation instead.
+
+Automatic mode first attempts the whole-image matcher. If that fails, it
+nominates localized scroll regions using adjacent 64-pixel column bands with
+consistent unique row displacement and overlapping vertical support. A
+candidate must span at least 128×64 pixels; exact narrow-strip checks may
+extend the candidate across changing text columns, not merely static blank
+space. The hint is inferred solely from screenshot pixels, not OCR, an
+accessibility tree or an app/window ID. It may cover only the changing
+part of a terminal viewport; remaining pixels are handled by exact patches.
+Multiple independently moving regions, repetitive logs, small viewports
+or complicated overlays may fall back. Local inference is bounded to 4 Mi
+pixels, at most three localized candidates per base, two acknowledged bases
+per observation, and is skipped for small ordinary deltas. Explicit hints
+retain their existing matching limits and are never overridden.
 
 The matcher considers only bounded integer vertical offsets. Unique row
 fingerprints nominate possible offsets; repeated-row ambiguity and poor
@@ -94,7 +109,11 @@ responses even with these options.
 连续终端日志滚动时，如客户端能保存并精确重建画面，可同时传
 `frame_delta: true, frame_delta_scroll: true`，OCR 可按需开关。
 `scroll_region` 可指定滚动区域的完整截图像素坐标（非操作归一化坐标），
-不会裁剪或扩大截图权限；未指定时尝试整幅图。首次/丢失基帧时返回
+不会裁剪或扩大截图权限；未指定时先尝试整图匹配，不成功再从
+连续64像素列带推断局部滚动区域，按候选一致性、边缘变化及精确像素校验
+筛选。不会依赖OCR或窗口身份；仅推断变化区域，不保证找出完整窗口边界。
+自动推断限制4 Mi像素、每基帧最多3个局部候选、每次观察最多2个确认基帧，
+小变化跳过；无法确认或无收益自动回退。首次/丢失基帧时返回
 完整图，之后只能确认确实已重建的 `base_frame_ids`。
 
 收到 `kind: "scroll"` 时先复制整个基帧，再从**原始不可变基帧**
@@ -169,12 +188,53 @@ screenshots, account state, or external-model calls are needed.
 node --test tests/scroll-frame-delta.test.mjs tests/scroll-observe-delta.test.mjs
 # Linux: Xvfb, xterm, xdotool, ImageMagick, Python/Pillow and Tesseract
 node tools/benchmark-scroll-delta.mjs
+node tools/benchmark-scroll-delta.mjs --inset
 ```
 
-The benchmark starts its own Xvfb and xterm with generated log lines, captures
+The benchmark starts its own Xvfb and xterm with generated log lines (`--inset`
+adds static menu and neighboring windows), captures
 both original JPEG and opt-in PNG from that display, and replays the same
 frames for each mode. It measures serialized tool response bytes, replay
 time, capture time, scanned pixels and exact SHA-256 reconstruction checks.
 It never reads the user's terminal or uploads screenshots. It does not
 measure LLM tokens. Windows/macOS PNG capture arguments are unit-tested;
 native replay is Linux-only.
+
+For repeatable CPU/RSS profiling without native capture or OCR, run each
+mode in a fresh process (30 measured iterations after warmup, p50/p95,
+CPU milliseconds/iteration, peak process RSS including Node and image
+buffers):
+
+```sh
+node --expose-gc tools/benchmark-auto-scroll-algorithm.mjs auto scroll 1920 1080
+node --expose-gc tools/benchmark-auto-scroll-algorithm.mjs explicit scroll 1920 1080
+node --expose-gc tools/benchmark-auto-scroll-algorithm.mjs normal scroll 1920 1080
+```
+
+Other deterministic scenarios are `unchanged`, `cursor`, `partial`,
+`ambiguous` and `occlusion`. Process RSS is not an incremental allocation
+measurement; GC and concurrent activity affect timings and memory.
+
+Optional model-side experiment (**uses your own explicitly authorized
+Codex CLI/model quota; not part of the default tests/build, and sends only
+generated fixture images**):
+
+```sh
+fixture=$(mktemp -d)
+python3 tools/scroll-model-eval/generate.py "$fixture"
+node tools/scroll-model-eval/prepare.mjs "$fixture"
+python3 tools/scroll-model-eval/eval.py "$fixture" YOUR_AVAILABLE_MODEL
+```
+
+The fixture generates a fixed surrounding UI and terminal logs, then one
+upward and one downward scroll with changed error lines and cursor location.
+Preparation verifies pixel reconstruction and writes full/ordinary/scroll
+patch images. Each arm uses the same base, model and scored questions; the
+model receives image(s) and ordered rectangle/move metadata, and no tool
+use is allowed in a valid trial. The one-turn arm supplies the base and
+current update together; server-side system-prefix caching can still occur.
+The CLI reports aggregate input/output/cached input tokens for the turn,
+including its context, not image-only tokens or billing cost. Sample results
+cannot establish general model accuracy or model-token reduction. Generated
+images and raw CLI logs are local to the fixture directory; don't publish
+local account/session details from those logs.

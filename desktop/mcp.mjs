@@ -336,7 +336,7 @@ export const TOOLS = [
         scroll_region: { type: 'object', additionalProperties: false, required: ['x','y','width','height'], properties: {
           x: {type:'integer',minimum:0}, y: {type:'integer',minimum:0},
           width: {type:'integer',minimum:1}, height: {type:'integer',minimum:1},
-        }, description: 'Optional vertical-scroll hint in full captured image pixels, not normalized coordinates. Other pixels are still compared; this does not change capture scope.' },
+        }, description: 'Optional vertical-scroll hint in full captured image pixels, not normalized coordinates. Omit for conservative automatic scroll-region inference. Other pixels are still compared; this does not change capture scope.' },
         base_frame_ids: { type: 'array', maxItems: 100, items: { type: 'string' }, description: 'Previously received frame IDs whose full screen state you still know (including applied patches). Omit for full refresh after context loss; never guess IDs.' },
         ocr_lang: { type: 'string', description: 'Tesseract language code (e.g. eng or eng+chi_sim).' },
         image_path: { type: 'string', description: 'Optional local image file path instead of capturing screen.' },
@@ -617,9 +617,9 @@ export function createMcpServer({
     // region, codec opt-in or share scope.
     const frame = await deltaCodec.decode(dataUrl, signal)
     const scrollAware = args.frame_delta_scroll === true
-    const scrollRegion = scrollAware ? validateScrollRegion(args.scroll_region, frame) : undefined
+    const scrollRegion = scrollAware && args.scroll_region !== undefined ? validateScrollRegion(args.scroll_region, frame) : undefined
     const scope = 'standalone:' + (args.include_ocr ? ocrLang : 'no-ocr') +
-      (scrollAware ? ':scroll:' + [scrollRegion.x,scrollRegion.y,scrollRegion.width,scrollRegion.height].join(',') : '')
+      (scrollAware ? ':scroll:' + (scrollRegion ? [scrollRegion.x,scrollRegion.y,scrollRegion.width,scrollRegion.height].join(',') : 'auto') : '')
     if (epoch !== observationEpoch) throw Error('Observation context changed')
     const now = Date.now()
     for (const [id, entry] of ocrHistory) if (now-entry.time>120000) ocrHistory.delete(id)
