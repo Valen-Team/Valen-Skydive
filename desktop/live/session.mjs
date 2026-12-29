@@ -5,7 +5,14 @@ import { localControl } from '../voice-intent.mjs'
 import { questionKind } from '../../src/paused-questions.mjs'
 import { visibleOnly } from '../../src/actions.mjs'
 import { LiveFollowUpGuard } from './follow-up.mjs'
-import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ENDPOINT, normalizeGeminiLiveModel } from './providers/gemini.mjs'
+import {
+  DEFAULT_GEMINI_LIVE_MODEL,
+  GEMINI_LIVE_ENDPOINT,
+  GEMINI_LIVE_INTERACTIONS_ENDPOINT,
+  isGeminiLiveDuplexModel,
+  normalizeGeminiLiveModel,
+} from './providers/gemini.mjs'
+import { GeminiLiveDuplex } from './providers/gemini-duplex.mjs'
 import {
   LIVE_SYSTEM_POLICY,
   LIVE_TOOL_NAME,
@@ -109,14 +116,24 @@ export class LiveSession {
     } = {},
     handlers = {},
   ) {
+    const explicitEndpoint = endpoint
+    const normalizedModel = protocol ? model : normalizeGeminiLiveModel(model)
+    const resolvedProtocol =
+      protocol || (isGeminiLiveDuplexModel(normalizedModel) ? new GeminiLiveDuplex({ model: normalizedModel }) : undefined)
     const key = typeof apiKey === 'string' ? apiKey.trim() : ''
-    this.name = protocol?.name || defaultName
+    this.name = resolvedProtocol?.name || defaultName
     if (!key) throw Error(this.name + ' 需要先配置 API 密钥')
     if (typeof Socket !== 'function') throw Error('当前运行环境不支持原生 WebSocket')
-    this.protocol = protocol
+    this.protocol = resolvedProtocol
     this.#apiKey = key
-    this.model = protocol ? model : normalizeGeminiLiveModel(model)
-    this.endpoint = String(endpoint || GEMINI_LIVE_ENDPOINT)
+    this.model = normalizedModel
+    const defaultEndpoint =
+      resolvedProtocol instanceof GeminiLiveDuplex ? GEMINI_LIVE_INTERACTIONS_ENDPOINT : GEMINI_LIVE_ENDPOINT
+    this.endpoint = String(
+      explicitEndpoint && (explicitEndpoint !== GEMINI_LIVE_ENDPOINT || !(resolvedProtocol instanceof GeminiLiveDuplex))
+        ? explicitEndpoint
+        : defaultEndpoint,
+    )
     this.frameIntervalMs = frameIntervalMs
     this.maxFrameAgeMs = maxFrameAgeMs
     this.startTimeoutMs = startTimeoutMs
@@ -124,7 +141,7 @@ export class LiveSession {
     this.tagFrame = tagFrame
     this.Socket = Socket
     this.handlers = handlers
-    this.liveGoal = protocol ? null : new LiveGoal()
+    this.liveGoal = !resolvedProtocol || resolvedProtocol.usesLiveGoal ? new LiveGoal() : null
 
     this.sessionId = ''
     this.turnSeq = 0
@@ -159,6 +176,7 @@ export class LiveSession {
 
   #apiKey
   #followUp
+  #prepareAbort = null
   #awaitingSharedSpeech = false
   #lastClick = null
   #lastVerifiedClick
@@ -193,7 +211,7 @@ export class LiveSession {
   }
 
   async continuePaused(options) {
-    if (this.protocol) {
+    if (this.protocol && !this.protocol.usesLiveGoal) {
       const paused = this.protocol.pausedState?.()
       if (!this.ready || !this.screenSharing || !paused || this.pendingCalls.size)
         throw Error('没有可继续的暂停任务')
@@ -202,6 +220,9 @@ export class LiveSession {
       if (!revision && !paused.goal) throw Error('请重新说明目标')
       await this.protocol.submit(revision || 'Continue')
     } else {
+      if (this.protocol?.supportsTextTurn === false) {
+        throw Error('Gemini Live Duplex 请直接通过语音继续，不支持会话中文本续接')
+      }
       await this.liveGoal.continueFromPanel(this, options, (text) => {
         if (!this.#sendJson({ realtimeInput: { text } })) return false
         this.#followUp = new LiveFollowUpGuard()
@@ -271,8 +292,8 @@ export class LiveSession {
     this.ready = false
     this.state = 'connecting'
     this.sessionId = 'live-' + randomUUID().slice(0, 12)
-    // Qwen manages its own recording and request boundaries.
-    this.#followUp = this.protocol ? null : new LiveFollowUpGuard()
+    // Qwen manages its own recording and request boundaries; Gemini Live & Duplex use LiveFollowUpGuard.
+    this.#followUp = !this.protocol || this.protocol.usesLiveGoal ? new LiveFollowUpGuard() : null
     this.#awaitingSharedSpeech = false
     this.#lastVerifiedClick = undefined
     this.#speechStart = null
@@ -296,14 +317,11 @@ export class LiveSession {
 
     const deferred = (this.readyDeferred = Promise.withResolvers())
     const sessionId = this.sessionId
-    const socket = (this.socket = new this.Socket(this.endpoint, {
-      headers: this.protocol?.headers(this.#apiKey) ?? { 'x-goog-api-key': this.#apiKey },
-    }))
-
     this.protocol?.bind(
       this,
       (event) => this.#write(event),
       (reason) => this.#handleDisconnect(reason, true),
+      (event) => this.#writeFinal(event),
     )
     this.startTimer = setTimeout(() => {
       if (this.sessionId === sessionId && !this.ready && !this.closed) {
@@ -311,6 +329,39 @@ export class LiveSession {
       }
     }, this.startTimeoutMs)
     this.startTimer.unref?.()
+
+    if (typeof this.protocol?.prepare === 'function') {
+      const prepareAbort = (this.#prepareAbort = new AbortController())
+      try {
+        await this.protocol.prepare({
+          apiKey: this.#apiKey,
+          endpoint: this.endpoint,
+          systemInstruction:
+            LIVE_SYSTEM_POLICY + (this.protocol.usesLiveGoal ? CONTINUATION_POLICY : ''),
+          tools: liveToolDeclarations({ blocking: false }),
+          inputSampleRate: LIVE_INPUT_SAMPLE_RATE,
+          signal: prepareAbort.signal,
+        })
+      } catch (err) {
+        if (this.#prepareAbort === prepareAbort) this.#prepareAbort = null
+        if (!this.closed && this.sessionId === sessionId) {
+          this.#handleDisconnect(err?.message || this.name + ' 创建会话失败', true)
+        }
+        return deferred.promise
+      }
+      if (this.#prepareAbort === prepareAbort) this.#prepareAbort = null
+      if (this.closed || this.sessionId !== sessionId) return deferred.promise
+    }
+
+    this.#attachNewSocket(sessionId)
+
+    return deferred.promise
+  }
+
+  #attachNewSocket(sessionId) {
+    const socket = (this.socket = new this.Socket(this.endpoint, {
+      headers: this.protocol?.headers(this.#apiKey) ?? { 'x-goog-api-key': this.#apiKey },
+    }))
 
     const onOpen = () => {
       if (this.socket !== socket || this.closed) return
@@ -325,8 +376,16 @@ export class LiveSession {
           }),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: { parts: [{ text: LIVE_SYSTEM_POLICY + (this.protocol ? '' : CONTINUATION_POLICY) +
-            (this.#geminiLive1 ? GEMINI_SELECTION_POLICY : '') }] },
+          systemInstruction: {
+            parts: [
+              {
+                text:
+                  LIVE_SYSTEM_POLICY +
+                  (!this.protocol || this.protocol.usesLiveGoal ? CONTINUATION_POLICY : '') +
+                  (this.#geminiLive1 ? GEMINI_SELECTION_POLICY : ''),
+              },
+            ],
+          },
           // Gemini Live 1 defaults to asynchronous calls. Wait for the review result
           // before ending the turn that authorizes this desktop interaction.
           tools: liveToolDeclarations({ blocking: this.#geminiLive1 }),
@@ -341,7 +400,18 @@ export class LiveSession {
         const text = await decodeMessageData(payload)
         if (this.socket !== socket || this.closed) return
         const parsed = JSON.parse(text)
-        this.#handleServerEvent(this.protocol ? this.protocol.receive(parsed) : parsed, sessionId)
+        if (typeof this.protocol?.receiveMany === 'function') {
+          for (const mapped of this.protocol.receiveMany(parsed)) {
+            if (this.socket !== socket || this.closed) break
+            if (mapped?.reconnectRequired) {
+              this.#swapSocket(sessionId)
+              break
+            }
+            this.#handleServerEvent(mapped, sessionId)
+          }
+        } else {
+          this.#handleServerEvent(this.protocol ? this.protocol.receive(parsed) : parsed, sessionId)
+        }
       } catch {
         if (this.socket === socket && !this.closed) {
           this.#handleDisconnect(this.name + ' 返回了无效消息', true)
@@ -365,8 +435,24 @@ export class LiveSession {
       attachSocketListener(socket, 'error', onError),
       attachSocketListener(socket, 'close', onClose),
     ]
+  }
 
-    return deferred.promise
+  #swapSocket(sessionId) {
+    if (this.closed || this.sessionId !== sessionId) return
+    for (const off of this.unbindSocket) {
+      try {
+        off()
+      } catch {}
+    }
+    this.unbindSocket = []
+    const prev = this.socket
+    this.socket = null
+    if (prev) {
+      try {
+        if (prev.readyState === 0 || prev.readyState === 1) prev.close()
+      } catch {}
+    }
+    this.#attachNewSocket(sessionId)
   }
 
   async reconnect() {
@@ -381,6 +467,16 @@ export class LiveSession {
 
   #write(payload) {
     if (this.closed || !this.socket || this.socket.readyState !== 1) return false
+    try {
+      this.socket.send(JSON.stringify(payload))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  #writeFinal(payload) {
+    if (!this.socket || this.socket.readyState !== 1) return false
     try {
       this.socket.send(JSON.stringify(payload))
       return true
@@ -447,8 +543,12 @@ export class LiveSession {
     }
     // Qwen can be waiting for a fresh frame between calls with no request in flight.
     // Keep listening for interruptions, but never interrupt the user's own recording.
+    // For native full-duplex models (Gemini Live Duplex 1), avoid hard-cutting spoken
+    // playback on client-side VAD so natural backchannels and smooth barge-in work;
+    // still interrupt pending desktop action proposals immediately.
     const awaitingResponse = this.protocol?.busy && !this.protocol.recording
-    const canInterrupt = this.autoBargeIn && (this.speaking || this.pendingCalls.size > 0 || awaitingResponse)
+    const speakingInterruptible = !this.protocol?.nativeDuplex && this.speaking
+    const canInterrupt = this.autoBargeIn && (speakingInterruptible || this.pendingCalls.size > 0 || awaitingResponse)
     const awaitingSpeech = this.screenSharing && this.#awaitingSharedSpeech
     if (canInterrupt || this.liveGoal?.paused || awaitingSpeech) {
       let sum = 0
@@ -1270,6 +1370,10 @@ export class LiveSession {
   }
 
   #cleanupSocket() {
+    if (this.#prepareAbort) {
+      this.#prepareAbort.abort()
+      this.#prepareAbort = null
+    }
     this.protocol?.dispose()
     clearTimeout(this.startTimer)
     this.startTimer = null

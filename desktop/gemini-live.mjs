@@ -2,6 +2,7 @@
 export * from './live/session.mjs'
 export { LiveSession as GeminiLiveSession } from './live/session.mjs'
 export * from './live/providers/gemini.mjs'
+export * from './live/providers/gemini-duplex.mjs'
 export {
   LIVE_TOOL_NAME,
   isSingleLiveInteraction,

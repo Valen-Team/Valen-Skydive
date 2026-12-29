@@ -161,7 +161,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 | **ChatGPT / Codex account** | Official Codex CLI login (isolated `HOME`) | Selected screenshots and task context via your ChatGPT/Codex quota in a read-only session. |
 | **OpenAI · DeepSeek · Gemini · Claude · OpenRouter · NVIDIA NIM · Custom** | API key (optional OS-encrypted storage) | Selected screenshots, instructions, and recent actions sent only to the provider you chose. |
 | **Dual brain (Valen 4B)** | Optional toggle in Execution mode | Unmarked screenshots and transcripts sent to hosted `Valen 4B` (or your `VALEN_API_URL`). |
-| **Live Voice (Gemini Live · OpenAI Realtime · Qwen Live)** | Off by default (**Settings → Live Voice**) | Streams mic audio to the chosen voice engine; screen sharing requires a separate opt-in. |
+| **Live Voice (Gemini Live · Gemini Live Duplex · OpenAI Realtime · Qwen Live)** | Off by default (**Settings → Live Voice**) | Streams mic audio to the chosen voice engine; screen sharing requires a separate opt-in. |
 
 Cropping limits screenshots and pointer targets; check keyboard focus before approving text. Guides: [Model setup](docs/getting-started.md#model-setup) · [Qwen Live setup](docs/getting-started.md#qwen-live) · [Data flow matrix](docs/getting-started.md#source-capabilities) · [Privacy policy](https://valen-team.github.io/open-skydive/start/models-and-privacy/#privacy-policy) · [`.env.example`](.env.example)
 

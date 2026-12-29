@@ -149,8 +149,9 @@ Whisper 语音包也支持在离线识别语言中选择葡萄牙语（`Portugu�
 ### Gemini Live 与 OpenAI Realtime（默认关闭）
 
 1. **Gemini Live（v0.6.2+）：** 配置 `GEMINI_API_KEY`（默认 `GEMINI_LIVE_MODEL=gemini-live-1`）。打开 **实时语音**，阅读数据共享说明，点 **连接**。麦克风音频将持续发往 Google，可能产生费用。纯语音模式不发送画面，也不能操作桌面。
-2. **OpenAI Realtime（v0.6.4）：** 需配置官方 `OPENAI_API_KEY`（不支持代理网关或 ChatGPT 订阅登录；可选 `OPENAI_REALTIME_MODEL=gpt-realtime`、`OPENAI_REALTIME_VOICE=alloy`）。确认数据共享说明后直连 `wss://api.openai.com/v1/realtime`，通过 `AudioCoordinator` 与本机麦克风、PTT 和离线播报严格互斥。
-3. 如需共享画面，先开启桌面视觉或只标注模式，核对显示器或选区，再单独授权 **共享选区画面（允许受控桌面动作）**。只标注模式禁止输入。控制模式下的操作仍需经过会话核验，并遵守当前审批和双脑设置。点 **断开连接** 结束连接。
+2. **Gemini Live Duplex：** 复用同一个 `GEMINI_API_KEY`，通过 Google `v1beta` Live Interactions API 连接全双工模型 `gemini-live-duplex-1`（可在 **设置 → 实时语音 → Gemini Live Duplex** 直接选择，或设置 `GEMINI_LIVE_MODEL=gemini-live-duplex-1`；可选 `GEMINI_LIVE_THINKING_LEVEL=low|medium|high`）。适合自然重叠对话、随时插话和 1 FPS 屏幕协作/只标注引导；需要严格多步桌面控制时仍推荐使用 `gemini-live-1`。
+3. **OpenAI Realtime（v0.6.4）：** 需配置官方 `OPENAI_API_KEY`（不支持代理网关或 ChatGPT 订阅登录；可选 `OPENAI_REALTIME_MODEL=gpt-realtime`、`OPENAI_REALTIME_VOICE=alloy`）。确认数据共享说明后直连 `wss://api.openai.com/v1/realtime`，通过 `AudioCoordinator` 与本机麦克风、PTT 和离线播报严格互斥。
+4. 如需共享画面，先开启桌面视觉或只标注模式，核对显示器或选区，再单独授权 **共享选区画面（允许受控桌面动作）**。只标注模式禁止输入。控制模式下的操作仍需经过会话核验，并遵守当前审批和双脑设置。点 **断开连接** 结束连接。
 
 <a id="qwen-live"></a>
 

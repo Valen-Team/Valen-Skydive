@@ -115,6 +115,7 @@ export function loadConfig(file, env = process.env) {
   } catch {
     geminiLiveModel = null
   }
+  const geminiLiveThinkingLevel = opts.GEMINI_LIVE_THINKING_LEVEL?.trim() || ''
   const customChat = Boolean(opts.CHAT_BASE_URL?.trim())
   const openrouterKey = opts.OPENROUTER_API_KEY?.trim() || ''
   const chatBase = customChat
@@ -160,6 +161,7 @@ export function loadConfig(file, env = process.env) {
     deepseekKey: opts.DEEPSEEK_API_KEY?.trim(),
     geminiKey,
     geminiLiveModel,
+    geminiLiveThinkingLevel,
     ...resolveQwenConfig(opts),
     geminiModel,
     anthropicKey,

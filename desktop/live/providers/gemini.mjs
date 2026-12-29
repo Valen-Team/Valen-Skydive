@@ -1,7 +1,17 @@
 export const GEMINI_LIVE_ORIGIN = 'https://generativelanguage.googleapis.com'
 export const GEMINI_LIVE_ENDPOINT =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+export const GEMINI_LIVE_INTERACTIONS_CREATE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/interactions'
+export const GEMINI_LIVE_INTERACTIONS_ENDPOINT =
+  'wss://generativelanguage.googleapis.com/v1beta/interactions/live'
 export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1'
+export const DEFAULT_GEMINI_DUPLEX_MODEL = 'gemini-live-duplex-1'
+
+export function isGeminiLiveDuplexModel(value) {
+  const raw = typeof value === 'string' ? value.trim().replace(/^models\//i, '') : ''
+  return /duplex/i.test(raw)
+}
 
 export function normalizeGeminiLiveModel(value = DEFAULT_GEMINI_LIVE_MODEL) {
   const raw = typeof value === 'string' ? value.trim().replace(/^models\//i, '') : ''

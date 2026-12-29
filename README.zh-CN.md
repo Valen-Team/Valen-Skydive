@@ -161,7 +161,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 | **ChatGPT / Codex 账号** | 官方 Codex CLI 登录（隔离私有目录） | 选区截图与任务上下文走你的 ChatGPT / Codex 额度（只读会话）。 |
 | **OpenAI · DeepSeek · Gemini · Claude · OpenRouter · NVIDIA NIM · 自定义接口** | API 密钥（可选系统加密保存） | 仅将选区截图、指令与近期操作发给你选的那一家。 |
 | **双脑复核（Valen 4B）** | 执行模式中可选开启 | 无标记截图与转写发往托管 `Valen 4B`（或自建 `VALEN_API_URL`）。 |
-| **实时语音（Gemini Live · OpenAI Realtime · 千问实时会话）** | 默认关闭（**设置 → 实时语音**） | 麦克风音频发往所选云端实时引擎；共享屏幕需单独授权。 |
+| **实时语音（Gemini Live · Gemini Live Duplex · OpenAI Realtime · 千问实时会话）** | 默认关闭（**设置 → 实时语音**） | 麦克风音频发往所选云端实时引擎；共享屏幕需单独授权。 |
 
 框选限制截图与指针范围，确认键盘输入前请留意当前聚焦窗口。配置参考：[模型连接说明](docs/getting-started.zh-CN.md#model-setup) · [千问实时会话](docs/getting-started.zh-CN.md#qwen-live) · [数据流向矩阵](docs/getting-started.zh-CN.md#source-capabilities) · [隐私策略](https://valen-team.github.io/zh-Hans/open-skydive/start/models-and-privacy/#privacy-policy) · [`.env.example`](.env.example)
 

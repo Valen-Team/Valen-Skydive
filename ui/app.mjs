@@ -3211,20 +3211,23 @@ function refreshMcpBridge(next = mcpBridgeState, errorMessage = '') {
 }
 
 function liveName(provider) {
-  return provider === 'openai' ? 'OpenAI Realtime' : provider === 'qwen' ? 'Qwen Live' : 'Gemini Live'
+  if (provider === 'openai') return 'OpenAI Realtime'
+  if (provider === 'qwen') return 'Qwen Live'
+  if (provider === 'gemini-duplex') return 'Gemini Live Duplex'
+  return 'Gemini Live'
 }
 
 function selectedLiveProvider() {
   if (cfg.mode === 'qwen-live') return 'qwen'
   if (
     (liveState.ready || liveState.state === 'connecting') &&
-    ['openai', 'gemini', 'qwen'].includes(liveState.provider)
+    ['openai', 'gemini', 'gemini-duplex', 'qwen'].includes(liveState.provider)
   ) {
     return liveState.provider
   }
   if (liveProviderChoice) return liveProviderChoice
   if (caps.qwenLive && (caps.qwenLive.preferred || !caps.geminiLive && !caps.openaiRealtime)) return 'qwen'
-  if (caps.geminiLive?.configured) return 'gemini'
+  if (caps.geminiLive?.configured) return /duplex/i.test(caps.geminiLive.model || '') ? 'gemini-duplex' : 'gemini'
   if (caps.openaiRealtime?.configured) return 'openai'
   return 'gemini'
 }
@@ -3272,6 +3275,7 @@ function refreshLive() {
   box.hidden = false
   const provider = selectedLiveProvider()
   const isOpenAi = provider === 'openai'
+  const isDuplex = provider === 'gemini-duplex'
   const providerSelect = $('liveProvider')
   if (providerSelect) {
     providerSelect.value = provider
@@ -3284,11 +3288,17 @@ function refreshLive() {
         voice: 'alloy',
         endpoint: 'https://api.openai.com',
       }
-    : caps.geminiLive || {
-        configured: false,
-        model: 'gemini-live-1',
-        endpoint: 'https://generativelanguage.googleapis.com',
-      }
+    : isDuplex
+      ? {
+          configured: Boolean(caps.geminiLive?.configured),
+          model: /duplex/i.test(caps.geminiLive?.model || '') ? caps.geminiLive.model : 'gemini-live-duplex-1',
+          endpoint: caps.geminiLive?.endpoint || 'https://generativelanguage.googleapis.com',
+        }
+      : caps.geminiLive || {
+          configured: false,
+          model: 'gemini-live-1',
+          endpoint: 'https://generativelanguage.googleapis.com',
+        }
   const connected = liveState.ready === true
   const connecting = liveState.state === 'connecting'
   const input = $('liveInput')
@@ -3369,11 +3379,17 @@ function refreshLive() {
           `默认关闭。开启 OpenAI Realtime 后会向 OpenAI（${info.endpoint}，${info.model}）持续传输 24kHz 麦克风音频，可能产生实时 API 费用。仅使用明确配置的官方 OpenAI API 密钥（不包含代理、自定义端点、ChatGPT 登录或第三方密钥）。${area}画面（已遮罩助手面板）需另行开启后才会发送；未开启画面共享时仅语音对话，禁止执行桌面输入。纯本地模式下绝不隐式外发画面或回退到云端实时语音。`,
           `Desactivado de forma predeterminada. OpenAI Realtime transmite audio continuo del micrófono a 24 kHz a OpenAI (${info.endpoint}, ${info.model}). Pueden aplicarse cargos de API. Se requiere una clave de API oficial de OpenAI. No se admiten proxies, servidores personalizados, cuentas de ChatGPT ni claves de terceros. La pantalla de ${area} solo se comparte si lo activas por separado y el panel del asistente se oculta. Sin pantalla compartida solo se permite conversar por voz. El modo local nunca cambia automáticamente a la nube.`,
         )
-      : pick(
-          `Off by default. Starting Live Voice streams continuous 16 kHz microphone audio to Google Gemini (${info.endpoint}, ${info.model}); API charges may apply. Screen sharing of ${area} (with the assistant panel masked) stays off unless you enable it separately. Without screen sharing, Live is voice-only and never executes desktop input. Local mode never falls back to cloud Live.`,
-          `默认关闭。开启实时语音后会向 Google Gemini（${info.endpoint}，${info.model}）持续传输 16kHz 麦克风音频，可能产生 API 费用。${area}画面（已遮罩助手面板）需另行开启后才会发送；未开启画面共享时仅语音对话，禁止执行桌面输入。本地模式失败时不会自动切换到云端 Live。`,
-          `Al conectar, se transmite audio del micrófono a 16 kHz a Google Gemini (${info.endpoint}, ${info.model}). Pueden aplicarse cargos de API. Compartir ${area} requiere autorización aparte. Sin pantalla compartida no se permiten acciones en el escritorio.`,
-        )
+      : isDuplex
+        ? pick(
+            `Off by default. Starting Gemini Live Duplex streams continuous full-duplex 16 kHz microphone audio to Google Gemini (${info.endpoint}, ${info.model}); API charges may apply. Screen sharing of ${area} (with the assistant panel masked) stays off unless you enable it separately. Without screen sharing, Live Duplex is voice-only and never executes desktop input. Local mode never falls back to cloud Live.`,
+            `默认关闭。开启 Gemini Live Duplex 后会向 Google Gemini（${info.endpoint}，${info.model}）持续传输全双工 16kHz 麦克风音频，可能产生 API 费用。${area}画面（已遮罩助手面板）需另行开启后才会发送；未开启画面共享时仅语音对话，禁止执行桌面输入。本地模式失败时不会自动切换到云端 Live。`,
+            `Desactivado de forma predeterminada. Al conectar Gemini Live Duplex, se transmite audio continuo full-duplex del micrófono a 16 kHz a Google Gemini (${info.endpoint}, ${info.model}). Pueden aplicarse cargos de API. Compartir ${area} requiere autorización aparte. Sin pantalla compartida no se permiten acciones en el escritorio.`,
+          )
+        : pick(
+            `Off by default. Starting Live Voice streams continuous 16 kHz microphone audio to Google Gemini (${info.endpoint}, ${info.model}); API charges may apply. Screen sharing of ${area} (with the assistant panel masked) stays off unless you enable it separately. Without screen sharing, Live is voice-only and never executes desktop input. Local mode never falls back to cloud Live.`,
+            `默认关闭。开启实时语音后会向 Google Gemini（${info.endpoint}，${info.model}）持续传输 16kHz 麦克风音频，可能产生 API 费用。${area}画面（已遮罩助手面板）需另行开启后才会发送；未开启画面共享时仅语音对话，禁止执行桌面输入。本地模式失败时不会自动切换到云端 Live。`,
+            `Al conectar, se transmite audio del micrófono a 16 kHz a Google Gemini (${info.endpoint}, ${info.model}). Pueden aplicarse cargos de API. Compartir ${area} requiere autorización aparte. Sin pantalla compartida no se permiten acciones en el escritorio.`,
+          )
     $('liveBadge').textContent = sharing
       ? t('已连接 · 画面共享')
       : connected
@@ -3386,7 +3402,11 @@ function refreshLive() {
       : connected
         ? t('实时语音已连接（仅语音）')
         : connecting
-          ? t(isOpenAi ? '正在连接 OpenAI Realtime…' : '正在连接 Gemini Live…')
+          ? isOpenAi
+            ? t('正在连接 OpenAI Realtime…')
+            : isDuplex
+              ? pick('Connecting to Gemini Live Duplex…', '正在连接 Gemini Live Duplex…', 'Conectando a Gemini Live Duplex…')
+              : t('正在连接 Gemini Live…')
           : t('未连接')
   }
   const toggle = $('liveVoiceToggle')
