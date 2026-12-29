@@ -42,7 +42,7 @@ import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { changeIntent, explain, localReply, progressOf, questionKind, requestClauses } from './paused-questions.mjs'
 import { Activity, TaskBudget, isPlainReceiptText } from './activity.mjs'
 import { createTaskProgress, oscillatingScroll, planStableBatch } from './task-progress.mjs'
-import { browserAddress, quickPlan, withdrawnAddress } from './fast.mjs'
+import { browserAddress, browserLaunch, quickPlan, withdrawnAddress } from './fast.mjs'
 import { formatFollowUpRevision, validateFollowUpDecision } from './follow-up.mjs'
 import { normalizeBackgroundSearchRequest, parseBackgroundSearchRequest } from './background-browser.mjs'
 import { compactHistoryMilestones, normalizeRevisions } from './context-compaction.mjs'
@@ -2313,7 +2313,7 @@ export class Session {
     // a foreground frame for it, even when a guide is already running.
     const walkthrough = Boolean(guideRevision || guide?.shouldStart?.(text, this.config))
     if (walkthrough) flow?.cancel()
-    // Direct URL commands are accepted only here, from a complete user request.
+    // Direct URL and browser-launch commands are accepted only here, from a complete user request.
     // Model actions and MCP actions cannot dispatch browser launches.
     const navigation =
       !live &&
@@ -2323,7 +2323,7 @@ export class Session {
       this.config.quick !== false &&
       !revisions &&
       !flow?.started
-        ? browserAddress(goal)
+        ? (browserAddress(goal) ?? browserLaunch(goal))
         : null
     const carriedHistory = revisions ? prev.history.slice(-MAX_CARRIED_HISTORY) : []
     const carriedMilestones = revisions
@@ -2736,27 +2736,30 @@ export class Session {
     }
     if (task.navigation) {
       task.activity.route = 'local'
+      const launching = !task.navigation.url
       if (cfg.dryRun) {
-        const summary = '预演：打开网址 ' + task.navigation.url + '（未执行真实输入）'
+        const label = launching ? '预演：打开浏览器' : '预演：打开网址'
+        const target = launching ? (task.navigation.browser || 'default') : task.navigation.url
+        const summary = `${label} ${target}（未执行真实输入）`
         this.host.previewAnnotation?.({
           name: 'mark',
           x: 500,
           y: 500,
           shape: 'label',
           color: 'blue',
-          label: '预演：打开网址',
+          label,
           preview: true,
         })
         this.update('done', summary, { dryRun: true, executed: false })
         this.controller = this.task = null
         return
       }
-      this.update('running', '正在打开网址', { kind: 'navigate' })
+      this.update('running', launching ? '正在打开浏览器' : '正在打开网址', { kind: 'navigate' })
       while (this.voiceHold?.task === task) await this.waitForVoiceInput(task, parent)
       parent.throwIfAborted()
       await untilAbort(this.host.openAddress(task.navigation, parent), parent)
       parent.throwIfAborted()
-      this.update('done', '已将网址交给浏览器')
+      this.update('done', launching ? '已打开浏览器' : '已将网址交给浏览器')
       this.controller = this.task = null
       return
     }

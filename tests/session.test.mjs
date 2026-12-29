@@ -105,6 +105,53 @@ test('an explicit Edge URL replaces the old approval and opens once without a mo
   assert.deepEqual(session.memory, [])
 })
 
+test('a direct browser launch opens once without model planning or pointer clicks and respects dryRun', async () => {
+  const opened = []
+  let planned = 0
+  const { session, actions, states } = harness(
+    {
+      openAddress: async (target) => opened.push(target),
+      plan: async () => {
+        planned++
+        return [done]
+      },
+    },
+    { desktop: true, mode: 'vision', countdown: false },
+  )
+  await session.submit('打开浏览器')
+  assert.deepEqual(opened, [{ browser: 'default', edge: false }])
+  assert.deepEqual(actions, [])
+  assert.equal(planned, 0)
+  assert.deepEqual(
+    states.map(({ phase, text }) => [phase, text]),
+    [
+      ['running', '正在打开浏览器'],
+      ['done', '已打开浏览器'],
+    ],
+  )
+  assert.equal(session.state.report.requests.length, 0)
+  assert.deepEqual(session.memory, [])
+
+  const previewed = []
+  const dry = harness(
+    {
+      openAddress: async (target) => opened.push(target),
+      previewAnnotation: (mark) => previewed.push(mark),
+      plan: async () => {
+        planned++
+        return [done]
+      },
+    },
+    { desktop: true, mode: 'vision', dryRun: true, countdown: false },
+  )
+  await dry.session.submit('打开 Chrome')
+  assert.equal(opened.length, 1)
+  assert.equal(planned, 0)
+  assert.equal(previewed[0]?.label, '预演：打开浏览器')
+  assert.equal(dry.states.at(-1)?.phase, 'done')
+  assert.match(dry.states.at(-1)?.text ?? '', /预演：打开浏览器 chrome/)
+})
+
 test('a withdrawn address never reaches the browser or the planner, including typed vision requests', async () => {
   const calls = []
   const { session } = harness(
