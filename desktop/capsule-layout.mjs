@@ -881,6 +881,8 @@ export function createCapsuleShellController({
   getWindow = () => null,
   getControlDisplay = () => null,
   isSelecting = () => false,
+  // False while the window shows a studio surface (welcome, setup, practice), which sizes itself.
+  isPanelSurface = () => true,
   onHideToTray = null,
   onModeChange = null,
   onLayoutApplied = null,
@@ -1005,15 +1007,17 @@ export function createCapsuleShellController({
     if (isSelecting?.()) return { ok: false, reason: 'selecting', state: getState() }
     const targetMode = mode === 'tray' ? lastVisibleMode : mode
     const controlDisplay = getControlDisplay?.() ?? null
-    const layout = layoutManager.computeBounds({
-      mode: targetMode,
-      contentHeight,
-      popoverOpen,
-      popoverHeight,
-      followWakeCursor: !controlDisplay,
-      cursorPoint,
-      preferDisplayId: controlDisplay?.id ?? null,
-    })
+    const layout = isPanelSurface()
+      ? layoutManager.computeBounds({
+          mode: targetMode,
+          contentHeight,
+          popoverOpen,
+          popoverHeight,
+          followWakeCursor: !controlDisplay,
+          cursorPoint,
+          preferDisplayId: controlDisplay?.id ?? null,
+        })
+      : null
     applyLayout(layout)
     if (typeof trayController?.reveal === 'function') {
       const revealed = trayController.reveal({ triggerVoice, allowListen })
@@ -1069,7 +1073,7 @@ export function createCapsuleShellController({
   }
 
   function handleDisplayChange({ contentHeight = 0, popoverOpen = false, popoverHeight = 0 } = {}) {
-    if (mode === 'tray') return { recovered: false, skipped: true }
+    if (mode === 'tray' || !isPanelSurface()) return { recovered: false, skipped: true }
     const win = getWindow?.()
     const currentBounds = win && !win.isDestroyed?.() ? win.getBounds?.() : lastLayout?.bounds
     const res = layoutManager.reconcileDisplays({

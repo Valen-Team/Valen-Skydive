@@ -6039,6 +6039,7 @@ else app.whenReady().then(async () => {
     getWindow: () => win,
     getControlDisplay: () => control?.display ?? null,
     isSelecting: () => !!selecting,
+    isPanelSurface: () => Boolean(control) || standby,
     platform: process.platform,
     onModeChange: (state) => {
       if (state.mode !== 'capsule') capsuleDragWatch?.cancel()

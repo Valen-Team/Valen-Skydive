@@ -101,6 +101,11 @@ try {
         kind === 'screen' && globalThis.granted ? 'granted' : 'not-determined'
       systemPreferences.askForMediaAccess = () => { throw Error('Unexpected microphone request') }
     })
+    // Clicking the Dock icon must not shrink the welcome window and hide its buttons.
+    const introHeight = await p.evaluate(() => innerHeight)
+    await app.evaluate(({ app }) => app.emit('activate'))
+    await p.waitForTimeout(300)
+    assert.equal(await p.evaluate(() => innerHeight), introHeight)
     await $('macNext').click()
     await $('macAccess').waitFor()
     assert(await $('macNext').isDisabled())

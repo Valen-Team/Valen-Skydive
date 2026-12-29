@@ -504,6 +504,62 @@ test('narrowing to visible capsule keeps control/mic/bridge alive, while hiding 
   assert.throws(() => unwired.hideToTray('unwired'), /trayController\.hideToTray/)
 })
 
+test('waking or changing displays never shrinks a studio window such as the welcome screen to panel size', () => {
+  const display = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1470, height: 956 },
+    workArea: { x: 0, y: 33, width: 1470, height: 860 },
+  }
+  const screen = {
+    getPrimaryDisplay: () => display,
+    getAllDisplays: () => [display],
+    getCursorScreenPoint: () => ({ x: 700, y: 400 }),
+    getDisplayNearestPoint: () => display,
+  }
+  const welcome = { x: 482, y: 193, width: 506, height: 540 }
+  let bounds = { ...welcome }
+  let visible = true
+  const win = {
+    isDestroyed: () => false,
+    isVisible: () => visible,
+    isMinimized: () => false,
+    show: () => {
+      visible = true
+    },
+    getBounds: () => ({ ...bounds }),
+    setBounds: (next) => {
+      bounds = { ...bounds, ...next }
+    },
+    setMinimumSize: () => {},
+    setPosition: (x, y) => {
+      bounds = { ...bounds, x, y }
+    },
+  }
+  let panelSurface = false
+  const shell = createCapsuleShellController({
+    layoutManager: createCapsuleLayoutManager({ screen, platform: 'darwin' }),
+    getWindow: () => win,
+    isPanelSurface: () => panelSurface,
+    platform: 'darwin',
+  })
+
+  // Activating from the Dock reveals the window and leaves its size alone.
+  visible = false
+  assert.equal(shell.wake().ok, true)
+  assert.equal(visible, true)
+  assert.deepEqual(bounds, welcome)
+
+  // So does showing or hiding the Dock, which only changes the work area.
+  assert.deepEqual(shell.handleDisplayChange(), { recovered: false, skipped: true })
+  assert.deepEqual(bounds, welcome)
+
+  // The floating panel still gets its own layout.
+  panelSurface = true
+  assert.equal(shell.wake().ok, true)
+  assert.equal(bounds.width, 510)
+  assert.equal(bounds.height, 144)
+})
+
 test('deriveCapsuleState covers all 8 states, keeps review & stop priority, and supports zh/en/es localization', () => {
   assert.deepEqual(CAPSULE_STATES, [
     'idle',
