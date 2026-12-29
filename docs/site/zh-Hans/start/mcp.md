@@ -153,7 +153,7 @@ opencode mcp add open-skydive -- node /path/to/open-skydive/desktop/mcp.mjs
 
 *（已发布的 **v0.6.0–v0.6.1** 安装包不含自动发现开关，请使用下方方式 B。）*
 
-1. 在 Open Skydive 桌面应用中打开 **设置 → 语音与操作选项**，开启 **允许本机 MCP 自动发现**（默认关闭）。
+1. 在 Open Skydive 桌面应用中打开 **设置 → 扩展**，开启 **允许本机 MCP 自动发现**（默认关闭）。
 2. Open Skydive 会在 `127.0.0.1` 随机空闲端口启动回环桥并生成全新的 32 字节随机 Bearer 令牌，随后将 `{ pid, port, token, startedAt }` 原子写入当前用户私有目录下的 `bridge.json`（POSIX 为 `0700` 目录 / `0600` 文件，Windows 校验当前用户私有 NTFS ACL，拒绝符号链接）：
    - **macOS：** `~/Library/Application Support/open-skydive/mcp/bridge.json`
    - **Linux：** `${XDG_CONFIG_HOME:-~/.config}/open-skydive/mcp/bridge.json`

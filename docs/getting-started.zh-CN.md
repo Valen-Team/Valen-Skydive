@@ -229,7 +229,7 @@ node desktop/mcp.mjs --print-config claude
 ```
 
 - **v0.6.0–v0.6.1 安装包**需要在启动桌面应用和 stdio 服务时为两端设置相同的 `SKYDIVE_MCP_PORT` 和 `SKYDIVE_MCP_TOKEN`。妥善保管令牌。
-- **v0.6.2 及之后的版本**可开启 **设置 → 语音与操作选项 → 允许本机 MCP 自动发现**，改用 `bridge.json`。同一系统账号下的其他进程可读取其中的令牌。参见[客户端配置指南](../skills/open-skydive/SKILL.md)。
+- **v0.6.2 及之后的版本**可开启 **设置 → 扩展 → 允许本机 MCP 自动发现**，改用 `bridge.json`。同一系统账号下的其他进程可读取其中的令牌。参见[客户端配置指南](../skills/open-skydive/SKILL.md)。
 - 查看 `--status` 输出中的 `permissions.observe`。新启动的服务显示 `standalone-full-screen` 时，可能截取整个主屏。为 stdio 服务设置 `SKYDIVE_MCP_BRIDGE_ONLY=1`，即可将抓屏范围限制在应用已共享的区域。部分工具会把图片发给配置的 Valen 服务。详见 [MCP 权限与数据流](mcp.md)。
 
 <a id="linux"></a>
@@ -379,5 +379,5 @@ node desktop/mcp.mjs --print-config claude
 | 模型推理档位（`effort`） | 在 **设置 → 模型推理档位** 设为 `off` 或 `auto`（不支持的服务商自动忽略）。 |
 | 可选 Python 文档运行环境 | 运行 `node tools/document-runtime/install.mjs --disable`（或在文档工具面板关闭）立即停用，或运行 `--uninstall` 删除 `~/.cache/open-skydive/document-runtime`。 |
 | macOS 原生日历与提醒事项权限 | 在 **系统设置 → 隐私与安全性 → 日历 / 提醒事项** 中拒绝或撤回授权；撤权后仍可正常导出 `.ics`。 |
-| 本机 MCP 自动发现 | 关闭 **设置 → 语音与操作选项 → 允许本机 MCP 自动发现**；退出或隐藏到托盘会立即撤销会话并删除 socket。 |
+| 本机 MCP 自动发现 | 关闭 **设置 → 扩展 → 允许本机 MCP 自动发现**；退出或隐藏到托盘会立即撤销会话并删除 socket。 |
 | Wayland 门户 / 辅助功能树 / 语音预热 | 启动时分别设置环境变量 `SKYDIVE_WAYLAND_PORTAL=0`、`SKYDIVE_AX_TREE=0` 或 `SKYDIVE_SPEECH_WARMUP=0`。 |

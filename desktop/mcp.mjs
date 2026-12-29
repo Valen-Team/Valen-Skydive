@@ -1767,7 +1767,7 @@ export function formatClientConfig(client, { scriptPath } = {}) {
   const quoted = shellQuote(resolved)
   const envNote = [
     '# Bridge discovery: OFF by default in Open Skydive Desktop (v0.6.2 and later).',
-    '# Enable Settings -> Speech and action options -> Allow local MCP auto-discovery,',
+    '# Enable Settings -> Extensions -> Allow local MCP auto-discovery,',
     '# or pass explicit SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN environment variables (env takes priority; required for published v0.6.0-v0.6.1 installers).',
     '# Private local IPC (Unix domain socket on macOS/Linux, named pipe on Windows): set SKYDIVE_MCP_PRIVATE=1 to require private IPC and refuse HTTP or standalone full-screen fallback.',
     '# Scope note: running desktop/mcp.mjs standalone (without a desktop bridge) captures the full primary display rather than the Open Skydive desktop shared region.',

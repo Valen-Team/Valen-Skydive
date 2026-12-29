@@ -200,7 +200,7 @@ node desktop/mcp.mjs --status
 node desktop/mcp.mjs --print-config claude   # 或 codex | cursor | opencode
 ```
 
-在**设置 → 语音与操作选项**开启**允许本机 MCP 自动发现**（设置 `SKYDIVE_MCP_BRIDGE_ONLY=1` 可将抓屏严格限定在已共享区域）。v0.6.5+ 安装包内置 `--skydive-mcp` 与 `/mcp` 注册。详见[客户端配置指南](skills/open-skydive/SKILL.md)与 [MCP 权限说明](docs/mcp.md)。
+在**设置 → 扩展**开启**允许本机 MCP 自动发现**（设置 `SKYDIVE_MCP_BRIDGE_ONLY=1` 可将抓屏严格限定在已共享区域）。v0.6.5+ 安装包内置 `--skydive-mcp` 与 `/mcp` 注册。详见[客户端配置指南](skills/open-skydive/SKILL.md)与 [MCP 权限说明](docs/mcp.md)。
 
 <a id="build"></a>
 

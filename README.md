@@ -200,7 +200,7 @@ node desktop/mcp.mjs --status
 node desktop/mcp.mjs --print-config claude   # or: codex | cursor | opencode
 ```
 
-Enable **Settings → Speech and action options → Allow local MCP auto-discovery** (or set `SKYDIVE_MCP_BRIDGE_ONLY=1` to lock capture strictly to the shared region). Packaged v0.6.5+ apps also ship `--skydive-mcp` and `/mcp` registration. See [agent setup skill](skills/open-skydive/SKILL.md) and [MCP guide](docs/mcp.md).
+Enable **Settings → Extensions → Allow local MCP auto-discovery** (or set `SKYDIVE_MCP_BRIDGE_ONLY=1` to lock capture strictly to the shared region). Packaged v0.6.5+ apps also ship `--skydive-mcp` and `/mcp` registration. See [agent setup skill](skills/open-skydive/SKILL.md) and [MCP guide](docs/mcp.md).
 
 <a id="build"></a>
 

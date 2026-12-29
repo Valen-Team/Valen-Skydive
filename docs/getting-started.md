@@ -224,7 +224,7 @@ node desktop/mcp.mjs --print-config claude
 ```
 
 - **v0.6.0–v0.6.1 installers** require matching `SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOKEN` in the launch environment of both the desktop app and the stdio server. Keep the token private.
-- **v0.6.2 and later.** Enable **Settings → Speech and action options → Allow local MCP auto-discovery** to use `bridge.json` instead. Other processes under the same OS account can read its token. See the [agent skill](../skills/open-skydive/SKILL.md).
+- **v0.6.2 and later.** Enable **Settings → Extensions → Allow local MCP auto-discovery** to use `bridge.json` instead. Other processes under the same OS account can read its token. See the [agent skill](../skills/open-skydive/SKILL.md).
 - Inspect `permissions.observe` in `--status`. A new server reporting `standalone-full-screen` can capture the entire primary display. To require the app’s shared area, set `SKYDIVE_MCP_BRIDGE_ONLY=1` on the stdio server. Some tools send images to the configured Valen endpoint. [MCP permissions and data flow](mcp.md)
 
 <a id="linux"></a>
@@ -381,5 +381,5 @@ Each run uses fresh temporary pages for the bundled samples. A saved draft stays
 | Model reasoning effort (`effort`) | Set to `off` or `auto` in **Settings → Model effort** (unsupported providers ignore it automatically). |
 | Optional Python document runtime | Run `node tools/document-runtime/install.mjs --disable` (or toggle off in Document Tools) to block execution while keeping files, or `--uninstall` to delete `~/.cache/open-skydive/document-runtime`. |
 | Calendar & Reminders native access (macOS) | Deny or revoke in **System Settings → Privacy & Security → Calendars / Reminders**; `.ics` export continues to work without OS calendar access. |
-| Local MCP auto-discovery | Turn off **Settings → Speech and action options → Allow local MCP auto-discovery**; closing or hiding to tray revokes the active session and removes the socket immediately. |
+| Local MCP auto-discovery | Turn off **Settings → Extensions → Allow local MCP auto-discovery**; closing or hiding to tray revokes the active session and removes the socket immediately. |
 | Wayland portal / AX tree / speech warmup | Launch with `SKYDIVE_WAYLAND_PORTAL=0`, `SKYDIVE_AX_TREE=0`, or `SKYDIVE_SPEECH_WARMUP=0`. |

@@ -47,7 +47,7 @@ node /path/to/open-skydive/desktop/mcp.mjs --print-config opencode
    - **Annotate (`skydive_annotate`, `skydive_locate` with `annotate: true`)**: draws click-through visual overlays without clicking or typing.
    - **Act (`skydive_act`)**: defaults to **`live: false` (dry-run)**. Live execution requires `live: true`, an active desktop bridge, active desktop sharing, Guide-only disabled, and still passes through Open Skydive's action approval gate and pointer takeover monitor.
 4. **Local discovery trust boundary**:
-   - Auto-discovery in Open Skydive Desktop (**Settings -> Speech and action options -> Allow local MCP auto-discovery**, available in v0.6.2 and later) is **off by default**.
+   - Auto-discovery in Open Skydive Desktop (**Settings -> Extensions -> Allow local MCP auto-discovery**, available in v0.6.2 and later) is **off by default**.
    - Published **v0.6.0–v0.6.1** installers use explicit `SKYDIVE_MCP_PORT` and `SKYDIVE_MCP_TOKEN` environment variables only.
    - Enabling it writes `{ pid, port, token, startedAt }` to `bridge.json` in the current user's private directory (`0700`/`0600` on POSIX, current-user ACL on Windows). Other local processes running under the **same OS user account** can read that discovery file.
    - Turning the switch off or quitting Open Skydive revokes the token immediately, cancels in-flight bridge requests, and removes only that instance's `bridge.json`.

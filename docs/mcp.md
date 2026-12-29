@@ -154,7 +154,7 @@ To let MCP observe your shared desktop region, draw live annotations, or execute
 
 *(Published **v0.6.0–v0.6.1** desktop installers do not include the Settings auto-discovery toggle—use Option B below with those installers.)*
 
-1. Open **Settings → Speech and action options** in the Open Skydive desktop app and turn on **Allow local MCP auto-discovery** (off by default).
+1. Open **Settings → Extensions** in the Open Skydive desktop app and turn on **Allow local MCP auto-discovery** (off by default).
 2. Open Skydive binds a loopback server on `127.0.0.1` with a random free port and a fresh 32-byte random Bearer token, then atomically writes `{ pid, port, token, startedAt }` to `bridge.json` inside your private user directory:
    - **macOS**: `~/Library/Application Support/open-skydive/mcp/bridge.json` (`0700` dir, `0600` file, symlinks rejected)
    - **Linux**: `${XDG_CONFIG_HOME:-~/.config}/open-skydive/mcp/bridge.json` (`0700` dir, `0600` file, symlinks rejected)

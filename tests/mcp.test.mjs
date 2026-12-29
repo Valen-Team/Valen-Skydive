@@ -1045,7 +1045,7 @@ test('CLI --status and --print-config report accurate read-only status and clien
     for (const client of SUPPORTED_CLIENTS) {
       const cfg = formatClientConfig(client, { scriptPath: '/opt/open-skydive/desktop/mcp.mjs' })
       assert.ok(cfg.includes('/opt/open-skydive/desktop/mcp.mjs'))
-      assert.match(cfg, /Speech and action options/)
+      assert.match(cfg, /Settings -> Extensions -> Allow local MCP auto-discovery/)
       assert.match(cfg, /auto-discovery/i)
       assert.match(cfg, /SKYDIVE_MCP_PORT/)
       assert.match(cfg, /v0\.6\.0-v0\.6\.1/)
