@@ -62,6 +62,8 @@
 
 > Compare quotes for 8 kits. Pick the cheapest within $400 shipped and 2 business days. Fill Decision Log. Include delivery in the reason (max 45 chars). Save draft.
 
+请确保同一列的单位一致。例如，`$45 USD` 和 `$40 CAD` 虽然都用美元符号，但币种不同，OCR 比价会拒绝对这两行排序。
+
 </details>
 
 > **[v0.6.7](docs/releases/v0.6.7.md) 更新**：新增暂停任务按需恢复与示例值本地工作流演练，并改进桌面操作结果核验、离线听写、表格处理与日历时间解析。
