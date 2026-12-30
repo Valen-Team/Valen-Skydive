@@ -190,7 +190,7 @@ test('Gemini handles SSE duplicate events, rejects conflicting replays, switched
           chunk([{ text: ',' + JSON.stringify(click) + ']}' }], 'STOP'),
       )
     }),
-    /流式响应无效/,
+    /actions 格式无效/,
   )
   assert.equal(attempts, 1)
 

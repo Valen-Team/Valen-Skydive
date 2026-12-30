@@ -123,12 +123,29 @@ test('a replayed SSE event is ignored, a gap, conflicting replay or switched req
     'id: 1\n' + event(']}', 'stop'),
     'id: 3\n' + event(']}', 'stop'),
     event(']}', 'stop', { id: 'different-request' }),
-    event(',' + JSON.stringify({ ...click, review: 'again' }) + ']}', 'stop'),
   ])
     await assert.rejects(
       run(() => sse(start + next + done)),
       /响应无效/,
     )
+})
+
+test('#572 bare replies fail with an actionable format error before any preview', async () => {
+  const provider = { chatUrl: 'https://example.invalid/v1/chat/completions', chatKey: 'test', model: 'gui-plus' }
+  const seen = []
+  for (const text of [
+    '{"name":"answer","text":"图里有一只狗。"}',
+    '{"name":"click","x":428,"y":530}',
+    '{"name":"done","text":"狗"}',
+  ]) {
+    for (const send of [() => json(text), () => sse(event(text, 'stop') + done)]) {
+      await assert.rejects(
+        planChatVision(provider, { ...task, onStreamAction: (a) => seen.push(a) }, image, new AbortController().signal, send),
+        (err) => err.message === '模型返回的 actions 格式无效，请尝试其他模型。' && isModelOutputError(err),
+      )
+    }
+  }
+  assert.deepEqual(seen, [])
 })
 
 test('stream errors, invalid plans and partial successes cannot become inputs or trigger retries', async () => {
@@ -139,12 +156,13 @@ test('stream errors, invalid plans and partial successes cannot become inputs or
     [finished + finished + done, '模型流式响应无效'],
     [event(body, 'length') + done, '模型流式响应无效'],
     [event(first, 'stop') + done, '模型流式响应无效'],
-    [event(body + 'junk', 'stop') + done, '模型流式响应无效'],
-    [event(body.slice(0, -1) + ',"actions":[]}', 'stop') + done, '模型流式响应无效'],
+    [event(body + 'junk', 'stop') + done, '模型返回的 actions 格式无效，请尝试其他模型。'],
+    [event(first) + event(',' + JSON.stringify({ ...click, review: 'again' }) + ']}', 'stop') + done, '模型返回的 actions 格式无效，请尝试其他模型。'],
+    [event(body.slice(0, -1) + ',"actions":[]}', 'stop') + done, '模型返回的 actions 格式无效，请尝试其他模型。'],
     [event('{"actions":[{"name":"click","x":2000,"y":1}]}', 'stop') + done, '动作坐标或数值超出范围'],
     [event('{"actions":[{"name":"key","key":"ctrl+win+bogus"}]}', 'stop') + done, '不支持这个按键组合'],
-    [event(JSON.stringify({ actions: [{ name: 'done' }, click] }), 'stop') + done, '模型流式响应无效'],
-    [event(JSON.stringify({ actions: Array(9).fill({ name: 'clear' }) }), 'stop') + done, '模型流式响应无效'],
+    [event(JSON.stringify({ actions: [{ name: 'done' }, click] }), 'stop') + done, '结束动作必须排在最后'],
+    [event(JSON.stringify({ actions: Array(9).fill({ name: 'clear' }) }), 'stop') + done, '每次必须返回 1 到 8 个动作'],
     [event(' '.repeat(65537)) + finished + done, '模型流式响应无效'],
     ['data: {"error":{"message":"key-must-stay-private"}}\n\n', '模型流式响应无效'],
     ['data: private-frame\n\n', null],
@@ -613,7 +631,7 @@ test('streaming accepts matching markdown json fences across chunk splits and re
   ]) {
     await assert.rejects(
       run(() => sse(event(bad, 'stop') + done)),
-      /响应无效/,
+      /actions 格式无效/,
     )
   }
 })

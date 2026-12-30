@@ -54,7 +54,9 @@ const axRefs = new WeakMap()
 const axContexts = new WeakSet()
 
 export const visibleOnly = new Set(['mark', 'arrow', 'draw', 'clear', 'wait', 'movePanel', 'done'])
+export const actionFormatError = '模型返回的 actions 格式无效，请尝试其他模型。'
 const modelOutputErrors = new Set([
+  actionFormatError,
   '模型没有返回有效的 JSON 动作，已停止',
   '每次必须返回 1 到 8 个动作',
   '结束动作必须排在最后',
@@ -609,7 +611,8 @@ export function parseResult(response, controls, axContext, mapCanvas) {
   } catch {
     throw Error('模型没有返回有效的 JSON 动作，已停止')
   }
-  if (!Array.isArray(data?.actions) || !data.actions.length || data.actions.length > 8) {
+  if (!Array.isArray(data?.actions)) throw Error(actionFormatError)
+  if (!data.actions.length || data.actions.length > 8) {
     throw Error('每次必须返回 1 到 8 个动作')
   }
   const items = data.actions.filter((input) => !isMetadataAction(input))
