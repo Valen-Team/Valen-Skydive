@@ -200,6 +200,7 @@ const sources = {
     'document-tools.mjs',
     'launch.mjs',
     'mac-start.mjs',
+    'mac-workflow-trial.mjs',
     'model-effort.mjs',
     'one-shot-guide.mjs',
     'art.mjs',
