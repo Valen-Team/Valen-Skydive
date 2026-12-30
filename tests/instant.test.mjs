@@ -4,6 +4,7 @@ import http from 'node:http'
 import { devNull, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import test from 'node:test'
+import { matchAppPolicy } from '../desktop/app-policy.mjs'
 import { planChatVision } from '../desktop/chat-vision.mjs'
 import { loadConfig } from '../desktop/config.mjs'
 import {
@@ -298,33 +299,33 @@ test('known-apps execution enforces approval, privacy policy (allow/observe-only
   const index = createKnownAppIndex({ platform: 'darwin', roots: [root] })
   const [cmd] = quickPlan('打开计算器', { ...desktop, knownApps: index.snapshot() })
 
-  // Privacy policy gates: exclude, observe-only, unknown all fail closed before approval or dispatch.
-  for (const decision of ['exclude', 'observe-only', 'unknown']) {
-    let approvedCalled = 0
-    let opened = 0
+  const emptyPolicy = { revision: 0, rules: [] }
+  for (const mode of ['exclude', 'observe-only']) {
+    const rule = { platform: 'darwin', bundleId: 'com.apple.calculator', mode }
     await assert.rejects(
       executeKnownAppAction(cmd, {
         catalog: () => index.snapshot(),
-        rules: { version: 1 },
-        matchAppPolicy: (_rules, identity) => {
-          assert.equal(identity.platform, 'darwin')
-          assert.equal(identity.appId, 'com.apple.calculator')
-          return decision
-        },
-        approve: async () => {
-          approvedCalled++
-          return true
-        },
-        openPath: async () => {
-          opened++
-          return ''
-        },
+        rules: { revision: 1, rules: [rule] },
+        matchAppPolicy,
+        approve: () => assert.fail('blocked app reached approval'),
+        openPath: () => assert.fail('blocked app reached dispatch'),
       }),
-      /隐私策略|仅观察/,
+      mode === 'exclude' ? /隐私策略排除/ : /仅观察/,
     )
-    assert.equal(approvedCalled, 0, decision)
-    assert.equal(opened, 0, decision)
   }
+
+  const fallback = { ...cmd.app, appId: `bundle:${cmd.app.path}` }
+  assert.equal(evaluateAppPolicy(fallback, { rules: emptyPolicy, matchAppPolicy }).policy, 'unknown')
+  await assert.rejects(
+    executeKnownAppAction(cmd, {
+      catalog: () => index.snapshot(),
+      rules: emptyPolicy,
+      matchAppPolicy,
+      resolveRuntimeIdentity: () => ({ pid: 0 }),
+      approve: () => assert.fail('unverified app reached approval'),
+    }),
+    /隐私策略未确认/,
+  )
 
   // Missing matchAppPolicy while rules are supplied fails closed as unknown.
   assert.equal(evaluateAppPolicy(cmd.app, { rules: { items: [] } }).allowed, false)
@@ -403,7 +404,8 @@ test('known-apps execution enforces approval, privacy policy (allow/observe-only
   // Approved + allow policy executes openPath with the verified system bundle path.
   const ok = await executeKnownAppAction(cmd, {
     catalog: () => index.snapshot(),
-    matchAppPolicy: () => 'allow',
+    rules: () => emptyPolicy,
+    matchAppPolicy,
     getPolicyRevision: () => rev,
     approve: async (req) => {
       assert.equal(req.app.appId, 'com.apple.calculator')
@@ -425,7 +427,8 @@ test('known-apps execution enforces approval, privacy policy (allow/observe-only
   const switched = []
   const swRes = await executeKnownAppAction(switchCmd, {
     catalog: () => index.snapshot(),
-    matchAppPolicy: () => 'allow',
+    rules: () => emptyPolicy,
+    matchAppPolicy,
     approve: async () => true,
     switchApp: async (app) => {
       switched.push(app.name)

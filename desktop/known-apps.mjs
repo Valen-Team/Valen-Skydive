@@ -297,10 +297,11 @@ export function evaluateAppPolicy(app, { rules, matchAppPolicy, pid = null, wind
   const identity = Object.freeze({
     platform: app.platform,
     appId: app.appId,
+    ...(app.platform === 'darwin' ? { bundleId: app.appId } : {}),
     path: app.path,
     name: app.name,
-    pid,
-    windowId,
+    ...(pid != null ? { pid } : {}),
+    ...(windowId != null ? { windowId } : {}),
   })
   if (!matchAppPolicy && rules == null) {
     return { allowed: true, policy: 'allow', identity }
