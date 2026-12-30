@@ -266,6 +266,15 @@ export async function detectCliBinary(
       command = unwrapped.command
       prefixArgs = unwrapped.prefixArgs
       envPatch = unwrapped.envPatch
+    } else if (platform === 'win32' && /\.(?:mjs|cjs|js)$/i.test(candidate)) {
+      if (isPathLike(candidate) && !exists(candidate)) {
+        if (explicit) return null
+        continue
+      }
+      const nodeBin = resolveWindowsNodeBinary(win32.dirname(candidate), env, exists)
+      command = nodeBin.command
+      prefixArgs = [candidate]
+      envPatch = nodeBin.envPatch
     }
     try {
       const { stdout, stderr } = await execFile(command, [...prefixArgs, '--version'], {
