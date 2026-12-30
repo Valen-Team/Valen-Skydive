@@ -73,6 +73,7 @@ const CLI_MESSAGES = Object.freeze({
   cliUnauthenticated: '本机 CLI 尚未登录，请先完成账号登录。',
   cliTerminalLogin: '请在终端运行登录命令完成绑定后点击刷新状态。',
   cliToolBlocked: 'CLI 规划会话尝试调用本机工具，已立即拦截并中止。',
+  cliIncompatible: '当前 CLI 版本与 Open Skydive 的协议不兼容。请将两者更新到最新版本后重试。',
   unavailableModel: '所选 CLI 模型不可用，请检查模型名称。',
   quota: 'CLI 账号已达到当前用量或频率限制，请稍后再试。',
   timeout: 'CLI 规划超时，请稍后重试。',
@@ -573,9 +574,11 @@ async function openAcpSession({
         if (msg.error) {
           entry.reject(
             codedError(
-              classifyCliFailure({
-                message: `${msg.error.message || ''} ${JSON.stringify(msg.error.data || '')} ${stderr}`,
-              }),
+              msg.error.code === -32601
+                ? 'cliIncompatible'
+                : classifyCliFailure({
+                    message: `${msg.error.message || ''} ${JSON.stringify(msg.error.data || '')} ${stderr}`,
+                  }),
             ),
           )
         } else {
@@ -634,9 +637,17 @@ async function openAcpSession({
     close()
     throw codedError('invalid')
   }
+  // Antigravity returns both lists, but only `models` includes the effort suffix, so it wins when present.
+  const legacyModels = session.models?.availableModels || []
+  const modelOption = legacyModels.length
+    ? undefined
+    : session.configOptions?.find((option) => option.type === 'select' && option.id === 'model')
   return {
     sessionId: session.sessionId,
-    availableModels: session.models?.availableModels || [],
+    availableModels: modelOption
+      ? modelOption.options.flatMap((entry) => entry.options || entry).map(({ value }) => ({ modelId: value }))
+      : legacyModels,
+    usesModelOption: Boolean(modelOption),
     currentModelId: session.models?.currentModelId || '',
     chunks,
     request,
@@ -664,7 +675,15 @@ async function runAcpTurn({
     if (targetModel) {
       const list = acp.availableModels.map((m) => String(m?.modelId || m?.id || '')).filter(Boolean)
       if (list.length && !list.includes(targetModel)) throw codedError('unavailableModel')
-      await acp.request('session/set_model', { sessionId: acp.sessionId, modelId: targetModel }, 8000)
+      if (acp.usesModelOption) {
+        await acp.request(
+          'session/set_config_option',
+          { sessionId: acp.sessionId, configId: 'model', value: targetModel },
+          8000,
+        )
+      } else {
+        await acp.request('session/set_model', { sessionId: acp.sessionId, modelId: targetModel }, 8000)
+      }
     }
     acp.chunks.length = 0
     const result = await acp.request(
