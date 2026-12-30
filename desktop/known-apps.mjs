@@ -3,6 +3,8 @@
 // Never uses shell commands or eval.
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, posix, win32 } from 'node:path'
+import { readMacAppInfo } from './mac-app-info.mjs'
+import { normalizeBundleId } from './app-policy.mjs'
 import { matchKnownAppEntry, normalizeAppName, parseAppCommand } from '../src/fast.mjs'
 
 export { matchKnownAppEntry as matchKnownApp, normalizeAppName, parseAppCommand }
@@ -46,38 +48,6 @@ export function isInsideSystemRoots(appPath, roots, platform = process.platform)
     const prefix = base.endsWith(divider) ? base : base + divider
     return target.startsWith(prefix)
   })
-}
-
-function decodeXmlEntities(text) {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-}
-
-function readXmlPlistString(content, key) {
-  const re = new RegExp(`<key>\\s*${key}\\s*<\\/key>\\s*<string>([^<]{1,200})<\\/string>`)
-  const match = re.exec(content)
-  return match ? decodeXmlEntities(match[1].trim()) : ''
-}
-
-function parseMacAppMeta(appPath, readFile) {
-  try {
-    const plistPath = posix.join(appPath, 'Contents', 'Info.plist')
-    const raw = readFile(plistPath, 'utf8')
-    if (typeof raw !== 'string' || !raw || raw.length > MAX_META_BYTES || !raw.includes('<plist')) {
-      return { appId: '', aliases: [] }
-    }
-    const appId = readXmlPlistString(raw, 'CFBundleIdentifier')
-    const displayName = readXmlPlistString(raw, 'CFBundleDisplayName')
-    const bundleName = readXmlPlistString(raw, 'CFBundleName')
-    const aliases = [displayName, bundleName].filter(Boolean)
-    return { appId, aliases }
-  } catch {
-    return { appId: '', aliases: [] }
-  }
 }
 
 function parseDesktopEntry(content) {
@@ -145,13 +115,16 @@ function scanDarwin(roots, readDir, readFile, { realpath = realpathSync, stat = 
           continue
         }
       }
-      const meta = parseMacAppMeta(fullPath, readFile)
-      const aliasSet = new Set(meta.aliases.filter((a) => normalizeAppName(a) !== normalizeAppName(name)))
+      const meta = readMacAppInfo(fullPath, readFile)
+      const aliasSet = new Set(
+        [meta.displayName, meta.bundleName].filter((a) => a && normalizeAppName(a) !== normalizeAppName(name)),
+      )
       apps.push(
         Object.freeze({
           name,
           path: fullPath,
           appId: meta.appId || `bundle:${fullPath}`,
+          ...(meta.executablePath ? { executablePath: meta.executablePath } : {}),
           platform: 'darwin',
           aliases: Object.freeze([...aliasSet]),
         }),
@@ -298,6 +271,9 @@ export function evaluateAppPolicy(app, { rules, matchAppPolicy, pid = null, wind
     platform: app.platform,
     appId: app.appId,
     ...(app.platform === 'darwin' ? { bundleId: app.appId } : {}),
+    ...(app.platform === 'darwin' && app.executablePath && normalizeBundleId(app.appId)
+      ? { executablePath: app.executablePath }
+      : {}),
     path: app.path,
     name: app.name,
     ...(pid != null ? { pid } : {}),

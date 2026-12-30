@@ -92,6 +92,7 @@ const sources = {
     'isolated-workflow.mjs',
     'known-apps.mjs',
     'local-decision-scheduler.mjs',
+    'mac-app-info.mjs',
     'mac-background.mjs',
     'mac-permissions.mjs',
     'macos.mjs',

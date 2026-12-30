@@ -17,6 +17,7 @@ import {
 import { homedir } from 'node:os'
 import { basename, join, posix, win32 } from 'node:path'
 import { createRequire } from 'node:module'
+import { readMacAppInfo } from './mac-app-info.mjs'
 import { looksLikeSecretText } from '../src/safety-floor.mjs'
 import { defaultWindowsAcl, verifyWindowsSddl } from './bridge.mjs'
 
@@ -1030,12 +1031,6 @@ export function readProcessStartTime(
   return null
 }
 
-function readMacPlistString(plistText, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = new RegExp(`<key>${escaped}</key>\\s*<string>([^<]+)</string>`).exec(plistText)
-  return match ? match[1].trim() : ''
-}
-
 function scanMacInstalledApps({ readDir = readdirSync, readFile = readFileSync, home = homedir() } = {}) {
   const roots = [
     '/Applications',
@@ -1054,34 +1049,15 @@ function scanMacInstalledApps({ readDir = readdirSync, readFile = readFileSync, 
     for (const entry of entries) {
       if (!entry.isDirectory() || !entry.name.endsWith('.app')) continue
       const appPath = posix.join(dir, entry.name)
-      const plistPath = posix.join(appPath, 'Contents', 'Info.plist')
-      let bundleId = ''
-      let displayName = entry.name.replace(/\.app$/i, '')
-      let execName = ''
-      try {
-        const raw = readFile(plistPath, 'utf8')
-        if (raw.includes('<plist')) {
-          bundleId = readMacPlistString(raw, 'CFBundleIdentifier')
-          displayName = readMacPlistString(raw, 'CFBundleDisplayName') || readMacPlistString(raw, 'CFBundleName') || displayName
-          execName = readMacPlistString(raw, 'CFBundleExecutable')
-        }
-      } catch {
-        // Binary plist or unreadable bundle; skip unless executable path is available.
-      }
-      const executablePath = execName ? posix.join(appPath, 'Contents', 'MacOS', execName) : null
-      const normalized = normalizeAppIdentity({
+      const meta = readMacAppInfo(appPath, readFile)
+      if (!meta.appId && !meta.executablePath) continue
+      // discoverLocalApps normalizes once, before adding nullable runtime fields.
+      found.push({
         platform: 'darwin',
-        bundleId: bundleId || undefined,
-        executablePath: executablePath || undefined,
-        displayName,
+        bundleId: meta.appId,
+        executablePath: meta.executablePath,
+        displayName: meta.displayName || meta.bundleName || entry.name.slice(0, -4),
       })
-      if (normalized.verified) {
-        found.push({
-          ...normalized,
-          source: 'installed',
-          selectable: true,
-        })
-      }
     }
   }
   return found
