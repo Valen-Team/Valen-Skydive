@@ -150,15 +150,18 @@ function windowsCliCandidates(spec, env) {
 function resolveWindowsNodeBinary(cmdDir, env, exists) {
   const localNode = win32.join(cmdDir, 'node.exe')
   if (exists(localNode)) return { command: localNode, envPatch: null }
-  const progFiles = readEnvVar(env, 'ProgramFiles') || 'C:\\Program Files'
-  const stdNode = win32.join(progFiles, 'nodejs', 'node.exe')
-  if (exists(stdNode)) return { command: stdNode, envPatch: null }
+  if (env === process.env && process.platform === 'win32' && !process.versions.electron) {
+    return { command: process.execPath, envPatch: null }
+  }
   for (const rawDir of String(readEnvVar(env, 'PATH') || '').split(';')) {
     const dir = rawDir.trim().replace(/^"(.*)"$/, '$1')
     if (!dir) continue
     const candidate = win32.join(dir, 'node.exe')
     if (exists(candidate)) return { command: candidate, envPatch: null }
   }
+  const progFiles = readEnvVar(env, 'ProgramFiles') || 'C:\\Program Files'
+  const stdNode = win32.join(progFiles, 'nodejs', 'node.exe')
+  if (exists(stdNode)) return { command: stdNode, envPatch: null }
   return { command: process.execPath, envPatch: { ELECTRON_RUN_AS_NODE: '1' } }
 }
 
@@ -279,7 +282,7 @@ export async function detectCliBinary(
     try {
       const { stdout, stderr } = await execFile(command, [...prefixArgs, '--version'], {
         env: envPatch ? { ...runEnv, ...envPatch } : runEnv,
-        timeout: 4000,
+        timeout: 10000,
         windowsHide: true,
       })
       const raw = stripAnsi(`${stdout || ''}\n${stderr || ''}`).trim().split(/\r?\n/)[0] || ''
