@@ -62,8 +62,6 @@ Open [quotes.html](tools/fixtures/quotes.html) and [decision.html](tools/fixture
 
 > Compare quotes for 8 kits. Pick the cheapest within $400 shipped and 2 business days. Fill Decision Log. Include delivery in the reason (max 45 chars). Save draft.
 
-Use consistent units within each column. The OCR comparison rejects mixed currency codes such as `$45 USD` and `$40 CAD` even when the symbol is the same.
-
 </details>
 
 > **[v0.6.7](docs/releases/v0.6.7.md)** adds opt-in recovery for paused tasks and local workflow rehearsals with sample values, alongside improved action verification, offline dictation, spreadsheets, and calendar parsing.
