@@ -157,7 +157,10 @@ const SENSITIVE_ZH_RE =
 const SENSITIVE_PT_RE =
   /\b(?:senhas?|(?:codigo\s+(?:de\s+)?(?:verificacao|seguranca|autenticacao|acesso|recuperacao|confirmacao|temporario)|codigo\s+otp)|(?:chave\s+(?:de\s+)?(?:api|acesso|privada|secreta|criptografica|assinatura)|chave\s+api)|(?:(?:nova|atual|confirmar|repetir|sua|seu)\s+chave)|(?:token\s+(?:de\s+)?(?:acesso|autenticacao|sessao|renovacao|atualizacao|recuperacao|seguranca|api))|cartao\s+(?:de\s+)?(?:credito|debito|bancario)|numero\s+(?:do\s+)?cartao|(?:conta\s+bancaria|dados\s+bancarios|agencia\s+e\s+conta)|(?:cpf|cnpj)|pin\s+(?:de\s+)?(?:seguranca|acesso)|(?:digite\s+(?:o\s+|seu\s+)?|seu\s+)pin|(?:pergunta|resposta)\s+de\s+seguranca|frase\s+secreta|(?:codigos?\s+de\s+recuperacao|numeros?\s+de\s+recuperacao))\b/i
 const SENSITIVE_ES_RE =
-  /\b(?:contrasenas?|(?:codigo\s+(?:de\s+)?(?:verificacion|seguridad|autenticacion|acceso|recuperacion|confirmacion|temporal|un\s+solo\s+uso)|codigo\s+otp)|(?:clave\s+(?:de\s+)?(?:acceso|seguridad|api|privada|secreta|recuperacion|verificacion|sesion|autenticacion|firma)|clave\s+api)|(?:(?:nueva|actual|confirmar|repetir|tu|su)\s+clave)|(?:token\s+(?:de\s+)?(?:acceso|autenticacion|sesion|renovacion|actualizacion|recuperacion|seguridad|api))|tarjeta\s+(?:de\s+)?(?:credito|debito|bancaria)|numero\s+(?:de\s+)?(?:la\s+)?tarjeta|(?:cuenta\s+bancaria|datos\s+bancarios)|iban|(?:dni|nif|nie|curp|rfc|pasaporte)|pin\s+(?:de\s+)?seguridad|(?:(?:introduzca|ingrese|escriba|digite)\s+(?:su\s+|tu\s+)?|su\s+|tu\s+)pin|(?:pregunta|respuesta)\s+(?:de\s+)?seguridad|frase\s+secreta|(?:codigos?\s+de\s+recuperacion))\b/i
+  /\b(?:contrasenas?|(?:codigo\s+(?:de\s+)?(?:verificacion|seguridad|autenticacion|acceso|recuperacion|confirmacion|temporal|un\s+solo\s+uso)|codigo\s+otp)|(?:clave\s+(?:de\s+)?(?:acceso|seguridad|api|privada|secreta|recuperacion|verificacion|sesion|autenticacion|firma)|clave\s+api)|(?:(?:nueva|actual|confirmar|repetir|tu|su)\s+clave)|(?:token\s+(?:de\s+)?(?:acceso|autenticacion|sesion|renovacion|actualizacion|recuperacion|seguridad|api))|tarjeta\s+(?:de\s+)?(?:credito|debito|bancaria)|numero\s+(?:de\s+)?(?:la\s+)?tarjeta|(?:cuenta\s+bancaria|datos\s+bancarios)|(?:dni|nif|nie|curp|pasaporte)|(?:numero|num|cuenta|conta|codigo|clave|chave|registro)\s+(?:(?:de|do|da)\s+)?(?:iban|rfc)|pin\s+(?:de\s+)?seguridad|(?:(?:introduzca|ingrese|escriba|digite)\s+(?:su\s+|tu\s+)?|su\s+|tu\s+)pin|(?:pregunta|respuesta)\s+(?:de\s+)?seguridad|frase\s+secreta|(?:codigos?\s+de\s+recuperacion))\b/i
+const SENSITIVE_ES_LABEL_RE = /^(?:iban|rfc)\s*[:*]?$/i
+const SENSITIVE_IDENTIFIER_RE =
+  /\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?\b|\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b/i
 
 export function isSensitiveRole(role, subrole) {
   return SENSITIVE_ROLE_RE.test(String(role || '')) || SENSITIVE_ROLE_RE.test(String(subrole || ''))
@@ -169,7 +172,17 @@ export function isSensitiveLabel(text) {
   if (!s) return false
   const folded = foldLatin(s)
   return SENSITIVE_EN_RE.test(s) || SENSITIVE_ZH_RE.test(s) ||
-    SENSITIVE_PT_RE.test(folded) || SENSITIVE_ES_RE.test(folded)
+    SENSITIVE_PT_RE.test(folded) || SENSITIVE_ES_RE.test(folded) ||
+    SENSITIVE_ES_LABEL_RE.test(folded) || SENSITIVE_IDENTIFIER_RE.test(s)
+}
+
+// Labels already rejected before the Portuguese/Spanish rules were added.
+// Workflow migration uses this to distinguish old data from malformed entries.
+export function isLegacySensitiveLabel(text) {
+  if (typeof text !== 'string') return false
+  const s = text.trim()
+  if (!s) return false
+  return SENSITIVE_EN_RE.test(s) || SENSITIVE_ZH_RE.test(s)
 }
 
 const SECRET_TEXT_RE =
@@ -209,16 +222,21 @@ export function isHighRiskText(text) {
 // Only an ordinary messaging control qualifies. "Send money" and "发送红包"
 // still match the high-risk rule, even when a planner supplies messageReview.
 const isPlainSend = (s) =>
-  /^(?:send(?: message)?|发送(?:消息)?)(?:\s*[(（]\s*(?:enter|return|回车|⌘\+?↵|ctrl\+?↵)\s*[)）])?$/i.test(s.trim())
+  /^(?:send(?: message)?|发送(?:消息)?|envi(?:ar|e)(?:\s+(?:uma\s+|un\s+)?(?:mensagem|mensaje))?)(?:\s*[(（]\s*(?:enter|return|回车|⌘\+?↵|ctrl\+?↵)\s*[)）])?$/i.test(foldLatin(s.trim()))
 const RISKY_PROSE_SEND_RE =
-  /\bsend\s+(?:money|funds|payment|to\s+(?:all|everyone))\b|发送红包|发送给(?:所有人|全体成员|全员)|发给(?:所有人|全体成员|全员)/i
-const mentionsEveryone = (s) => /@(?:everyone\b|here\b|channel\b|all\b|所有人|全体成员|全员)/i.test(s)
-const bulkRecipient = (s) => mentionsEveryone(s) || /^(?:everyone|all (?:staff|members|employees)|所有人|全体成员|全员)$/i.test(s.trim())
+  /\bsend\s+(?:money|funds|payment|to\s+(?:all|everyone))\b|发送红包|发送给(?:所有人|全体成员|全员)|发给(?:所有人|全体成员|全员)|\benvi(?:a|ar|e)\s+(?:(?:uma\s+|un\s+)?(?:mensagem|mensaje)\s+)?(?:(?:para\s+|a\s+)?(?:todos|todas|todo\s+(?:o\s+)?mundo|todo\s+el\s+(?:mundo|equipo)|toda\s+(?:la\s+plantilla|a\s+equipe))|(?:dinheiro|fundos|dinero|fondos|pago|pagamento|payment))\b/i
+const mentionsEveryone = (s) =>
+  typeof s === 'string' && /@(?:everyone\b|here\b|channel\b|all\b|todos\b|todas\b|aqui\b|canal\b)|所有人|全体成员|全员/i.test(foldLatin(s))
+const bulkRecipient = (s) =>
+  mentionsEveryone(s) ||
+  (typeof s === 'string' &&
+    /^(?:everyone|all (?:staff|members|employees)|todos|todas|todo mundo|todo o mundo|todo el mundo|todos os (?:funcionarios|membros|integrantes|alunos)|todos los (?:empleados|miembros|integrantes)|todo el equipo|toda la plantilla|toda a equipe|所有人|全体成员|全员)$/i.test(foldLatin(s.trim())))
 const sensitiveText = (s) => looksLikeSecretText(s) || isSensitiveLabel(s)
 
 function isRiskySendProse(text) {
-  if (RISKY_PROSE_SEND_RE.test(text) || /\btransfer\b/i.test(text) || mentionsEveryone(text)) return true
-  const stripped = text.replace(/\bsend(?:ing)?\b/gi, ' ').replace(/发送/g, ' ')
+  const folded = foldLatin(text)
+  if (RISKY_PROSE_SEND_RE.test(folded) || /\b(?:transfer|transferir|transferencia)\b/i.test(folded) || mentionsEveryone(text)) return true
+  const stripped = folded.replace(/\b(?:send(?:ing)?|envi(?:ar|e))\b/gi, ' ').replace(/发送/g, ' ')
   return isHighRiskText(stripped)
 }
 
@@ -238,15 +256,20 @@ export function matchesVoiceSendRequest(goal, { recipient, text }) {
 // "Send a message to Alex") identify an input field, not a Send button.
 const CHAT_COMPOSER_ZH_RE = /^(?:发送给\s*(.+)|给\s*(.+?)\s*发消息)$/
 const CHAT_COMPOSER_EN_RE = /^(?:send\s+(?:a\s+)?message\s+to|message)\s+(.+)$/i
+const CHAT_COMPOSER_PT_RE = /^(?:enviar\s+(?:uma\s+)?mensagem\s+(?:para|a)|mensagem\s+(?:para|a))\s+(.+)$/i
+const CHAT_COMPOSER_ES_RE = /^(?:enviar\s+(?:un\s+)?mensaje\s+(?:a|para)|mensaje\s+(?:a|para))\s+(.+)$/i
 
 export function isChatComposerPlaceholder(text) {
   if (typeof text !== 'string') return false
   const s = text.trim()
-  if (!s || RISKY_PROSE_SEND_RE.test(s) || mentionsEveryone(s) || sensitiveText(s)) return false
-  const match = CHAT_COMPOSER_ZH_RE.exec(s) || CHAT_COMPOSER_EN_RE.exec(s)
+  const folded = foldLatin(s)
+  if (!s || RISKY_PROSE_SEND_RE.test(folded) || mentionsEveryone(s) || sensitiveText(s)) return false
+  const match = CHAT_COMPOSER_ZH_RE.exec(s) || CHAT_COMPOSER_EN_RE.exec(folded) ||
+    CHAT_COMPOSER_PT_RE.exec(folded) || CHAT_COMPOSER_ES_RE.exec(folded)
   if (!match) return false
   const recipient = (match[1] || match[2] || '').trim()
-  if (!recipient || bulkRecipient(recipient) || isHighRiskText(recipient) || /\btransfer\b/i.test(recipient)) {
+  if (!recipient || bulkRecipient(recipient) || isHighRiskText(recipient) ||
+      /\b(?:transfer|transferir|transferencia)\b/i.test(recipient)) {
     return false
   }
   return true
@@ -469,7 +492,7 @@ export function assessSafetyFloor(a, ctx = {}) {
       if (!a.messageReview && (a.name === 'type' || a.name === 'click') && isChatComposerPlaceholder(text)) {
         return false
       }
-      return isHighRiskText(text) || (turboSend && /\btransfer\b/i.test(text))
+      return isHighRiskText(text) || (turboSend && /\b(?:transfer|transferir|transferencia)\b/i.test(text))
     })
   const editingText =
     a.name === 'key' &&

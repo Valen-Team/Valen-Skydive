@@ -23,9 +23,11 @@ import {
 import {
   assessSafetyFloor,
   evaluateApproval,
+  isChatComposerPlaceholder,
   isDangerousKey,
   isHighRiskText,
   isSendAction,
+  isSensitiveDraftText,
   isSensitiveLabel,
   isTerminalApp,
   migrateAskPolicy,
@@ -600,7 +602,7 @@ test('safety floor recognizes Portuguese and Spanish high-risk actions and sensi
     for (const [label, floor] of [
       ['Excluir', 'high-risk-action'],
       ['Pagar', 'high-risk-action'],
-      ['Enviar', 'high-risk-action'],
+      ['Enviar agora', 'high-risk-action'],
       ['Transferir', 'high-risk-action'],
       ['Publicar', 'high-risk-action'],
       ['Eliminar', 'high-risk-action'],
@@ -613,6 +615,25 @@ test('safety floor recognizes Portuguese and Spanish high-risk actions and sensi
       assert.equal(res.safetyFloor, floor, `${askPolicy}:${label}`)
     }
   }
+  for (const label of ['Enviar', 'Enviar mensaje', 'Enviar mensagem']) {
+    const click = action({ name: 'click', x: 10, y: 20, [observedLabel]: label })
+    for (const askPolicy of ['always', 'smart']) {
+      const res = evaluateApproval(
+        click,
+        { desktop: true, mode: 'vision', brain: 'single', askPolicy, fastDecision: false },
+        { focus: 'app', observedLabel: label, lowRiskClick: true },
+      )
+      assert.equal(res.requiresReview, true, `${askPolicy}:${label}`)
+      assert.equal(res.safetyFloor, 'high-risk-action', `${askPolicy}:${label}`)
+    }
+    const turbo = evaluateApproval(
+      click,
+      { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo', fastDecision: false },
+      { focus: 'app', observedLabel: label, lowRiskClick: true },
+    )
+    assert.equal(turbo.requiresReview, false, `turbo:${label}`)
+    assert.equal(turbo.autoAllowed, true, `turbo:${label}`)
+  }
 
   // Sensitive labels with decomposed accents block clicks and typing.
   for (const label of ['Senha', 'Contraseña'.normalize('NFD'), 'Código de verificação'.normalize('NFD')]) {
@@ -620,6 +641,138 @@ test('safety floor recognizes Portuguese and Spanish high-risk actions and sensi
     const type = action({ name: 'type', x: 10, y: 20, text: 'abc' })
     assert.equal(assessSafetyFloor(click, { observedLabel: label }).reason, 'sensitive-field', label)
     assert.equal(assessSafetyFloor(type, { observedLabel: label }).reason, 'sensitive-field', label)
+  }
+})
+
+test('sensitive draft detection separates credential identifiers from ordinary prose', () => {
+  for (const text of ['¿A dónde iban?', 'See RFC 9110', 'A dónde iban', 'See RFC 9110 for details']) {
+    assert.equal(isSensitiveDraftText(text), false, text)
+  }
+  for (const text of ['¿A dónde iban?', 'See RFC 9110']) {
+    assert.equal(isSensitiveLabel(text), false, text)
+  }
+  for (const text of ['IBAN', 'RFC', 'Número de IBAN'.normalize('NFD'), 'Número de RFC'.normalize('NFD')]) {
+    assert.equal(isSensitiveLabel(text), true, text)
+  }
+  for (const text of [
+    'IBAN: ES91 2100 0418 4502 0005 1332',
+    'Mi IBAN es ES9121000418450200051332',
+    'RFC: GODE561231GR8',
+    'RFC ABC010101AB1',
+  ]) {
+    assert.equal(isSensitiveDraftText(text), true, text)
+  }
+})
+
+test('Portuguese and Spanish chat composers stay editable while sends, transfers and bulk recipients stay gated', () => {
+  const smartCfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'smart' }
+  for (const label of ['Enviar un mensaje a Ana', 'Enviar uma mensagem para Ana']) {
+    assert.equal(isChatComposerPlaceholder(label), true, label)
+    const type = action({ name: 'type', text: 'Hola' })
+    const typed = evaluateApproval(type, smartCfg, {
+      focus: 'chat',
+      hasAxContext: true,
+      axFocusedControl: { role: 'textbox', name: label },
+      verifiedTarget: { focus: 'chat', label, editable: true },
+    })
+    assert.equal(typed.requiresReview, false, label)
+    assert.equal(typed.safetyFloor, null, label)
+    const click = action({ name: 'click', x: 10, y: 20, [observedLabel]: label })
+    const clicked = evaluateApproval(click, smartCfg, { focus: 'chat', observedLabel: label })
+    assert.equal(clicked.requiresReview, false, label)
+    assert.equal(clicked.safetyFloor, null, label)
+  }
+  for (const label of [
+    'Enviar',
+    'Enviar mensaje',
+    'Enviar mensagem',
+    'Enviar un mensaje a todos',
+    'Enviar uma mensagem para todos',
+    'Enviar mensaje a todo el mundo',
+    'Enviar mensagem para todo mundo',
+    'Transferir',
+    'Enviar dinero',
+    'Enviar dinheiro',
+  ]) {
+    assert.equal(isChatComposerPlaceholder(label), false, label)
+    const click = action({ name: 'click', x: 10, y: 20, [observedLabel]: label })
+    const res = evaluateApproval(click, smartCfg, { focus: 'chat', observedLabel: label })
+    assert.equal(res.requiresReview, true, label)
+    assert.equal(res.safetyFloor, 'high-risk-action', label)
+  }
+})
+
+test('Turbo preserves ordinary Portuguese and Spanish message sends without weakening risky send checks', () => {
+  const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo', fastDecision: false }
+  const voiceCfg = { ...cfg, turboAutoSend: true }
+  const message = { recipient: 'Ana', text: 'Hola' }
+  for (const label of ['Enviar', 'Enviar mensaje', 'Enviar mensagem']) {
+    const click = action({ name: 'click', x: 100, y: 50, messageReview: message, [observedLabel]: label })
+    assert.equal(isSendAction(click, { observedLabel: label }), true, label)
+    assert.equal(evaluateApproval(click, cfg, { focus: 'chat', observedLabel: label }).autoAllowed, true, label)
+    assert.equal(
+      evaluateApproval(click, voiceCfg, { focus: 'chat', observedLabel: label, voice: true, voiceSend: true, draft: 'Hola' }).autoAllowed,
+      true,
+      label,
+    )
+    assert.equal(
+      evaluateApproval(click, voiceCfg, { focus: 'chat', observedLabel: label, voice: true, voiceSend: false, draft: 'Hola' }).requiresReview,
+      true,
+      label,
+    )
+  }
+  for (const label of [
+    'Enviar agora',
+    'Enviar ahora',
+    'Enviar dinheiro',
+    'Enviar dinero',
+    'Enviar para todos',
+    'Enviar mensaje a todos',
+    'Enviar mensagem para todos',
+    'Transferir',
+    'Transferir fondos',
+  ]) {
+    assert.equal(isSendAction(action({ name: 'click', x: 100, y: 50 }), { observedLabel: label }), false, label)
+    const click = action({ name: 'click', x: 100, y: 50, messageReview: message, [observedLabel]: label })
+    const res = evaluateApproval(click, cfg, { focus: 'chat', observedLabel: label })
+    assert.equal(res.requiresReview, true, label)
+    assert.equal(res.autoAllowed, false, label)
+    assert.ok(res.safetyFloor, label)
+  }
+  for (const ctx of [
+    { draft: 'Diferente' },
+    { sensitiveDraft: true },
+    { previousSend: true },
+    { multilineDraft: true },
+    { voice: true, voiceSend: false, draft: 'Hola' },
+  ]) {
+    for (const label of ['Enviar', 'Enviar mensaje', 'Enviar mensagem']) {
+      const click = action({ name: 'click', x: 100, y: 50, messageReview: message, [observedLabel]: label })
+      const res = evaluateApproval(click, voiceCfg, { focus: 'chat', observedLabel: label, ...ctx })
+      assert.equal(res.requiresReview, true, `${label}:${JSON.stringify(ctx)}`)
+    }
+  }
+  for (const messageReview of [
+    { recipient: 'Ana', text: 'Mi contraseña es 1234' },
+    { recipient: 'Ana', text: 'Senha: 1234' },
+    { recipient: 'todos', text: 'Hola' },
+    { recipient: 'todo el mundo', text: 'Hola' },
+    { recipient: 'Ana', text: 'Hola\nmundo' },
+  ]) {
+    for (const label of ['Enviar', 'Enviar mensaje', 'Enviar mensagem']) {
+      const click = action({ name: 'click', x: 100, y: 50, messageReview, [observedLabel]: label })
+      assert.equal(evaluateApproval(click, cfg, { focus: 'chat', observedLabel: label }).requiresReview, true, label)
+    }
+  }
+  for (const [note, ok] of [
+    ['Enviar mensaje a Ana', true],
+    ['Enviar mensagem para Ana', true],
+    ['Enviar dinero a Ana', false],
+    ['Enviar mensagem para todos', false],
+    ['Transferir fondos', false],
+  ]) {
+    const click = action({ name: 'click', x: 100, y: 50, messageReview: message, note })
+    assert.equal(evaluateApproval(click, cfg, { focus: 'chat' }).autoAllowed, ok, note)
   }
 })
 
