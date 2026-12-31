@@ -651,6 +651,7 @@ test('OpenCode sign-in status reads auth list JSON and falls back to text on old
   assert.equal(await loggedIn({ json: [envKey], text: 'OpenAI  OPENAI_API_KEY              environment' }), true)
   assert.equal(await loggedIn({ json: [], text: 'No authenticated integrations' }), false)
   assert.equal(await loggedIn({ json: [{ ...envKey, connections: [] }], text: 'OpenAI' }), false)
+  assert.equal(await loggedIn({ json: [{ connections: 'oops' }], text: '' }), false)
   assert.equal(await loggedIn({ text: '● Anthropic OAuth\n● OpenAI API' }), true)
   assert.equal(await loggedIn({ text: '0 credentials' }), false)
 })

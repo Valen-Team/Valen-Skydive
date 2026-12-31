@@ -785,7 +785,7 @@ export async function readCliStatus(
     }
     if (Array.isArray(integrations)) {
       authChecked = true
-      loggedIn = integrations.some((item) => item?.connections?.length > 0)
+      loggedIn = integrations.some((item) => Array.isArray(item?.connections) && item.connections.length > 0)
     } else {
       try {
         const { stdout, stderr } = await authList()
