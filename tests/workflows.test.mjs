@@ -306,7 +306,7 @@ test('workflow store preserves a mixed legacy store without silently dropping ne
       name: 'Open Notes',
       scope: 'desktop',
       params: [],
-      steps: [{ name: 'click', target: 'Notes', role: 'button', relativePos: { x: 500, y: 500 } }],
+      steps: [{ name: 'click', target: 'Notes', context: 'PR12 code review', role: 'button', relativePos: { x: 500, y: 500 } }],
       createdAt: now,
       updatedAt: now,
     }

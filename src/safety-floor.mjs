@@ -159,8 +159,16 @@ const SENSITIVE_PT_RE =
 const SENSITIVE_ES_RE =
   /\b(?:contrasenas?|(?:codigo\s+(?:de\s+)?(?:verificacion|seguridad|autenticacion|acceso|recuperacion|confirmacion|temporal|un\s+solo\s+uso)|codigo\s+otp)|(?:clave\s+(?:de\s+)?(?:acceso|seguridad|api|privada|secreta|recuperacion|verificacion|sesion|autenticacion|firma)|clave\s+api)|(?:(?:nueva|actual|confirmar|repetir|tu|su)\s+clave)|(?:token\s+(?:de\s+)?(?:acceso|autenticacion|sesion|renovacion|actualizacion|recuperacion|seguridad|api))|tarjeta\s+(?:de\s+)?(?:credito|debito|bancaria)|numero\s+(?:de\s+)?(?:la\s+)?tarjeta|(?:cuenta\s+bancaria|datos\s+bancarios)|(?:dni|nif|nie|curp|pasaporte)|(?:numero|num|cuenta|conta|codigo|clave|chave|registro)\s+(?:(?:de|do|da)\s+)?(?:iban|rfc)|pin\s+(?:de\s+)?seguridad|(?:(?:introduzca|ingrese|escriba|digite)\s+(?:su\s+|tu\s+)?|su\s+|tu\s+)pin|(?:pregunta|respuesta)\s+(?:de\s+)?seguridad|frase\s+secreta|(?:codigos?\s+de\s+recuperacion))\b/i
 const SENSITIVE_ES_LABEL_RE = /^(?:iban|rfc)\s*[:*]?$/i
-const SENSITIVE_IDENTIFIER_RE =
-  /\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?\b|\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b/i
+const RFC_RE = /\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b/i
+const IBAN_RE = /\b[A-Z]{2}\d{2}((?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?)\b/gi
+
+function containsIban(text) {
+  for (const [, account] of text.matchAll(IBAN_RE)) {
+    // For grouped accounts, require a digit beyond the prefix to exclude prose like "PR12 unit test data".
+    if (/\d/.test(account) || !/[ -]/.test(account)) return true
+  }
+  return false
+}
 
 export function isSensitiveRole(role, subrole) {
   return SENSITIVE_ROLE_RE.test(String(role || '')) || SENSITIVE_ROLE_RE.test(String(subrole || ''))
@@ -173,7 +181,7 @@ export function isSensitiveLabel(text) {
   const folded = foldLatin(s)
   return SENSITIVE_EN_RE.test(s) || SENSITIVE_ZH_RE.test(s) ||
     SENSITIVE_PT_RE.test(folded) || SENSITIVE_ES_RE.test(folded) ||
-    SENSITIVE_ES_LABEL_RE.test(folded) || SENSITIVE_IDENTIFIER_RE.test(s)
+    SENSITIVE_ES_LABEL_RE.test(folded) || RFC_RE.test(s) || containsIban(s)
 }
 
 // Labels already rejected before the Portuguese/Spanish rules were added.
@@ -226,11 +234,11 @@ const isPlainSend = (s) =>
 const RISKY_PROSE_SEND_RE =
   /\bsend\s+(?:money|funds|payment|to\s+(?:all|everyone))\b|发送红包|发送给(?:所有人|全体成员|全员)|发给(?:所有人|全体成员|全员)|\benvi(?:a|ar|e)\s+(?:(?:uma\s+|un\s+)?(?:mensagem|mensaje)\s+)?(?:(?:para\s+|a\s+)?(?:todos|todas|todo\s+(?:o\s+)?mundo|todo\s+el\s+(?:mundo|equipo)|toda\s+(?:la\s+plantilla|a\s+equipe))|(?:dinheiro|fundos|dinero|fondos|pago|pagamento|payment))\b/i
 const mentionsEveryone = (s) =>
-  typeof s === 'string' && /@(?:everyone\b|here\b|channel\b|all\b|todos\b|todas\b|aqui\b|canal\b)|所有人|全体成员|全员/i.test(foldLatin(s))
+  typeof s === 'string' && /@(?:everyone\b|here\b|channel\b|all\b|todos\b|todas\b|aqui\b|canal\b|所有人|全体成员|全员)/i.test(foldLatin(s))
 const bulkRecipient = (s) =>
   mentionsEveryone(s) ||
   (typeof s === 'string' &&
-    /^(?:everyone|all (?:staff|members|employees)|todos|todas|todo mundo|todo o mundo|todo el mundo|todos os (?:funcionarios|membros|integrantes|alunos)|todos los (?:empleados|miembros|integrantes)|todo el equipo|toda la plantilla|toda a equipe|所有人|全体成员|全员)$/i.test(foldLatin(s.trim())))
+    /^(?:everyone|all (?:staff|members|employees)|todos|todas|todo mundo|todo o mundo|todo el mundo|todos\s+(?:os|los)\s+.+|todas\s+(?:as|las)\s+.+|todo el equipo|toda la plantilla|toda a equipe|所有人|全体成员|全员)$/i.test(foldLatin(s.trim())))
 const sensitiveText = (s) => looksLikeSecretText(s) || isSensitiveLabel(s)
 
 function isRiskySendProse(text) {

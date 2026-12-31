@@ -645,10 +645,11 @@ test('safety floor recognizes Portuguese and Spanish high-risk actions and sensi
 })
 
 test('sensitive draft detection separates credential identifiers from ordinary prose', () => {
-  for (const text of ['¿A dónde iban?', 'See RFC 9110', 'A dónde iban', 'See RFC 9110 for details']) {
+  for (const text of [
+    '¿A dónde iban?', 'See RFC 9110', 'A dónde iban', 'See RFC 9110 for details',
+    'PR12 code review', 'IP68 dust resistant', 'PR12 unit test data', 'PR12 user test plan',
+  ]) {
     assert.equal(isSensitiveDraftText(text), false, text)
-  }
-  for (const text of ['¿A dónde iban?', 'See RFC 9110']) {
     assert.equal(isSensitiveLabel(text), false, text)
   }
   for (const text of ['IBAN', 'RFC', 'Número de IBAN'.normalize('NFD'), 'Número de RFC'.normalize('NFD')]) {
@@ -657,10 +658,29 @@ test('sensitive draft detection separates credential identifiers from ordinary p
   for (const text of [
     'IBAN: ES91 2100 0418 4502 0005 1332',
     'Mi IBAN es ES9121000418450200051332',
+    'NO93 8601 1117 947',
+    'NO9386011117947',
+    'GB82 WEST 1234 5698 7654 32',
+    'GB82 WEST12345698765432',
     'RFC: GODE561231GR8',
     'RFC ABC010101AB1',
   ]) {
     assert.equal(isSensitiveDraftText(text), true, text)
+  }
+})
+
+test('Turbo distinguishes Chinese prose from group mentions and bulk recipients', () => {
+  const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy: 'turbo' }
+  const send = (recipient, text) => evaluateApproval(
+    action({ name: 'click', x: 10, y: 20, messageReview: { recipient, text } }),
+    cfg, { focus: 'chat', observedLabel: '发送', draft: text },
+  )
+  for (const group of ['所有人', '全体成员', '全员']) {
+    const prose = `谢谢${group}的帮助`
+    assert.equal(isSensitiveDraftText(prose), false)
+    assert.equal(send('小李', prose).autoAllowed, true)
+    assert.equal(send('小李', `@${group} 请查收`).requiresReview, true)
+    assert.equal(send(group, '请查收').requiresReview, true)
   }
 })
 
@@ -757,6 +777,10 @@ test('Turbo preserves ordinary Portuguese and Spanish message sends without weak
     { recipient: 'Ana', text: 'Senha: 1234' },
     { recipient: 'todos', text: 'Hola' },
     { recipient: 'todo el mundo', text: 'Hola' },
+    { recipient: 'Todos los contactos', text: 'Hola' },
+    { recipient: 'Todos os contatos', text: 'Olá' },
+    { recipient: 'Todas las personas', text: 'Hola' },
+    { recipient: 'Todas as pessoas', text: 'Olá' },
     { recipient: 'Ana', text: 'Hola\nmundo' },
   ]) {
     for (const label of ['Enviar', 'Enviar mensaje', 'Enviar mensagem']) {
