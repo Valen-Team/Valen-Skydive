@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -278,6 +280,23 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expected: 'gemini-helium-low',
   })
   assert.equal(await probe('agy-cli', 'gemini-helium', both), 'vision')
+
+  // Malformed options must not leave the CLI running.
+  for (const [name, option] of [
+    ['missing', modelOption(undefined)],
+    ['null-entry', modelOption([null])],
+  ]) {
+    const binary = fakeAcp(name, { session: { configOptions: [option] }, method: '', expected: '' })
+    let child
+    const code = await probeConnection(
+      { provider: 'opencode-cli', model: 'alibaba-cn/gui-plus' },
+      { cli: { binary, spawn: (...args) => (child = spawn(...args)) } },
+    )
+    const { killed } = child
+    if (!killed) child.kill()
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
+    assert.deepEqual({ name, code, killed }, { name, code: 'invalid', killed: true })
+  }
 
   const unsupported = fakeAcp('unsupported', { session: {}, method: '', expected: '' })
   assert.equal(await probe('opencode-cli', 'alibaba-cn/gui-plus', unsupported), 'cliIncompatible')

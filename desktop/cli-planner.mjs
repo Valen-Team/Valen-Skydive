@@ -447,6 +447,21 @@ async function runClaudeTurn({
   })
 }
 
+function readAcpModels(session) {
+  // Antigravity returns both lists, but only `models` includes the effort suffix, so it wins when present.
+  const legacyModels = session.models?.availableModels || []
+  const modelOption = legacyModels.length
+    ? undefined
+    : session.configOptions?.find((option) => option.type === 'select' && option.id === 'model')
+  if (!modelOption) return { availableModels: legacyModels, usesModelOption: false }
+  return {
+    availableModels: modelOption.options
+      .flatMap((entry) => entry.options || entry)
+      .map(({ value }) => ({ modelId: value })),
+    usesModelOption: true,
+  }
+}
+
 async function openAcpSession({
   cliProvider,
   binary,
@@ -633,21 +648,17 @@ async function openAcpSession({
     close()
     throw err
   }
-  if (!session?.sessionId) {
+  let models
+  try {
+    if (!session.sessionId) throw codedError('invalid')
+    models = readAcpModels(session)
+  } catch {
     close()
     throw codedError('invalid')
   }
-  // Antigravity returns both lists, but only `models` includes the effort suffix, so it wins when present.
-  const legacyModels = session.models?.availableModels || []
-  const modelOption = legacyModels.length
-    ? undefined
-    : session.configOptions?.find((option) => option.type === 'select' && option.id === 'model')
   return {
     sessionId: session.sessionId,
-    availableModels: modelOption
-      ? modelOption.options.flatMap((entry) => entry.options || entry).map(({ value }) => ({ modelId: value }))
-      : legacyModels,
-    usesModelOption: Boolean(modelOption),
+    ...models,
     currentModelId: session.models?.currentModelId || '',
     chunks,
     request,
