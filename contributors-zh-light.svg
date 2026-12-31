@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="558" viewBox="0 0 1080 558" role="img" aria-labelledby="title desc">
-<title id="title">Open Skydive · 贡献者 (43)</title>
-<desc id="desc">感谢每一位为 Open Skydive 编写代码、完善文档和测试桌面操作的朋友。 Liuziyu77, SYuan03, yuhangzang, qiaowoo, caseclose, FreeCodeBaby, nickhuuu, wenkangwei, yumestk, brixtonpham, Yihao-Xu-777, o0stinger0o, cbbtoagi, Aaryanxvi, hailong-oki, jigs1188, ARG-NILLS, bartoopl, xjackzenvey, AmeyaP25, lliooly, CHiSwsz, raysun0501, jusbenny0, abddba1313-art, fazal-bhinder, jay23606, AbhijitK20, Abdullah-5603, Torch4084, layneyu, Gamedirection, SVolsa, nabeelbaghoor, JayChauhan2, pabbl, Echolonius, kritagyagour19, maxrodes74-dot, musatoktas, Krinz-hub, kristoff-ZZH, sablea.</desc>
+<title id="title">Valen Skydive · 贡献者 (43)</title>
+<desc id="desc">感谢每一位为 Valen Skydive 编写代码、完善文档和测试桌面操作的朋友。 Liuziyu77, SYuan03, yuhangzang, qiaowoo, caseclose, FreeCodeBaby, nickhuuu, wenkangwei, yumestk, brixtonpham, Yihao-Xu-777, o0stinger0o, cbbtoagi, Aaryanxvi, hailong-oki, jigs1188, ARG-NILLS, bartoopl, xjackzenvey, AmeyaP25, lliooly, CHiSwsz, raysun0501, jusbenny0, abddba1313-art, fazal-bhinder, jay23606, AbhijitK20, Abdullah-5603, Torch4084, layneyu, Gamedirection, SVolsa, nabeelbaghoor, JayChauhan2, pabbl, Echolonius, kritagyagour19, maxrodes74-dot, musatoktas, Krinz-hub, kristoff-ZZH, sablea.</desc>
 <defs>
   <radialGradient id="wash" cx=".82" cy="0" r=".82" gradientTransform="matrix(1 0 0 .83 0 0)">
     <stop stop-color="#e5f0ff"/><stop offset="1" stop-color="#fbfdff"/>
@@ -27,7 +27,7 @@
 <text x="83" y="47" font-family="ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace" font-size="15" letter-spacing="1.65" font-weight="700" fill="#365990">OPEN SKYDIVE <tspan fill="#9ebff2">/</tspan> COMMUNITY</text>
 <g font-family="system-ui,-apple-system,'Segoe UI',Arial,'PingFang SC','Microsoft YaHei',sans-serif">
   <text x="44" y="106" font-size="44" letter-spacing="1" font-weight="750" fill="#142441">贡献者</text>
-  <text x="45" y="140" font-size="16" font-weight="450" fill="#526887">感谢每一位为 Open Skydive 编写代码、完善文档和测试桌面操作的朋友。</text>
+  <text x="45" y="140" font-size="16" font-weight="450" fill="#526887">感谢每一位为 Valen Skydive 编写代码、完善文档和测试桌面操作的朋友。</text>
 </g>
 <g fill="none" stroke-linecap="round" stroke-linejoin="round">
     <path d="M615 117 C651 102 698 138 751 119 S783 147 748 143 S750 106 813 116" stroke="#9ebff2" stroke-width="1.8" stroke-dasharray="4 7"/>
