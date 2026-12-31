@@ -563,6 +563,66 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   assert.equal(smartUnlabeled.allowCountdown, false)
 })
 
+test('safety floor recognizes Portuguese and Spanish high-risk actions and sensitive fields, including decomposed accents', () => {
+  const highRisk = [
+    'Excluir', 'Excluir permanentemente', 'Apagar tudo', 'Remover conta', 'Exclusão'.normalize('NFD'),
+    'Pagar', 'Pagamento', 'Finalizar compra', 'Confirmar pedido', 'Comprar',
+    'Enviar', 'Enviar mensagem', 'Enviar dinheiro', 'Transferir', 'Transferência'.normalize('NFD'),
+    'Publicar', 'Publicação', 'Tornar público', 'Autorizar', 'Conceder acesso',
+    'Eliminar', 'Eliminar cuenta', 'Borrar', 'Pagar ahora', 'Confirmar pago',
+    'Enviar mensaje', 'Enviar dinero', 'Transferencia', 'Publicación', 'Hacer público', 'Conceder acceso',
+  ]
+  for (const text of highRisk) assert.equal(isHighRiskText(text), true, text)
+
+  const sensitive = [
+    'Senha', 'Nova senha', 'Confirme sua senha', 'Código de verificação', 'Código de segurança',
+    'Chave de API', 'Chave privada', 'Token de acesso', 'Cartão de crédito', 'Cartão de débito',
+    'Número do cartão', 'Conta bancária', 'CPF', 'CONTRASEÑA'.normalize('NFD'),
+    'Contraseña', 'Nueva contraseña', 'Código de verificación', 'Código de seguridad',
+    'Clave de API', 'Clave privada', 'Token de acceso', 'Tarjeta de crédito', 'Tarjeta de débito',
+    'Número de tarjeta', 'Cuenta bancaria', 'IBAN', 'DNI', 'Código de verificación'.normalize('NFD'),
+  ]
+  for (const text of sensitive) assert.equal(isSensitiveLabel(text), true, text)
+
+  for (const text of [
+    'Pesquisar', 'Buscar', 'Filtrar', 'Editar', 'Salvar rascunho', 'Rascunho', 'Mensagem',
+    'Escrever mensagem', 'Anexar arquivo', 'Assunto', 'Responder', 'Guardar borrador',
+    'Borrador', 'Mensaje', 'Escribir mensaje', 'Adjuntar archivo', 'Asunto',
+    'Código postal', 'Token de design', 'Clave de producto', 'Tarjeta de visita',
+  ]) {
+    assert.equal(isHighRiskText(text), false, text)
+    assert.equal(isSensitiveLabel(text), false, text)
+  }
+
+  // Portuguese and Spanish labels are gated across all approval policies.
+  for (const askPolicy of ['always', 'smart', 'turbo']) {
+    const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy, fastDecision: false }
+    for (const [label, floor] of [
+      ['Excluir', 'high-risk-action'],
+      ['Pagar', 'high-risk-action'],
+      ['Enviar', 'high-risk-action'],
+      ['Transferir', 'high-risk-action'],
+      ['Publicar', 'high-risk-action'],
+      ['Eliminar', 'high-risk-action'],
+      ['Senha', 'sensitive-field'],
+      ['Contraseña', 'sensitive-field'],
+    ]) {
+      const click = action({ name: 'click', x: 10, y: 20, [observedLabel]: label })
+      const res = evaluateApproval(click, cfg, { focus: 'app', observedLabel: label, lowRiskClick: true })
+      assert.equal(res.requiresReview, true, `${askPolicy}:${label}`)
+      assert.equal(res.safetyFloor, floor, `${askPolicy}:${label}`)
+    }
+  }
+
+  // Sensitive labels with decomposed accents block clicks and typing.
+  for (const label of ['Senha', 'Contraseña'.normalize('NFD'), 'Código de verificação'.normalize('NFD')]) {
+    const click = action({ name: 'click', x: 10, y: 20, [observedLabel]: label })
+    const type = action({ name: 'type', x: 10, y: 20, text: 'abc' })
+    assert.equal(assessSafetyFloor(click, { observedLabel: label }).reason, 'sensitive-field', label)
+    assert.equal(assessSafetyFloor(type, { observedLabel: label }).reason, 'sensitive-field', label)
+  }
+})
+
 test('smart mode and dual brain cannot authorize Enter without a current search field, while single-brain Turbo allows it outside terminals and sensitive fields', () => {
   for (const [brain, askPolicy] of [['single', 'smart'], ['dual', 'smart'], ['dual', 'turbo']]) {
     const cfg = { desktop: true, brain, askPolicy, fastDecision: brain === 'dual' }

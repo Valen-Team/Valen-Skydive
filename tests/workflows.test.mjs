@@ -280,6 +280,9 @@ test('workflow schema enforces strict validation, rejects prototype pollution, o
     { name: 'bad-raw-b64', steps: [{ name: 'type', text: 'A'.repeat(140) + '==' }] },
     { name: 'bad-pw-target', steps: [{ name: 'click', target: 'Password', role: 'textbox', relativePos: { x: 100, y: 100 } }] },
     { name: 'bad-pw-role', steps: [{ name: 'click', target: 'Field', role: 'AXSecureTextField', relativePos: { x: 100, y: 100 } }] },
+    { name: 'bad-pt-pw-target', steps: [{ name: 'click', target: 'Senha', role: 'textbox', relativePos: { x: 100, y: 100 } }] },
+    { name: 'bad-es-pw-target', steps: [{ name: 'click', target: 'Contraseña', role: 'textbox', relativePos: { x: 100, y: 100 } }] },
+    { name: 'bad-pt-api-target', steps: [{ name: 'click', target: 'Chave de API', role: 'textbox', relativePos: { x: 100, y: 100 } }] },
     { name: 'bad-raw-frame', steps: [{ name: 'wait', ms: 100, frame: 'raw' }] },
     {
       name: 'bad-default',
