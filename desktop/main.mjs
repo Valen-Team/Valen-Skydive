@@ -193,7 +193,6 @@ let trayController = null
 let globalPttController = null
 let shortcutManager = null
 let recordingShortcuts = false
-let geometry = null
 let shortcut = ''
 let shortcutConflicts = { toggle: false, globalPtt: false }
 
@@ -207,7 +206,6 @@ const ocr = createOcrReader()
 
 let mic = false
 let testingMic = false
-let practiceReady = false
 const speechWarmupEnabled = process.env.SKYDIVE_SPEECH_WARMUP !== '0'
 let speechPack
 let speechLanguage = 'zh'
@@ -730,7 +728,6 @@ const host = {
     mark({ name: 'clearPreview' })
   },
   forget: () => ocr.clear(),
-  anchors: () => (control ? null : geometry),
   async locate(command, signal) {
     const labels = await ocr.scan(await image(signal), signal, config.ocrLang)
     return resolveLabel(command, labels)
@@ -833,7 +830,6 @@ const host = {
     const axContext = control && task.config.axTree ? task.axContext : null
     const view = {
       ...task,
-      controls: control ? undefined : geometry,
       axContext: axContext ?? undefined,
     }
     const actions = await task.streamActions(
@@ -1194,7 +1190,7 @@ const wakeWarmup = createWakeWarmup({
         !mic &&
         !testingMic,
     ),
-  warmSpeech: () => (control || practiceReady) && warmSpeech(),
+  warmSpeech: () => control && warmSpeech(),
   warmAx: () => Boolean(control && (session.config.localAx || session.config.axTree) && (getAxCollector()?.warmup(), true)),
   warmKnownApps: () => knownAppIndex.snapshot(),
   getSelectedEndpoint: () => resolveSelectedModelEndpoint(config, session.config),
@@ -2032,13 +2028,10 @@ async function configure(options = {}, notify = true) {
   void wakeWarmup.wake()
 }
 
-async function startMic(options = false) {
-  const inStudio = typeof options === 'object' && options !== null ? options.inStudio === true : options === true
-  const isPtt = typeof options === 'object' && options !== null && options.ptt === true
+async function startMic(options = {}) {
+  const isPtt = options.ptt === true
   const isGlobalPtt = isPtt && options.global === true
   const pttId = isPtt ? options.pttId : null
-  if (inStudio && (session.config.mode !== 'local' || control || session.config.guide || session.controller))
-    throw Error('请先回到本地练习画布')
   if (isGlobalPtt && audio.inputOwner && audio.inputOwner.id !== 'local-mic') {
     throw Error('麦克风正被占用，请稍后重试')
   }
@@ -2077,7 +2070,7 @@ async function startMic(options = false) {
   const streamingPack = Boolean(getSpeechPack(active.pack).streaming)
   bargeInOnset = new VoiceOnset()
   offlineOnsetId = streamingPack ? undefined : 0
-  if (!isPtt && !inStudio && !streamingPack) {
+  if (!isPtt && !streamingPack) {
     onset = new VoiceOnset(timing)
   }
   speech.start({
@@ -2101,7 +2094,7 @@ async function startMic(options = false) {
     onUnrecognized(onsetId) {
       if (run !== voiceRun) return
       if (isPtt) ptt.unrecognized()
-      else if (!inStudio) turns.local('', true, { offline: true, onsetId })
+      else turns.local('', true, { offline: true, onsetId })
     },
     onText(text, final, onsetId) {
       if (run !== voiceRun || (!mic && !ptt.isActive())) return
@@ -2109,7 +2102,6 @@ async function startMic(options = false) {
         ptt.onTranscript(text, final, onsetId)
         return
       }
-      if (inStudio) return
       onset?.transcript(final)
       turns.local(text, final, { offline: !streamingPack, onsetId, mode: session.config.mode })
     },
@@ -2356,7 +2348,7 @@ function speechControls() {
         if (speechChanged) {
           if (mic || ptt.isActive()) stopMic('speech-switch')
           if (!activeSpeechConfig().ready) speech.close()
-          else if (speechWarmupEnabled && (control || practiceReady)) warmSpeech()
+          else if (speechWarmupEnabled && control) warmSpeech()
         }
       }
       return {
@@ -2803,7 +2795,7 @@ function actionsControls() {
           return await startMic({ ptt: true, pttId: data.pttId })
         }
       }
-      if (data === true || data === 'studio') return await startMic(data === 'studio')
+      if (data === true) return await startMic()
       stopMic('ipc-stop')
     },
   }
@@ -3259,9 +3251,7 @@ else
       isCaptureBlocked: () => Boolean(trayController?.captureBlocked() || selecting || recordingShortcuts),
       hasVoicePack: () => activeSpeechConfig().ready,
       onStart: async (pttId) => {
-        if (!win || win.isDestroyed() || selecting || recordingShortcuts || (!control && !practiceReady)) {
-          return false
-        }
+        if (!win || win.isDestroyed() || selecting || recordingShortcuts || !control) return false
         const sampleRate = await startMic({ ptt: true, pttId, global: true })
         if (!sampleRate) return false
         send('globalPttStart', { pttId, sampleRate })
