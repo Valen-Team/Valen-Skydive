@@ -192,7 +192,7 @@ test('known-apps scans macOS, Windows, and Linux system directories and rejects 
 test('the typed WPS command resolves the app inside its macOS localized folder', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'skydive-wps-launch-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const path = join(root, 'wpsoffice.localized', 'wpsoffice.app')
+  const path = posix.join(root, 'wpsoffice.localized', 'wpsoffice.app')
   mkdirSync(join(path, 'Contents'), { recursive: true })
   mkdirSync(join(root, 'APPs.app'))
   mkdirSync(join(root, 'Feishu.app'))
@@ -211,14 +211,14 @@ test('the typed WPS command resolves the app inside its macOS localized folder',
   }
   for (const prompt of ['请打开应用飞书', '打开 应用飞书']) {
     const [launch] = quickPlan(prompt, desktop, null, 0, catalog) ?? []
-    assert.equal(launch?.app.path, join(root, 'Feishu.app'), prompt)
+    assert.equal(launch?.app.path, posix.join(root, 'Feishu.app'), prompt)
   }
 })
 
 test('simple app commands resolve other suite installs and stop locally when the target is unavailable', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'skydive-app-launch-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const path = join(root, 'Adobe Acrobat DC', 'Adobe Acrobat.app')
+  const path = posix.join(root, 'Adobe Acrobat DC', 'Adobe Acrobat.app')
   mkdirSync(join(path, 'Contents', 'Helpers', 'Internal.app'), { recursive: true })
   const catalog = scanKnownApps({ platform: 'darwin', roots: [root] })
   assert.deepEqual(catalog.apps.map((app) => app.path), [path])
