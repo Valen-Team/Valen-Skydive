@@ -1720,15 +1720,6 @@ export class Session {
     return this.advance(previous)
   }
 
-  submitLocalCommand(text, { onAccepted } = {}) {
-    if (typeof text !== 'string' || !text.trim() || text.length > 2500) {
-      throw Error('请输入 1 到 2500 个字符')
-    }
-    const plan = planLocal(text.trim())
-    if (plan.length - 1 > 8) throw Error('每次必须提供 1 到 8 个动作')
-    return this.#startExternal(plan, text, { onAccepted })
-  }
-
   submitActions(list, goal = 'MCP action', options = {}) {
     if (!Array.isArray(list) || !list.length || list.length > 8) {
       throw Error('每次必须提供 1 到 8 个动作')
