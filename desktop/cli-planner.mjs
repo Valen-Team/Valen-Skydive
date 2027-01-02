@@ -1010,6 +1010,11 @@ export async function probeCli({
 
 export async function planCli(provider, task, image, signal, options = {}) {
   signal?.throwIfAborted()
+  const { axContext } = task
+  const assertFreshAx = () => {
+    if (axContext && (!axContext.active || axContext.consumed)) throw Error('无障碍观测已失效')
+  }
+  assertFreshAx()
   const cliProvider = provider?.cliProvider
   const spec = CLI_SPECS[cliProvider]
   if (!spec) throw codedError('cliMissing')
@@ -1033,12 +1038,13 @@ export async function planCli(provider, task, image, signal, options = {}) {
     '\n' +
     NO_TOOLS_GUARD +
     '\n\n' +
-    requestText(task)
+    requestText(task, { isolatedSession: true })
 
   const finish = task.activity?.budget && task.activity.request()
   let raw
   try {
     await task.checkSummary?.()
+    assertFreshAx()
     raw =
       cliProvider === 'claude-cli'
         ? await runClaudeTurn({
@@ -1070,7 +1076,8 @@ export async function planCli(provider, task, image, signal, options = {}) {
     finish?.()
   }
   signal?.throwIfAborted()
+  assertFreshAx()
   const cleaned = cleanJsonText(raw)
   if (!cleaned) throw codedError('invalid')
-  return parseResult(cleaned, task.controls, task.axContext)
+  return parseResult(cleaned, task.controls, axContext)
 }

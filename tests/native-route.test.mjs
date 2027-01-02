@@ -3,6 +3,7 @@ import { devNull } from 'node:os'
 import test from 'node:test'
 import { loadConfig, selectModel } from '../desktop/config.mjs'
 import { executionSettings, nativePlanner } from '../desktop/native-route.mjs'
+import { draftConfig } from '../desktop/setup.mjs'
 import { needsReview } from '../src/actions.mjs'
 import { canCountdown } from '../src/session.mjs'
 
@@ -180,6 +181,38 @@ test('executionSettings supports cross-platform axTree and enables localAx by de
       assert.equal(s.localAx, false, `${rt.platform}/${modelSlot}`)
       assert.equal(s.speed, 'fast', modelSlot)
       assert.equal(s.askPolicy, 'smart', modelSlot)
+    }
+    for (const [cliSlot, providerId] of [
+      ['codex', 'codex'],
+      ['claude-cli', 'claude-cli'],
+      ['agy-cli', 'agy-cli'],
+      ['opencode-cli', 'opencode-cli'],
+    ]) {
+      const cliCfg = draftConfig({ provider: providerId, model: '' })
+      const enabled = executionSettings({ desktop: true, mode: 'vision', modelSlot: cliSlot }, cliCfg, rt)
+      assert.equal(enabled.axTree, true, `${rt.platform}/${cliSlot} enabled`)
+      assert.equal(enabled.localAx, true, `${rt.platform}/${cliSlot} localAx`)
+
+      const optedOut = executionSettings(
+        { desktop: true, mode: 'vision', modelSlot: cliSlot, axTree: false },
+        cliCfg,
+        rt,
+      )
+      assert.equal(optedOut.axTree, false, `${rt.platform}/${cliSlot} opt-out`)
+
+      const envDisabled = executionSettings(
+        { desktop: true, mode: 'vision', modelSlot: cliSlot },
+        cliCfg,
+        { platform: rt.platform, env: { SKYDIVE_AX_TREE: '0' } },
+      )
+      assert.equal(envDisabled.axTree, false, `${rt.platform}/${cliSlot} env-disabled`)
+
+      const dryRunCli = executionSettings(
+        { desktop: true, mode: 'vision', modelSlot: cliSlot, dryRun: true },
+        cliCfg,
+        rt,
+      )
+      assert.equal(dryRunCli.axTree, false, `${rt.platform}/${cliSlot} dryRun`)
     }
   }
 

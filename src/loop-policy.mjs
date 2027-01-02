@@ -175,10 +175,16 @@ export function sliceDesktopBatch(batch, { adaptive = true, isInput, isAxClick }
   return adaptive ? oneDesktopInteraction(nextBatch, isInput) : nextBatch
 }
 
-export function assembleAxPromptContext({ uiControls = null, axDelta = null, axReadback = null, waitWakeup = null } = {}) {
+export function assembleAxPromptContext({
+  uiControls = null,
+  axDelta = null,
+  axReadback = null,
+  waitWakeup = null,
+  forceFullControls = false,
+} = {}) {
   const isSparse = axDelta?.mode === 'sparse'
   const effectiveControls = isSparse ? null : uiControls
-  const useDelta = Boolean(effectiveControls && axDelta && !axDelta.mode)
+  const useDelta = Boolean(!forceFullControls && effectiveControls && axDelta && !axDelta.mode)
   return {
     ...(useDelta ? { uiControlsDelta: axDelta } : effectiveControls ? { uiControls: effectiveControls } : {}),
     ...(axReadback ? { lastActionReadback: axReadback } : {}),

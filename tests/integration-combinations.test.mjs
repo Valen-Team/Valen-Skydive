@@ -698,9 +698,19 @@ test('Combo 9: local control reading is strictly separated from model AX sharing
     ),
     false,
   )
+  for (const cliSlot of ['codex', 'claude-cli', 'agy-cli', 'opencode-cli']) {
+    assert.equal(
+      isEligibleAxPlan(
+        { config: { desktop: true, axTree: true, mode: 'vision', brain: 'single', modelSlot: cliSlot } },
+        { textOnly: false },
+      ),
+      true,
+      cliSlot,
+    )
+  }
   assert.equal(
     isEligibleAxPlan(
-      { config: { desktop: true, axTree: true, mode: 'vision', brain: 'single', modelSlot: 'codex' } },
+      { config: { desktop: true, axTree: true, mode: 'vision', brain: 'single', modelSlot: 'valen' } },
       { textOnly: false },
     ),
     false,

@@ -20,6 +20,7 @@ import { isLikelyVisionModel, rankLocalModels } from '../desktop/local-discovery
 import { nativePlanner } from '../desktop/native-route.mjs'
 import { probeConnection, testImage } from '../desktop/probe.mjs'
 import { DEFAULT_LOCAL_MODEL, draftConfig } from '../desktop/setup.mjs'
+import { createAxContext, isAxClick, resolveAxBinding } from '../src/actions.mjs'
 import {
   API_PROVIDER_SPECS,
   CLI_PROVIDER_SPECS,
@@ -753,4 +754,182 @@ test('OpenCode sign-in status reads auth list JSON and falls back to text on old
   assert.equal(await loggedIn({ json: [{ connections: 'oops' }], text: '' }), false)
   assert.equal(await loggedIn({ text: '● Anthropic OAuth\n● OpenAI API' }), true)
   assert.equal(await loggedIn({ text: '0 credentials' }), false)
+})
+
+test('CLI vision backends (claude-cli, agy-cli, opencode-cli) send full uiControls + readback and reject stale axContext (#622)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'skydive-cli-ax-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const capturedPrompts = new Map()
+  const claudeCapture = join(dir, 'claude-cli.txt')
+  const acpCapture = join(dir, 'acp-cli.txt')
+  const fakeClaude = join(dir, 'fake-claude.mjs')
+  writeFileSync(
+    fakeClaude,
+    `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.332 (Claude Code)'); process.exit(0); }
+let buf = '';
+process.stdin.on('data', (c) => (buf += c));
+process.stdin.on('end', () => {
+  const msg = JSON.parse(buf.trim());
+  const textPart = msg.message.content.find((p) => p.type === 'text');
+  writeFileSync(${JSON.stringify(claudeCapture)}, textPart.text);
+  console.log(JSON.stringify({
+    type: 'result',
+    result: JSON.stringify({ actions: [{ name: 'click', target: 'c1', observationId: 'obs-cli-1' }] }),
+  }));
+});
+`,
+  )
+  chmodSync(fakeClaude, 0o755)
+
+  const fakeAcp = join(dir, 'fake-acp.mjs')
+  writeFileSync(
+    fakeAcp,
+    `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('1.2.3'); process.exit(0); }
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-ax', models: { availableModels: [{ modelId: 'gemini-helium' }, { modelId: 'anthropic/claude-sonnet-5-6' }] } } }));
+  } else if (msg.method === 'session/set_model') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+  } else if (msg.method === 'session/prompt') {
+    const textPart = msg.params.prompt.find((p) => p.type === 'text');
+    writeFileSync(${JSON.stringify(acpCapture)}, textPart.text);
+    console.log(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'sess-ax',
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: JSON.stringify({ actions: [{ name: 'click', target: 'c1', observationId: 'obs-cli-1' }] }) },
+        },
+      },
+    }));
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+  }
+});
+`,
+  )
+  chmodSync(fakeAcp, 0o755)
+
+  const observation = {
+    observationId: 'obs-cli-1',
+    windowId: 'win-cli-1',
+    candidates: [
+      { id: 'c1', role: 'button', name: 'Confirm', x: 200, y: 120, width: 70, height: 28, enabled: true },
+      { id: 'c2', role: 'button', name: 'Dismiss', x: 300, y: 120, width: 70, height: 28, enabled: true },
+    ],
+    bindings: {
+      c1: { id: 'c1', windowId: 'win-cli-1', role: 'button', name: 'Confirm', rawRect: { x: 200, y: 120, width: 70, height: 28 } },
+      c2: { id: 'c2', windowId: 'win-cli-1', role: 'button', name: 'Dismiss', rawRect: { x: 300, y: 120, width: 70, height: 28 } },
+    },
+  }
+
+  const { readFileSync } = await import('node:fs')
+  for (const [provider, model, binary, captureFile] of [
+    ['claude-cli', 'claude-sonnet-5-6', fakeClaude, claudeCapture],
+    ['agy-cli', 'gemini-helium', fakeAcp, acpCapture],
+    ['opencode-cli', 'anthropic/claude-sonnet-5-6', fakeAcp, acpCapture],
+  ]) {
+    const cfg = draftConfig({ provider, model })
+    const axContext = createAxContext(observation)
+    const planned = await planCli(
+      selectModel(cfg, provider),
+      {
+        goal: 'Click Confirm',
+        config: { desktop: true, axTree: true, guide: false, speed: 'fast', incremental: false },
+        screenshotSize: { width: 1280, height: 800 },
+        history: [{ name: 'click', x: 100, y: 100 }],
+        memory: [],
+        rounds: 2,
+        axContext,
+        axDelta: { unchanged: false, changed: [{ id: 'c1', name: 'Confirm' }], totalCount: 2 },
+        axReadback: { status: 'changed', target: 'c1' },
+      },
+      testImage,
+      new AbortController().signal,
+      { binary },
+    )
+    assert.equal(planned.length, 1, provider)
+    assert.equal(planned[0].name, 'click', provider)
+    assert.equal(isAxClick(planned[0]), true, provider)
+    assert.equal(resolveAxBinding(planned[0], axContext)?.id, 'c1', provider)
+
+    const promptText = readFileSync(captureFile, 'utf8')
+    const jsonStart = promptText.lastIndexOf('\n\n')
+    const payload = JSON.parse(promptText.slice(jsonStart + 2))
+    capturedPrompts.set(provider, payload)
+    assert.ok(Array.isArray(payload.uiControls) && payload.uiControls.length === 2, provider)
+    assert.equal(payload.uiControlsDelta, undefined, provider)
+    assert.deepEqual(payload.lastActionReadback, { status: 'changed', target: 'c1' }, provider)
+
+    // Pre-send stale axContext is rejected immediately without spawning CLI
+    const staleAx = createAxContext(observation)
+    staleAx.consume()
+    let spawned = false
+    await assert.rejects(
+      planCli(
+        selectModel(cfg, provider),
+        {
+          goal: 'Click Confirm',
+          config: { desktop: true, axTree: true, guide: false },
+          history: [],
+          memory: [],
+          rounds: 1,
+          axContext: staleAx,
+        },
+        testImage,
+        new AbortController().signal,
+        {
+          binary,
+          spawn: (...a) => {
+            spawned = true
+            return spawn(...a)
+          },
+        },
+      ),
+      /无障碍观测已失效/,
+    )
+    assert.equal(spawned, false, `${provider} should not spawn when axContext is stale`)
+
+    // Mid-turn invalidation rejects after CLI returns instead of binding stale target
+    const midAx = createAxContext(observation)
+    await assert.rejects(
+      planCli(
+        selectModel(cfg, provider),
+        {
+          goal: 'Click Confirm',
+          config: { desktop: true, axTree: true, guide: false },
+          history: [],
+          memory: [],
+          rounds: 1,
+          axContext: midAx,
+        },
+        testImage,
+        new AbortController().signal,
+        {
+          binary,
+          spawn: (...a) => {
+            const child = spawn(...a)
+            midAx.invalidate()
+            return child
+          },
+        },
+      ),
+      /无障碍观测已失效/,
+    )
+  }
+  assert.equal(capturedPrompts.size, 3)
 })

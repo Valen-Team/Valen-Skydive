@@ -84,7 +84,7 @@ export function systemInstructions(basePrompt, task) {
     .join('\n')
 }
 
-export function requestText(task) {
+export function requestText(task, { isolatedSession = false } = {}) {
   if (task.reviewing) {
     return JSON.stringify({
       mode: 'Guide only. Locate one target.',
@@ -96,13 +96,14 @@ export function requestText(task) {
     })
   }
   const uiControls = uiControlsFor(task)
-  const hasDialogueTurns = Boolean(task.dialogueTurns?.length)
+  const hasDialogueTurns = isolatedSession ? false : Boolean(task.dialogueTurns?.length)
   const recentTasks = dedupeMemory(task.memory, hasDialogueTurns)
   const axPrompt = assembleAxPromptContext({
     uiControls,
     axDelta: task.axDelta,
     axReadback: task.axReadback,
     waitWakeup: task.waitWakeup,
+    forceFullControls: isolatedSession,
   })
   const hints = termHints(task.goal)
   return JSON.stringify({

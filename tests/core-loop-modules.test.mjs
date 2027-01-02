@@ -178,6 +178,28 @@ test('loop-policy blocks immediate no-op repeats and A<->B two-cycles, slices ev
     },
   )
   assert.deepEqual(
+    assembleAxPromptContext({
+      uiControls: [{ id: 'c1' }],
+      axDelta: { unchanged: true, totalCount: 1 },
+      axReadback: { status: 'changed' },
+      waitWakeup: { reason: 'ax_delta', elapsedMs: 300 },
+      forceFullControls: true,
+    }),
+    {
+      uiControls: [{ id: 'c1' }],
+      lastActionReadback: { status: 'changed' },
+      waitWakeup: { reason: 'ax_delta', elapsedMs: 300 },
+    },
+  )
+  assert.deepEqual(
+    assembleAxPromptContext({
+      uiControls: [{ id: 'c1' }],
+      axDelta: { mode: 'sparse', count: 0 },
+      forceFullControls: true,
+    }),
+    {},
+  )
+  assert.deepEqual(
     assembleAxPromptContext({ uiControls: [{ id: 'c1' }], axDelta: { mode: 'sparse', count: 0 } }),
     {},
   )

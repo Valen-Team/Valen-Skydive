@@ -31,7 +31,7 @@ import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from '../deskto
 import { executionSettings, nativePlanner } from '../desktop/native-route.mjs'
 import { probeConnection, testImage as BLUE_PNG } from '../desktop/probe.mjs'
 import { createSetup, draftConfig } from '../desktop/setup.mjs'
-import { needsReview, parseResult } from '../src/actions.mjs'
+import { createAxContext, isAxClick, needsReview, parseResult, resolveAxBinding } from '../src/actions.mjs'
 import { codexConnectionError } from '../ui/launch.mjs'
 
 function isolatedFeatures(overrides = {}) {
@@ -941,10 +941,14 @@ test('config, setup, probe, native-route, doctor, and Session approval rules int
   assert.throws(() => draftConfig({ provider: 'codex', effort: 'bad level' }), /reasoning level/)
   assert.throws(() => draftConfig({ provider: 'codex', model: 'bad model!' }), /valid model ID/)
 
-  const cfg = executionSettings({ mode: 'vision', desktop: true, modelSlot: 'codex', axTree: true, prelocate: true }, setup.config)
+  const cfg = executionSettings(
+    { mode: 'vision', desktop: true, modelSlot: 'codex', axTree: true, prelocate: true },
+    setup.config,
+    { platform: 'win32', env: {} },
+  )
   assert.equal(cfg.modelSlot, 'codex')
   assert.equal(cfg.brain, 'single')
-  assert.equal(cfg.axTree, false)
+  assert.equal(cfg.axTree, true)
   assert.equal(cfg.prelocate, false)
   assert.equal(needsReview({ name: 'click', x: 500, y: 500 }, cfg), true)
   assert.equal(typeof nativePlanner('codex', selectModel(setup.config, 'codex')), 'function')
@@ -1342,4 +1346,168 @@ test('a summary revoked while the Codex thread starts is not sent in the turn', 
   }
   await assert.rejects(runtime.plan({ slot: 'codex' }, task, BLUE_PNG, new AbortController().signal), { code: 'SUMMARY_REVOKED' })
   assert.equal(spawns.flatMap((s) => s.received).some((m) => m.method === 'turn/start'), false)
+})
+
+test('Codex isolated turns send full budgeted uiControls + readback and reject stale axContext (#622)', async (t) => {
+  const observation = {
+    observationId: 'obs-codex-1',
+    windowId: 'win-codex-1',
+    candidates: [
+      { id: 'c1', role: 'button', name: 'Save', x: 180, y: 90, width: 60, height: 24, enabled: true },
+      { id: 'c2', role: 'button', name: 'Cancel', x: 260, y: 90, width: 60, height: 24, enabled: true },
+    ],
+    bindings: {
+      c1: { id: 'c1', windowId: 'win-codex-1', role: 'button', name: 'Save', rawRect: { x: 180, y: 90, width: 60, height: 24 } },
+      c2: { id: 'c2', windowId: 'win-codex-1', role: 'button', name: 'Cancel', rawRect: { x: 260, y: 90, width: 60, height: 24 } },
+    },
+  }
+  const capturedTurns = []
+  let invalidateMidTurn = false
+  let currentAx = null
+
+  const fake = createFakeCodexSpawn(
+    defaultRpcHandler({
+      onTurnStart: (msg, ctx, turnId) => {
+        capturedTurns.push(msg.params)
+        ctx.send({ jsonrpc: '2.0', id: msg.id, result: { turn: { id: turnId, status: 'inProgress', items: [] } } })
+        if (invalidateMidTurn && currentAx) currentAx.invalidate()
+        ctx.send({
+          jsonrpc: '2.0',
+          method: 'item/completed',
+          params: {
+            threadId: msg.params.threadId,
+            turnId,
+            item: {
+              id: 'ax-reply',
+              type: 'agentMessage',
+              text: JSON.stringify({
+                actions: [
+                  {
+                    name: 'click',
+                    target: 'c1',
+                    observationId: 'obs-codex-1',
+                    x: null,
+                    y: null,
+                    x2: null,
+                    y2: null,
+                    width: null,
+                    height: null,
+                    shape: null,
+                    points: null,
+                    dx: null,
+                    dy: null,
+                    text: null,
+                    key: null,
+                    ms: null,
+                    color: null,
+                    label: null,
+                    corner: null,
+                    expectedEffect: null,
+                    note: null,
+                    review: null,
+                    messageReview: null,
+                    verifiedStep: null,
+                    stepEvidence: null,
+                  },
+                ],
+              }),
+            },
+          },
+        })
+        ctx.send({
+          jsonrpc: '2.0',
+          method: 'turn/completed',
+          params: { threadId: msg.params.threadId, turn: { id: turnId, status: 'completed', items: [] } },
+        })
+      },
+    }),
+  )
+  const runtime = createCodexRuntime({ binary: '/fake/codex', spawn: fake.spawn })
+  t.after(() => runtime.close())
+
+  // 1) Even when axDelta is present (turn 2+), isolated Codex turn sends full uiControls + lastActionReadback
+  const ax1 = createAxContext(observation)
+  const actions = await runtime.plan(
+    { model: 'gpt-6.3-astra', codex: true },
+    {
+      goal: 'Click Save',
+      history: [{ name: 'click', x: 100, y: 100 }],
+      memory: [],
+      rounds: 2,
+      config: { desktop: true, axTree: true, guide: false },
+      axContext: ax1,
+      axDelta: { unchanged: false, changed: [{ id: 'c1', name: 'Save' }], totalCount: 2 },
+      axReadback: { status: 'unchanged', target: 'c1' },
+    },
+    BLUE_PNG,
+  )
+  assert.equal(actions.length, 1)
+  assert.equal(actions[0].name, 'click')
+  assert.equal(isAxClick(actions[0]), true)
+  assert.equal(resolveAxBinding(actions[0], ax1)?.id, 'c1')
+  const promptItem = capturedTurns[0].input.find((i) => i.type === 'text')
+  const payload = JSON.parse(promptItem.text)
+  assert.ok(Array.isArray(payload.uiControls) && payload.uiControls.length === 2)
+  assert.equal(payload.uiControlsDelta, undefined)
+  assert.deepEqual(payload.lastActionReadback, { status: 'unchanged', target: 'c1' })
+
+  // 2) Sparse AX delta still falls back to screenshot without uiControls
+  const axSparse = createAxContext(observation)
+  const sparseActions = await runtime.plan(
+    { model: 'gpt-6.3-astra', codex: true },
+    {
+      goal: 'Click Save',
+      history: [],
+      memory: [],
+      rounds: 1,
+      config: { desktop: true, axTree: true, guide: false },
+      axContext: axSparse,
+      axDelta: { mode: 'sparse', count: 0 },
+    },
+    BLUE_PNG,
+  )
+  assert.equal(sparseActions.length, 1)
+  const sparsePayload = JSON.parse(capturedTurns[1].input.find((i) => i.type === 'text').text)
+  assert.equal(sparsePayload.uiControls, undefined)
+  assert.equal(sparsePayload.uiControlsDelta, undefined)
+
+  // 3) Stale axContext before sending rejects immediately without starting a turn
+  const beforeCount = capturedTurns.length
+  const staleBefore = createAxContext(observation)
+  staleBefore.invalidate()
+  await assert.rejects(
+    runtime.plan(
+      { model: 'gpt-6.3-astra', codex: true },
+      {
+        goal: 'Click Save',
+        history: [],
+        memory: [],
+        rounds: 1,
+        config: { desktop: true, axTree: true, guide: false },
+        axContext: staleBefore,
+      },
+      BLUE_PNG,
+    ),
+    /无障碍观测已失效/,
+  )
+  assert.equal(capturedTurns.length, beforeCount)
+
+  // 4) axContext invalidated mid-turn rejects after response instead of returning stale target
+  currentAx = createAxContext(observation)
+  invalidateMidTurn = true
+  await assert.rejects(
+    runtime.plan(
+      { model: 'gpt-6.3-astra', codex: true },
+      {
+        goal: 'Click Save',
+        history: [],
+        memory: [],
+        rounds: 1,
+        config: { desktop: true, axTree: true, guide: false },
+        axContext: currentAx,
+      },
+      BLUE_PNG,
+    ),
+    /无障碍观测已失效/,
+  )
 })

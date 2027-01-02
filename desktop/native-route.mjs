@@ -7,7 +7,7 @@ import { planGemini } from './gemini-vision.mjs'
 import { planChatVision } from './chat-vision.mjs'
 import { planDeepSeek } from './deepseek-vision.mjs'
 import { planCodex } from './codex-planner.mjs'
-import { isCliProvider, planCli } from './cli-planner.mjs'
+import { CLI_PROVIDERS, isCliProvider, planCli } from './cli-planner.mjs'
 
 const planners = new Map([
   ['primary', infer],
@@ -22,7 +22,15 @@ const planners = new Map([
   ['opencode-cli', planCli],
 ])
 
-export const AX_VISION_SLOTS = new Set(['primary', 'deepseek', 'gemini', 'anthropic', 'chat'])
+export const AX_VISION_SLOTS = new Set([
+  'primary',
+  'deepseek',
+  'gemini',
+  'anthropic',
+  'chat',
+  'codex',
+  ...CLI_PROVIDERS,
+])
 export const SUPPORTED_AX_PLATFORMS = Object.freeze(new Set(['darwin', 'win32', 'linux']))
 
 export function supportsAxTree({ platform = process.platform, env = process.env } = {}) {

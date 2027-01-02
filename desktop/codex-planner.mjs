@@ -1163,6 +1163,11 @@ export function createCodexRuntime({
 
   async function plan(provider, task, image, signal) {
     signal?.throwIfAborted()
+    const { axContext } = task
+    const assertFreshAx = () => {
+      if (axContext && (!axContext.active || axContext.consumed)) throw Error('无障碍观测已失效')
+    }
+    assertFreshAx()
     const myGen = generation
     const requestedModel = provider?.model && provider.model !== 'codex' ? provider.model : ''
     let ready
@@ -1192,8 +1197,11 @@ export function createCodexRuntime({
           model: selected.model || undefined,
           effort,
           baseInstructions,
-          promptText: requestText(task),
-          beforeSend: task.checkSummary,
+          promptText: requestText(task, { isolatedSession: true }),
+          beforeSend: () => {
+            task.checkSummary?.()
+            assertFreshAx()
+          },
           image,
           outputSchema: ACTION_OUTPUT_SCHEMA,
           signal,
@@ -1204,7 +1212,7 @@ export function createCodexRuntime({
     } catch (err) {
       signal?.throwIfAborted()
       if (myGen !== generation) throw codedError('cancelled')
-      if (err?.code === 'SUMMARY_REVOKED') throw err
+      if (err?.code === 'SUMMARY_REVOKED' || err?.message === '无障碍观测已失效') throw err
       if (retryWithoutNetwork(ready, err)) return plan(provider, task, image, signal)
       throw codedError(classifyCodexError(err))
     } finally {
@@ -1216,8 +1224,9 @@ export function createCodexRuntime({
     }
     signal?.throwIfAborted()
     if (myGen !== generation) throw codedError('cancelled')
+    assertFreshAx()
     if (!text || !text.trim()) throw codedError('invalid')
-    return parseResult(normalizeStructuredActions(text), task.controls, task.axContext)
+    return parseResult(normalizeStructuredActions(text), task.controls, axContext)
   }
 
   return { plan, close }
