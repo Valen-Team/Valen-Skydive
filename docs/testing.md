@@ -43,7 +43,7 @@ For the native test, install Xvfb, xauth, xdotool, libXtst and a compositor. Use
 xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'xcompmgr -n & SKYDIVE_PRIVATE_XVFB=$DISPLAY npm run test:x11'
 ```
 
-Enabling `SKYDIVE_TEST_MODEL=1` for that test additionally sends the **entire virtual screen** or OCR labels from it to your configured provider. Use a private display containing only the test. It asks the model to mark Save note and verifies the annotation against the actual button. For optional screenshot output set `SKYDIVE_SCREENSHOTS` to an existing local directory outside the repository.
+The test uses the real Spotlight bar and a loopback fixture. Set `SKYDIVE_TEST_OCR=1` with English Tesseract installed to check cropped OCR, moved targets and a visible Guide annotation without a click. Use Product E2E P06 for live Guide evaluation. For optional screenshot output set `SKYDIVE_SCREENSHOTS` to an existing local directory outside the repository.
 
 ## Sharing a device report
 
@@ -84,17 +84,17 @@ Write one report per test mode. A real device, simulated input and a mock transp
 
 ## Replaying Mandarin on Linux
 
-On a disposable Ubuntu desktop, install the DEB built from this checkout with the bundled `zh-en` pack. Install Node 24, Xvfb, xauth, SoX and eSpeak NG. Run from the repository root. The test synthesizer stays outside the application.
+On a disposable Linux desktop, install the default `zh-en` voice pack, Node 24, Xvfb, xauth, xdotool, Openbox, SoX and eSpeak NG. By default the test uses Electron from this checkout. For an installed DEB with bundled speech, set `SKYDIVE_TEST_EXECUTABLE` to its executable. Run from the repository root. The test synthesizer stays outside the application.
 
 ```sh
 set -eu
-npm ci --ignore-scripts --no-fund --no-audit
+npm ci --no-fund --no-audit
 work=$(mktemp -d)
 model=kokoro-int8-multi-lang-v1_1
 curl -fLsS "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$work/tts.tar.bz2"
-echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $work/tts.tar.bz2" | sha256sum -c -
+echo "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c  $work/tts.tar.bz2" | sha256sum -c -
 tar -xjf "$work/tts.tar.bz2" -C "$work"
-SKYDIVE_SPEECH_WARMUP=0 SKYDIVE_TEST_KOKORO="$work/$model" xvfb-run -a node tools/check-linux-speech.mjs
+SKYDIVE_TEST_KOKORO="$work/$model" xvfb-run -a sh -c 'openbox --sm-disable & SKYDIVE_PRIVATE_XVFB=$DISPLAY node tools/check-linux-speech.mjs'
 ```
 
 ## DeepSeek screenshot and OCR comparison

@@ -104,16 +104,6 @@ export const defaults = Object.freeze({
   region: null,
 })
 
-export async function openPractice(session, configure, trial) {
-  if (session.task) return { ok: false }
-  const { desktop, mode, guide, dryRun } = session.config
-  if (desktop || mode !== 'local' || guide || dryRun) await configure({ ...defaults })
-  if (session.config.desktop || session.config.mode !== 'local' || session.task) return { ok: false }
-  if (!trial) return { ok: true }
-  await session.submit('mark 500,500')
-  return { ok: session.state.phase === 'done' }
-}
-
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])
 const repeatableNavKeys = new Set(['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'tab', 'shift+tab'])
 const focusShiftKeys = new Set([

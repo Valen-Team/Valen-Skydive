@@ -43,7 +43,7 @@ import { discoverLocalModels } from './local-discovery.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import { parseBudget } from '../src/activity.mjs'
 import { viewport, windowInViewport } from '../src/viewport.mjs'
-import { Session, defaults, openPractice } from '../src/session.mjs'
+import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import {
   snapshotWithMeta,
@@ -2457,11 +2457,6 @@ function supportControls() {
       installingChild.stdin.end()
       return { cancelled: true }
     },
-    async openPractice() {
-      const result = await openPractice(session, configure)
-      if (result.ok && process.platform === 'darwin') makeStudio()
-      return result
-    },
     async applyUpdate() {
       const outcome = await applyUpdate()
       if (outcome?.action === 'deferred') throw Error('请先结束当前任务或录音，再重试更新')
@@ -3042,7 +3037,6 @@ function register() {
         trayController?.captureBlocked() &&
         ([
           'configure',
-          'openPractice',
           'submit',
           'controlNumbers',
           'resume',
